@@ -105,6 +105,23 @@ jobs:
           grep -Fxq 'BundleConfig.pb' <<< "$entries"
           grep -Fxq 'base/manifest/AndroidManifest.xml' <<< "$entries"
           grep -Fxq 'base/dex/classes.dex' <<< "$entries"
+          bundletool="$RUNNER_TEMP/bundletool-all-1.18.3.jar"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar \
+            --output "$bundletool"
+          printf '%s  %s\n' 'a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29' "$bundletool" | sha256sum --check
+          java -jar "$bundletool" validate --bundle="$aab"
+          verify_manifest_value() {
+            local actual
+            actual=$(java -jar "$bundletool" dump manifest --bundle="$aab" --xpath="$1")
+            if [[ "$actual" != "$2" ]]; then
+              echo "AAB manifest field $1 does not match the expected release." >&2
+              exit 1
+            fi
+          }
+          verify_manifest_value '/manifest/@package' 'com.invexaretail.invexaretail_mobile'
+          verify_manifest_value '/manifest/@android:versionName' "$BUILD_NAME"
+          verify_manifest_value '/manifest/@android:versionCode' "$BUILD_NUMBER"
       - name: Verify Android release signatures
         if: github.event_name != 'pull_request'
         env:

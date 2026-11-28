@@ -76,7 +76,8 @@ artifact's `sha256` entry.
 
 Signed builds check signatures before publishing the manifest. Android checks
 the APK and app bundle against the release key. Android CI also compares the
-APK package name and version with the build and checks the app bundle archive.
+APK and app bundle package names and versions with the build. It also checks
+the app bundle archive using a pinned, checksum-verified Bundletool release.
 iOS checks the device target,
 bundle identifier and version in both exported packages, plus the signature
 and team for signed builds. Windows checks Authenticode signatures and timestamps.
