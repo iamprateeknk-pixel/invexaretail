@@ -88,7 +88,7 @@ jobs:
             $env:PATH = "${env:ProgramFiles(x86)}\Inno Setup 6;$env:PATH"
           }
           $source = (Resolve-Path mobile\build\windows\x64\runner\Release).Path
-          iscc /Q "/DAppVersion=$env:BUILD_NAME" "/DSourceDir=$source" "/O$((Resolve-Path dist).Path)" mobile\windows\installer\InvexaRetail.iss
+          iscc /Q "/DAppVersion=$env:BUILD_NAME" "/DAppBuildNumber=$env:BUILD_NUMBER" "/DSourceDir=$source" "/O$((Resolve-Path dist).Path)" mobile\windows\installer\InvexaRetail.iss
           if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
       - name: Sign installer (when a certificate is configured)
         if: env.WINDOWS_CERTIFICATE_PFX_BASE64 != ''
@@ -100,6 +100,7 @@ jobs:
           ./mobile/scripts/verify-windows-package.ps1 `
             -ReleaseDirectory "mobile/build/windows/x64/runner/Release" `
             -PortableArchive "dist/InvexaRetail-Windows-$env:BUILD_NAME-portable.zip" `
+            -BuildName $env:BUILD_NAME -BuildNumber $env:BUILD_NUMBER `
             -Installer "dist/InvexaRetail-Setup-$env:BUILD_NAME.exe"
       - name: Record release artifact checksums
         run: |

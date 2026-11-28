@@ -84,3 +84,5 @@ Installation and store acceptance still require device and distribution tests.
 The Windows workflow checks both the ZIP and the installed files against the
 Flutter build. It also runs the silent installer and uninstaller in a
 temporary directory on the hosted runner.
+Both the executable and installer must carry the release version and build
+number in their Windows file properties.

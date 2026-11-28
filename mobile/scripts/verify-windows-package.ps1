@@ -1,18 +1,34 @@
 param(
     [Parameter(Mandatory)][string] $ReleaseDirectory,
     [Parameter(Mandatory)][string] $PortableArchive,
+    [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string] $BuildName,
+    [Parameter(Mandatory)][ValidatePattern('^\d+$')][string] $BuildNumber,
     [string] $Installer
 )
 
 $ErrorActionPreference = 'Stop'
 $release = (Resolve-Path -LiteralPath $ReleaseDirectory).Path
 $portable = (Resolve-Path -LiteralPath $PortableArchive).Path
+$expectedTextVersion = "$BuildName+$BuildNumber"
+$expectedFileVersion = "$BuildName.$BuildNumber"
+
+function Assert-ReleaseVersion([string] $file) {
+    $info = (Get-Item -LiteralPath $file).VersionInfo
+    $fixedVersion = "$($info.FileMajorPart).$($info.FileMinorPart).$($info.FileBuildPart).$($info.FilePrivatePart)"
+    if ($info.ProductName -cne 'Invexa Retail' -or $info.ProductVersion -cne $expectedTextVersion -or
+        $fixedVersion -cne $expectedFileVersion -or $info.IsDebug) {
+        throw "Unexpected release identity on $file. Expected Invexa Retail $expectedTextVersion, got $($info.ProductName) $($info.ProductVersion) ($fixedVersion)."
+    }
+}
+
+Assert-ReleaseVersion (Join-Path $release 'InvexaRetail.exe')
 
 if ($Installer) {
     if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
         throw 'The install and uninstall check runs on a disposable GitHub-hosted runner.'
     }
     $setup = (Resolve-Path -LiteralPath $Installer).Path
+    Assert-ReleaseVersion $setup
     $appId = '{6F1C2B9E-4D3A-4E8B-9A57-2C1D0E8F7A31}_is1'
     $registrationPaths = @(
         "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$appId",
