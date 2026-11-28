@@ -43,8 +43,7 @@ Without the staging URLs and test credentials every spec **skips with a message*
 requires the API's explicit staging marker and the matching release before sending credentials.
 Fixtures are discovered from the live API (locations, catalogue, first
 stocked lot) — no hardcoded ids, no hardcoded credentials. Journeys: login,
-stock check, transfer create → confirm (confirm leg conditional — a fresh
-transfer needs the picker flow first; see `web/e2e/staging/README.md`),
+stock check, transfer from picker assignment through receipt and replay (see the picker and location settings in `web/e2e/staging/README.md`),
 count (with requestId replay guard), order create → fulfil with an exact
 on-hand decrement assertion.
 
