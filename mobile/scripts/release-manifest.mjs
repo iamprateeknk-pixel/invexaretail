@@ -4,6 +4,15 @@ import { lstat, writeFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+export async function describeReleaseArtifact(path) {
+  const name = basename(path);
+  const file = await lstat(path);
+  if (!file.isFile() || !file.size) throw new Error(`Release artifact is empty or is not a regular file: ${name}`);
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return { name, bytes: file.size, sha256: hash.digest('hex') };
+}
+
 export async function buildReleaseManifest(platform, signingMode, paths, env = process.env) {
   const { BUILD_NAME, BUILD_NUMBER, GITHUB_SHA, FLUTTER_VERSION } = env;
   if (!['android', 'ios', 'windows'].includes(platform) || !['release', 'unsigned'].includes(signingMode)) {
@@ -20,11 +29,7 @@ export async function buildReleaseManifest(platform, signingMode, paths, env = p
     const name = basename(path);
     if (names.has(name)) throw new Error(`Duplicate artifact name: ${name}`);
     names.add(name);
-    const file = await lstat(path);
-    if (!file.isFile() || !file.size) throw new Error(`Release artifact is empty or is not a regular file: ${name}`);
-    const hash = createHash('sha256');
-    for await (const chunk of createReadStream(path)) hash.update(chunk);
-    artifacts.push({ name, bytes: file.size, sha256: hash.digest('hex') });
+    artifacts.push(await describeReleaseArtifact(path));
   }
   return { schemaVersion: 1, platform, version: `${BUILD_NAME}+${BUILD_NUMBER}`, commit: GITHUB_SHA,
     flutterVersion: FLUTTER_VERSION, signingMode, artifacts };

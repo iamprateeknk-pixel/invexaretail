@@ -69,10 +69,16 @@ define is omitted.
 # Release artifact verification
 
 Android, iOS, and Windows artifact archives include `release-manifest.json`.
-Use it to match the build to a Git commit and check the downloaded files'
-SHA-256 hashes. On Windows, run `Get-FileHash -Algorithm SHA256 <file>`.
-On macOS or Linux, run `shasum -a 256 <file>`. Compare the result with the
-artifact's `sha256` entry.
+Extract the archive and pass the manifest, full commit from the chosen workflow
+run, platform, signing mode, and all listed files to the verifier.
+
+```text
+node mobile/scripts/verify-release.mjs <manifest.json> <full-commit> <platform> <release-or-unsigned> <artifact> [other-artifacts]
+```
+
+The verifier compares every file's size and SHA-256 hash and fails if an artifact
+is missing or changed. Get the expected commit from GitHub Actions independently
+of the downloaded archive. Use the platform's signature checks for publisher identity.
 
 Signed builds check signatures before publishing the manifest. Android checks
 the APK and app bundle against the release key. Android CI also compares the
