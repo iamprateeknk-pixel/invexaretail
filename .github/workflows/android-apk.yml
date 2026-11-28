@@ -34,6 +34,12 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@v7
+      - name: Set up Node for release metadata
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Test release manifest
+        run: node --test mobile/scripts/release-manifest.test.mjs
       - name: Read app version from pubspec.yaml
         run: |
           version=$(sed -n 's/^version:[[:space:]]*//p' mobile/pubspec.yaml | tr -d '[:space:]')
@@ -86,6 +92,11 @@ jobs:
         run: |
           flutter build appbundle --release --build-name=$BUILD_NAME --build-number=$BUILD_NUMBER
           flutter build apk --release --build-name=$BUILD_NAME --build-number=$BUILD_NUMBER
+      - name: Record release artifact checksums
+        if: github.event_name != 'pull_request'
+        run: |
+          node mobile/scripts/release-manifest.mjs android release mobile/build/app/outputs/release-manifest.json \
+            mobile/build/app/outputs/bundle/release/app-release.aab mobile/build/app/outputs/flutter-apk/app-release.apk
       - name: Upload release artifacts
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
@@ -94,5 +105,6 @@ jobs:
           path: |
             mobile/build/app/outputs/bundle/release/app-release.aab
             mobile/build/app/outputs/flutter-apk/app-release.apk
+            mobile/build/app/outputs/release-manifest.json
           if-no-files-found: error
           retention-days: 30

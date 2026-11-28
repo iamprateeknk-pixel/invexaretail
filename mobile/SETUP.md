@@ -65,3 +65,14 @@ A Windows staging build uses the configured staging workspace origin for
 sign-in. Set `INVEXA_CONTROL_PANEL_URL` to the staging Control Panel HTTPS
 origin to enable that surface in the build. It stays unavailable when that
 define is omitted.
+
+# Release artifact verification
+
+Android, iOS, and Windows artifact archives include `release-manifest.json`.
+Use it to match the build to a Git commit and check the downloaded files'
+SHA-256 hashes. On Windows, run `Get-FileHash -Algorithm SHA256 <file>`.
+On macOS or Linux, run `shasum -a 256 <file>`. Compare the result with the
+artifact's `sha256` entry.
+
+The manifest's signing mode records which build path ran. Device installation
+and platform signature verification remain separate release checks.

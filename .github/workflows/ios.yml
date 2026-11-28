@@ -49,6 +49,12 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@v7
+      - name: Set up Node for release metadata
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Test release manifest
+        run: node --test mobile/scripts/release-manifest.test.mjs
       - name: Read app version from pubspec.yaml
         run: |
           version=$(sed -n 's/^version:[[:space:]]*//p' mobile/pubspec.yaml | tr -d '[:space:]')
@@ -93,12 +99,18 @@ jobs:
           cp -R build/ios/iphoneos/Runner.app build/unsigned-ipa/Payload/
           (cd build/unsigned-ipa && zip -qry "InvexaRetail-iOS-$BUILD_NAME-unsigned.ipa" Payload)
           test -s "build/unsigned-ipa/InvexaRetail-iOS-$BUILD_NAME-unsigned.ipa"
+      - name: Record unsigned artifact checksums
+        if: env.INVEXA_IOS_SIGN != 'true'
+        run: |
+          node mobile/scripts/release-manifest.mjs ios unsigned mobile/build/unsigned-ipa/release-manifest.json mobile/build/unsigned-ipa/*.ipa
       - name: Upload unsigned IPA
         if: env.INVEXA_IOS_SIGN != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: InvexaRetail-iOS-${{ env.BUILD_NAME }}-unsigned
-          path: mobile/build/unsigned-ipa/*.ipa
+          path: |
+            mobile/build/unsigned-ipa/*.ipa
+            mobile/build/unsigned-ipa/release-manifest.json
           if-no-files-found: error
           retention-days: 30
       - name: Install signing certificate and provisioning profile
@@ -150,12 +162,18 @@ jobs:
           flutter build ipa --release \
             --build-name=$BUILD_NAME --build-number=$BUILD_NUMBER \
             --export-options-plist="$RUNNER_TEMP/ExportOptions.plist"
+      - name: Record signed artifact checksums
+        if: env.INVEXA_IOS_SIGN == 'true'
+        run: |
+          node mobile/scripts/release-manifest.mjs ios release mobile/build/ios/ipa/release-manifest.json mobile/build/ios/ipa/*.ipa
       - name: Upload IPA
         if: env.INVEXA_IOS_SIGN == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: InvexaRetail-iOS-${{ env.BUILD_NAME }}
-          path: mobile/build/ios/ipa/*.ipa
+          path: |
+            mobile/build/ios/ipa/*.ipa
+            mobile/build/ios/ipa/release-manifest.json
           if-no-files-found: error
           retention-days: 30
       - name: Remove signing keychain

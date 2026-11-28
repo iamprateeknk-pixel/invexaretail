@@ -39,6 +39,12 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@v7
+      - name: Set up Node for release metadata
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Test release manifest
+        run: node --test mobile/scripts/release-manifest.test.mjs
       - name: Read app version from pubspec.yaml
         run: |
           $line = Select-String -Path mobile/pubspec.yaml -Pattern '^version:\s*(\d+\.\d+\.\d+)\+(\d+)\s*$' | Select-Object -First 1
@@ -89,6 +95,10 @@ jobs:
         run: |
           & $env:SIGNTOOL sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /f $env:INVEXA_PFX /p $env:WINDOWS_CERTIFICATE_PASSWORD "dist\InvexaRetail-Setup-$env:BUILD_NAME.exe"
           if ($LASTEXITCODE -ne 0) { throw 'Signing the installer failed' }
+      - name: Record release artifact checksums
+        run: |
+          $mode = if ($env:SIGNTOOL) { 'release' } else { 'unsigned' }
+          node mobile/scripts/release-manifest.mjs windows $mode dist/release-manifest.json "dist/InvexaRetail-Windows-$env:BUILD_NAME-portable.zip" "dist/InvexaRetail-Setup-$env:BUILD_NAME.exe"
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v7
         with:
