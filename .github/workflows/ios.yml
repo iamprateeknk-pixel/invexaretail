@@ -54,7 +54,7 @@ jobs:
         with:
           node-version: 22
       - name: Test release manifest
-        run: node --test mobile/scripts/release-manifest.test.mjs
+        run: node --test mobile/scripts/release-manifest.test.mjs mobile/scripts/ios-bundle.test.mjs
       - name: Read app version from pubspec.yaml
         run: |
           version=$(sed -n 's/^version:[[:space:]]*//p' mobile/pubspec.yaml | tr -d '[:space:]')
@@ -102,6 +102,7 @@ jobs:
       - name: Record unsigned artifact checksums
         if: env.INVEXA_IOS_SIGN != 'true'
         run: |
+          bash mobile/scripts/verify-ios-ipa.sh unsigned mobile/build/unsigned-ipa/*.ipa
           node mobile/scripts/release-manifest.mjs ios unsigned mobile/build/unsigned-ipa/release-manifest.json mobile/build/unsigned-ipa/*.ipa
       - name: Upload unsigned IPA
         if: env.INVEXA_IOS_SIGN != 'true'
@@ -162,22 +163,10 @@ jobs:
           flutter build ipa --release \
             --build-name=$BUILD_NAME --build-number=$BUILD_NUMBER \
             --export-options-plist="$RUNNER_TEMP/ExportOptions.plist"
-      - name: Verify the exported iOS app signature
-        if: env.INVEXA_IOS_SIGN == 'true'
-        run: |
-          set -euo pipefail
-          ipa=(mobile/build/ios/ipa/*.ipa)
-          test "${#ipa[@]}" -eq 1
-          expanded=$(mktemp -d "$RUNNER_TEMP/invexa-ipa-verify.XXXXXX")
-          ditto -x -k "${ipa[0]}" "$expanded"
-          app=("$expanded"/Payload/*.app)
-          test "${#app[@]}" -eq 1
-          codesign --verify --deep --strict "${app[0]}"
-          signature=$(codesign -dvv "${app[0]}" 2>&1)
-          grep -Fxq "TeamIdentifier=$IOS_TEAM_ID" <<< "$signature"
       - name: Record signed artifact checksums
         if: env.INVEXA_IOS_SIGN == 'true'
         run: |
+          bash mobile/scripts/verify-ios-ipa.sh release mobile/build/ios/ipa/*.ipa
           node mobile/scripts/release-manifest.mjs ios release mobile/build/ios/ipa/release-manifest.json mobile/build/ios/ipa/*.ipa
       - name: Upload IPA
         if: env.INVEXA_IOS_SIGN == 'true'
