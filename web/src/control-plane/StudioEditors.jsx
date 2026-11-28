@@ -4,6 +4,8 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
+import { FormulaError, validateFormula } from '@/lib/formula.js';
+import { reportNumericFields, STUDIO_REPORT_EXPRESSION_LIMIT, studioReportDefinition } from '@/lib/studio-report-config.js';
 import { controlRequest } from './control-api';
 import {
   AUTOMATION_ACTIONS, AUTOMATION_EVENTS, AUTOMATION_SCHEDULES, ENTITY_OPTIONS, FIELD_TYPE_OPTIONS, MOBILE_SCREENS, OFFLINE_HOURS_OPTIONS,
@@ -217,6 +219,40 @@ function ReportFilters({ dataset, filters, onChange }) {
   );
 }
 
+function ReportExpressions({ dataset, expressions = [], grouped, onChange }) {
+  const fields = reportNumericFields(dataset);
+  const update = (index, patch) => onChange(expressions.map((entry, current) => current === index ? { ...entry, ...patch } : entry));
+  return (
+    <fieldset className="space-y-2">
+      <legend className="text-sm font-medium">Calculated columns</legend>
+      {grouped && <p className="text-xs text-muted-foreground">Calculated columns appear when the report shows individual records.</p>}
+      {expressions.length > 0 && <p className="break-words text-xs text-muted-foreground">
+        Numeric fields: {fields.join(', ')}. Example: {fields[0]} * 2
+      </p>}
+      {expressions.map(({ label, formula }, index) => {
+        let error;
+        if (formula.trim()) {
+          try { validateFormula(formula, fields); } catch (failure) {
+            if (!(failure instanceof FormulaError)) throw failure;
+            error = failure.message;
+          }
+        }
+        return (
+          <div key={index} className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto] sm:items-end">
+            <Text label={`Calculated column name ${index + 1}`} value={label} onChange={(value) => update(index, { label: value })} />
+            <Text label={`Formula ${index + 1}`} mono value={formula} onChange={(value) => update(index, { formula: value })} />
+            <Button type="button" variant="ghost" size="icon" aria-label={`Remove calculated column ${index + 1}`}
+              onClick={() => onChange(expressions.filter((_, current) => current !== index))}><Trash2 aria-hidden="true" /></Button>
+            {error && <p role="alert" className="break-words text-xs text-destructive sm:col-span-3">{error}</p>}
+          </div>
+        );
+      })}
+      {!grouped && <Button type="button" variant="outline" size="sm" disabled={expressions.length >= STUDIO_REPORT_EXPRESSION_LIMIT}
+        onClick={() => onChange([...expressions, { label: '', formula: '' }])}>Add calculated column</Button>}
+    </fieldset>
+  );
+}
+
 export function ReportsEditor({ controlToken, draft, onSaved }) {
   const entries = draft?.reports ?? [];
   return (
@@ -242,7 +278,11 @@ export function ReportsEditor({ controlToken, draft, onSaved }) {
           }
           return [key, number];
         }));
-        return post(controlToken, '/studio/v1/reports', { ...report, filters });
+        const payload = { ...report, filters };
+        if (report.expressions?.length && !studioReportDefinition(payload)) {
+          throw new Error('Give each calculated column a unique name and use a valid formula with numeric fields from this report.');
+        }
+        return post(controlToken, '/studio/v1/reports', payload);
       }}
       remove={(key) => del(controlToken, `/studio/v1/reports/${encodeURIComponent(key)}`)}
       onSaved={onSaved}
@@ -265,6 +305,8 @@ export function ReportsEditor({ controlToken, draft, onSaved }) {
                 onChange={(view) => set({ view })} />
                 : <ChipPicker label="Columns" options={dataset.columns} value={report.columns ?? []} onChange={(columns) => set({ columns })} />}
               <ReportFilters dataset={dataset} filters={report.filters} onChange={(filters) => set({ filters })} />
+              <ReportExpressions dataset={dataset} expressions={report.expressions} grouped={Boolean(report.groupBy)}
+                onChange={(expressions) => set({ expressions: expressions.length ? expressions : undefined })} />
             </>}
             <Advanced>
               <Text label="Technical key" mono value={report.key} onChange={(key) => isNew && set({ key })} />

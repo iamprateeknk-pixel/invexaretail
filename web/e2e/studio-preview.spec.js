@@ -9,6 +9,41 @@ const draftPage = { columns: [
   { key: 'calc_book', label: 'Double book stock', source: 'formula', visible: true, formula: 'book * 2' },
 ], actions: [{ key: 'export', enabled: true }, { key: 'scan', enabled: true }] };
 
+test('Studio can edit a calculated report column by keyboard at phone width', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const report = { key: 'units', name: 'Units in stock', entity: 'inventory', columns: ['lot_no'], filters: {} };
+  let saved;
+  await page.addInitScript((activeCompany) => {
+    sessionStorage.setItem('invexa_control_session', JSON.stringify({
+      company: activeCompany, user: { name: 'Operator' }, platformToken: 'platform', controlToken: 'locked',
+    }));
+  }, company);
+  await page.route(/\/(?:control|studio)\/v1\//, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/studio/v1/reports' && route.request().method() === 'POST') {
+      saved = route.request().postDataJSON();
+      return route.fulfill({ json: { success: true } });
+    }
+    if (path === '/studio/v1/draft') return route.fulfill({ json: { draft: { ...company, page: draftPage, reports: [saved ?? report], version: 4 } } });
+    if (path === '/control/v1/users') return route.fulfill({ json: { users: [] } });
+    if (path === '/studio/v1/runtime') return route.fulfill({ json: { runtime: { page: livePage, version: 3 } } });
+    return route.fulfill({ json: {} });
+  });
+
+  await page.goto('/#/control');
+  await page.getByRole('button', { name: 'Studio', exact: true }).click();
+  await page.getByRole('tab', { name: 'Reports' }).click();
+  const add = page.getByRole('button', { name: 'Add calculated column' });
+  await add.focus();
+  await expect(add).toBeFocused();
+  await add.press('Enter');
+  await page.getByRole('textbox', { name: 'Calculated column name 1' }).fill('Cases');
+  await page.getByRole('textbox', { name: 'Formula 1' }).fill('FLOOR(available / 12)');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.getByRole('button', { name: 'Save changes' }).press('Enter');
+  await expect.poll(() => saved).toEqual({ ...report, expressions: [{ label: 'Cases', formula: 'FLOOR(available / 12)' }] });
+});
+
 test('Studio previews a draft and confirms a selected historical restore at phone width', async ({ page }) => {
   const requests = [];
   const restores = [];

@@ -7,7 +7,9 @@ const target = new URL('../../web/src/lib/studio-report-config.js', import.meta.
 const { outputText } = ts.transpileModule(readFileSync(source, 'utf8').replace(/\r\n/g, '\n'), {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
 });
-const generated = '// GENERATED from api/src/lib/saas/studio-report-config.ts. Run api/scripts/sync-studio-report-to-web.mjs.\n' + outputText;
+// Both generated files live in web/src/lib; the API source is one folder deeper.
+const webImports = outputText.replace("'../formula.js'", "'./formula.js'");
+const generated = '// GENERATED from api/src/lib/saas/studio-report-config.ts. Run api/scripts/sync-studio-report-to-web.mjs.\n' + webImports;
 if (process.argv.includes('--check')) {
   if (readFileSync(target, 'utf8').replace(/\r\n/g, '\n') !== generated) {
     console.error('The web Studio report catalog is out of date. Run api/scripts/sync-studio-report-to-web.mjs.');

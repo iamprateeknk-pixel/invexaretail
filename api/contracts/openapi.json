@@ -72,6 +72,7 @@
           "truncated": { "type": "boolean" },
           "rows": {
             "type": "array", "maxItems": 500,
+            "description": "Values are keyed by the displayed column label. An unavailable input or invalid calculation produces a blank calculated cell.",
             "items": { "type": "object", "additionalProperties": { "type": ["string", "number"] } }
           }
         }
@@ -84,6 +85,17 @@
           "name": { "type": "string" },
           "entity": { "type": "string" },
           "columns": { "type": "array", "items": { "type": "string" } },
+          "expressions": {
+            "type": "array", "maxItems": 8,
+            "description": "Calculated columns for individual records. Expressions use only numeric fields from the selected dataset.",
+            "items": {
+              "type": "object", "required": ["label", "formula"],
+              "properties": {
+                "label": { "type": "string", "minLength": 1, "maxLength": 80 },
+                "formula": { "type": "string", "minLength": 1, "maxLength": 300 }
+              }
+            }
+          },
           "filters": {
             "type": "object",
             "description": "Exact match values for allowlisted columns. Filter values must match their column type.",

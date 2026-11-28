@@ -120,7 +120,7 @@ export function parseFormula(source) {
         if (token.k === 'id') {
             if (isOp('(')) {
                 const spec = FUNCTIONS[token.v];
-                if (!spec)
+                if (!Object.hasOwn(FUNCTIONS, token.v))
                     throw new FormulaError(`Unknown function "${token.v.toUpperCase()}". You can use: ${Object.keys(FUNCTIONS).map((name) => name.toUpperCase()).join(', ')}.`);
                 pos += 1;
                 const args = [];

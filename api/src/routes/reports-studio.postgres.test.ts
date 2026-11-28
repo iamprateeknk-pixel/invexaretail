@@ -235,6 +235,8 @@ integration('stock reports value each lot at its recorded cost and leave unprice
   }
   const reports: ReportDefinition[] = [
     { key: 'values', name: 'Stock value by lot', entity: 'inventory', columns: ['lot_no', 'value'], filters: {} },
+    { key: 'unit-cost', name: 'Calculated unit cost', entity: 'inventory', columns: ['lot_no'], filters: {},
+      expressions: [{ label: 'Unit cost', formula: 'ROUND(value / physical, 2)' }] },
     { key: 'matching', name: 'Stock value of 8.25', entity: 'inventory', columns: ['lot_no', 'value'], filters: { value: 8.25 } },
     { key: 'zeros', name: 'Zero value records', entity: 'inventory', columns: ['lot_no', 'value'], filters: { value: 0 } },
   ];
@@ -248,6 +250,14 @@ integration('stock reports value each lot at its recorded cost and leave unprice
   });
   assert.deepEqual((await request('matching')).body.rows, [{ Lot: 'PURCHASE', Value: 8.25 }]);
   assert.deepEqual((await request('zeros')).body.rows, [{ Lot: 'ZERO', Value: 0 }]);
+  const calculated = await request('unit-cost');
+  assert.equal(calculated.status, 200, JSON.stringify(calculated.body));
+  assert.deepEqual(calculated.body.columns.map(({ label }: { label: string }) => label), ['Lot', 'Unit cost']);
+  assert.deepEqual(Object.fromEntries(calculated.body.rows.map((row: Record<string, unknown>) => [row.Lot, row['Unit cost']])), {
+    LANDED: 12.35, PURCHASE: 2.5, UNPRICED: '', ZERO: '', ROUND: 0.02,
+  });
+  assert.deepEqual(Object.keys(calculated.body.rows[0]), ['Lot', 'Unit cost']);
   const blind = await owner.user('STORE_USER', [owner.locationId]);
   assert.equal((await run(blind.token, 'values', owner.locationId, 'stock')).status, 403);
+  assert.equal((await run(blind.token, 'unit-cost', owner.locationId, 'stock')).status, 403);
 });

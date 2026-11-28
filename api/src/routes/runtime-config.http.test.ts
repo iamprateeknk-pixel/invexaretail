@@ -135,7 +135,10 @@ test('HTTP: runtime config is authenticated, company-scoped, and follows Studio 
     const reportDraft = await json(url, '/studio/v1/reports', { method: 'POST', headers: studioAuth, body: JSON.stringify(report) });
     assert.equal(reportDraft.status, 200);
     const valuationReport = { key: `${reportKey}_valuation`, name: 'Valuation by lot', entity: 'inventory',
-      columns: ['lot_no', 'value'], filters: { value: 8.25 } };
+      columns: ['lot_no', 'value'], filters: { value: 8.25 },
+      expressions: [{ label: 'Unit cost', formula: 'ROUND(value / physical, 2)' }] };
+    assert.equal((await saveReport({ ...valuationReport, expressions: [{ label: 'Unit cost', formula: 'supplier + 1' }] })).status, 400);
+    assert.equal((await saveReport({ ...valuationReport, expressions: [{ label: 'Value', formula: '1' }] })).status, 400);
     assert.equal((await saveReport(valuationReport)).status, 200);
     const workflow = {
       key: 'dispatch.live', name: 'Dispatch review', version: 1, enforce: true, graph: { nodes: [

@@ -35,6 +35,26 @@ function mount(element) {
   return render(React.createElement(StudioModeProvider, { initialAdvanced: false }, React.createElement(ModeSwitch), element));
 }
 
+test('Studio edits and saves a calculated report column with a labeled formula builder', async () => {
+  const calls = [];
+  const restore = stubFetch(calls);
+  const report = { key: 'stock', name: 'Stock report', entity: 'inventory', columns: ['lot_no'], filters: {} };
+  try {
+    mount(React.createElement(ReportsEditor, { controlToken: 't', draft: { reports: [report] } }));
+    const add = screen.getByRole('button', { name: 'Add calculated column' });
+    add.focus();
+    assert.equal(document.activeElement, add);
+    fireEvent.click(add);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Calculated column name 1' }), { target: { value: 'Unit cost' } });
+    const formula = screen.getByRole('textbox', { name: 'Formula 1' });
+    fireEvent.change(formula, { target: { value: 'supplier + 1' } });
+    assert.match(screen.getByRole('alert').textContent, /Unknown field/);
+    fireEvent.change(formula, { target: { value: 'ROUND(value / physical, 2)' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save changes' })); });
+    assert.deepEqual(calls[0].body, { ...report, expressions: [{ label: 'Unit cost', formula: 'ROUND(value / physical, 2)' }] });
+  } finally { restore(); }
+});
+
 function stubFetch(calls) {
   const original = globalThis.fetch;
   globalThis.fetch = async (url, init) => {

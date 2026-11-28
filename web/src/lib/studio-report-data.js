@@ -1,4 +1,4 @@
-import { STUDIO_REPORT_ROW_LIMIT, STUDIO_REPORT_SOURCES } from './studio-report-config.js';
+import { projectStudioReportRow, STUDIO_REPORT_ROW_LIMIT, STUDIO_REPORT_SOURCES } from './studio-report-config.js';
 import { availableQuantity, stockRowValues } from './stock-table.js';
 
 export const reportSourcePaths = new Map(STUDIO_REPORT_SOURCES.map(([path, dataset]) => [dataset, path]));
@@ -57,6 +57,6 @@ export function studioReportResult(report, definition, { locationId, stockRows =
     total: rows.length,
     truncated: rows.length > STUDIO_REPORT_ROW_LIMIT,
     rows: rows.slice(0, STUDIO_REPORT_ROW_LIMIT)
-      .map((row) => Object.fromEntries(definition.columns.map(({ key, label }) => [label, row[key] ?? '']))),
+      .map((row) => projectStudioReportRow(definition, row)),
   };
 }

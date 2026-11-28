@@ -1,4 +1,5 @@
 // GENERATED from api/src/lib/saas/studio-report-config.ts. Run api/scripts/sync-studio-report-to-web.mjs.
+import { evaluateFormula, FormulaError, formulaFields, validateFormula } from './formula.js';
 export const REPORT_DATASETS = [
     {
         value: 'inventory', label: 'Stock',
@@ -63,6 +64,8 @@ export function datasetOf(entity) {
     return REPORT_DATASETS.find((dataset) => dataset.value === entity);
 }
 export const STUDIO_REPORT_ROW_LIMIT = 500;
+export const STUDIO_REPORT_EXPRESSION_LIMIT = 8;
+export const STUDIO_REPORT_EXPRESSION_LABEL_LIMIT = 80;
 // Preserve the source URL segments used by the API entitlement and permission gates.
 export const STUDIO_REPORT_SOURCES = [
     ['stock', 'inventory'], ['counts', 'counts'], ['transfers', 'transfers'],
@@ -71,6 +74,36 @@ export const STUDIO_REPORT_SOURCES = [
 export function canViewStudioReports(role) {
     return ['ADMIN', 'ADMIN_USER', 'BRANCH_MANAGER', 'AUDITOR'].includes(role);
 }
+export function reportNumericFields(dataset) {
+    return dataset.columns.filter(({ type }) => type === 'number').map(({ value }) => value);
+}
+function compileReportExpressions(input, dataset, selected) {
+    if (input === undefined)
+        return [];
+    if (!Array.isArray(input) || input.length > STUDIO_REPORT_EXPRESSION_LIMIT)
+        return null;
+    const labels = new Set(selected.map(({ label }) => label.toLowerCase()));
+    const allowed = reportNumericFields(dataset);
+    const expressions = [];
+    for (const entry of input) {
+        if (!entry || typeof entry.label !== 'string' || typeof entry.formula !== 'string')
+            return null;
+        const label = entry.label.trim();
+        if (!label || entry.label.length > STUDIO_REPORT_EXPRESSION_LABEL_LIMIT || labels.has(label.toLowerCase()))
+            return null;
+        try {
+            const ast = validateFormula(entry.formula, allowed);
+            expressions.push({ key: `expression_${expressions.length + 1}`, label, ast, fields: [...formulaFields(ast)] });
+        }
+        catch (error) {
+            if (error instanceof FormulaError)
+                return null;
+            throw error;
+        }
+        labels.add(label.toLowerCase());
+    }
+    return expressions;
+}
 export function studioReportDefinition(report) {
     const dataset = datasetOf(report?.entity);
     if (!dataset || !Array.isArray(report?.columns) || report.columns.length > dataset.columns.length)
@@ -78,6 +111,9 @@ export function studioReportDefinition(report) {
     const byKey = new Map(dataset.columns.map((column) => [column.value, column]));
     const selected = [...new Set(report.columns)].map((key) => byKey.get(key));
     if (selected.some((column) => !column))
+        return null;
+    const expressions = compileReportExpressions(report.expressions, dataset, selected);
+    if (!expressions)
         return null;
     const suppliedFilters = report.filters === undefined ? {} : report.filters;
     if (!suppliedFilters || typeof suppliedFilters !== 'object' || Array.isArray(suppliedFilters))
@@ -93,12 +129,31 @@ export function studioReportDefinition(report) {
     const group = typeof report.groupBy === 'string' ? byKey.get(report.groupBy) : undefined;
     if (report.groupBy !== undefined && !group?.groupable)
         return null;
-    if (!group && selected.length === 0)
+    if (!group && selected.length === 0 && expressions.length === 0)
         return null;
     if (report.view !== undefined && report.view !== 'table' && (report.view !== 'bar' || !group))
         return null;
     const columns = group
         ? [{ key: group.value, label: group.label }, { key: 'records', label: 'Records' }]
-        : selected.map(({ value, label }) => ({ key: value, label }));
-    return { columns, filters, groupBy: group?.value, chart: report.view === 'bar' };
+        : [...selected.map(({ value, label }) => ({ key: value, label })), ...expressions.map(({ key, label }) => ({ key, label }))];
+    return { columns, expressions: group ? [] : expressions, filters, groupBy: group?.value, chart: report.view === 'bar' };
+}
+export function projectStudioReportRow(definition, row) {
+    const computed = new Map(definition.expressions.map(({ key, ast, fields }) => {
+        const values = {};
+        for (const field of fields) {
+            const value = row[field];
+            if (typeof value === 'number' && Number.isFinite(value))
+                values[field] = value;
+        }
+        try {
+            return [key, evaluateFormula(ast, values)];
+        }
+        catch (error) {
+            if (error instanceof FormulaError)
+                return [key, ''];
+            throw error;
+        }
+    }));
+    return Object.fromEntries(definition.columns.map(({ key, label }) => [label, computed.get(key) ?? row[key] ?? '']));
 }

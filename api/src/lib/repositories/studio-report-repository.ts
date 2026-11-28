@@ -3,7 +3,7 @@ import { prisma } from '../db.js';
 import { canAccessLocation } from '../inventory.js';
 import { seesInactiveItems } from '../item-master.js';
 import { LOT_COST_DECIMAL_PATTERN, LOT_COST_FIELDS, LOT_COST_TEXT_LIMIT, LOT_COST_WHITESPACE, MAX_FINITE_DECIMAL } from '../lot-cost.js';
-import { STUDIO_REPORT_ROW_LIMIT, type StudioReportDataset, type studioReportDefinition } from '../saas/studio-report-config.js';
+import { projectStudioReportRow, STUDIO_REPORT_ROW_LIMIT, type StudioReportDataset, type studioReportDefinition } from '../saas/studio-report-config.js';
 import type { TenantContext } from '../tenant-context.js';
 
 type Definition = NonNullable<ReturnType<typeof studioReportDefinition>>;
@@ -132,8 +132,8 @@ function reportSource(ctx: TenantContext, locationId: string, dataset: StudioRep
 export async function runStudioReport(
   ctx: TenantContext, locationId: string, dataset: StudioReportDataset, definition: Definition, assignedLocationIds: string[],
 ) {
-  const { columns, groupBy, filters, chart } = definition;
-  const fields = new Set([...columns.map(({ key }) => key), ...filters.map(([key]) => key)]);
+  const { columns, expressions, groupBy, filters, chart } = definition;
+  const fields = new Set([...columns.map(({ key }) => key), ...filters.map(([key]) => key), ...expressions.flatMap(({ fields }) => fields)]);
   const source = reportSource(ctx, locationId, dataset, fields, assignedLocationIds);
   const order = dataset === 'inventory' ? Prisma.sql`"itemId", "lotId"`
     : dataset === 'counts' || dataset === 'transfers' ? Prisma.sql`"createdAt", "id"`
@@ -163,7 +163,6 @@ export async function runStudioReport(
   const total = Number(records[0]?.total ?? 0);
   return {
     columns, groupBy: groupBy ?? null, chart, total, truncated: total > STUDIO_REPORT_ROW_LIMIT,
-    rows: records.map(({ reportData }) =>
-      Object.fromEntries(columns.map(({ key, label }) => [label, reportData[key] ?? '']))),
+    rows: records.map(({ reportData }) => projectStudioReportRow(definition, reportData)),
   };
 }

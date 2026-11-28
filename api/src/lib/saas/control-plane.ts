@@ -3,6 +3,7 @@ import { hashPassword, verifyPassword } from '../otp-auth.js';
 import { DEFAULT_TENANT_ID, PLAN_PRICES } from './tenant-scope.js';
 import { profileKey, type ImportKind, type ImportProfile } from '../import-profile.js';
 import { FormulaError, STOCK_FORMULA_FIELDS, validateFormula } from '../formula.js';
+import type { StudioReportExpression } from './studio-report-config.js';
 import { parseWebhookEndpoint, parseWebhookEvents, parseWebhookName } from '../webhook-events.js';
 import { ACTION_REGISTRY, COLUMN_ROLES, DEFAULT_STOCK_PAGE, MODULE_REGISTRY } from './control-plane-defaults.js';
 import { clonePage, ControlPlaneError, nowIso } from './control-plane-values.js';
@@ -263,6 +264,7 @@ export type ReportDefinition = {
   filters: Record<string, unknown>;
   groupBy?: string;
   view?: 'table' | 'bar';
+  expressions?: StudioReportExpression[];
 };
 
 export type AutomationDefinition = {

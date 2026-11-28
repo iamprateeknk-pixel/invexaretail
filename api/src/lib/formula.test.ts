@@ -37,6 +37,7 @@ test('plain-language errors for unknown fields, bad syntax and wrong argument co
   assert.match(message('physical ** 2'), /Unexpected "\*"/);
   assert.match(message('if(1, 2)'), /IF needs 3/);
   assert.match(message('sqrt(4)'), /Unknown function "SQRT"/);
+  assert.throws(() => validateFormula('constructor(1)', STOCK_FORMULA_FIELDS), /Unknown function "CONSTRUCTOR"/);
   assert.match(message('physical $ 2'), /not allowed/);
   assert.match(message('physical / (reserved - 20)'), /Division by zero/);
   assert.match(message(''), /Write a formula/);

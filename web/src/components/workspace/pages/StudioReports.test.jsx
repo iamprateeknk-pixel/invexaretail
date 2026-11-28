@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { WorkspaceProvider } from '../WorkspaceContext.jsx';
 import { StudioReports } from './StudioReports.jsx';
 
-test('published inventory reports render and export the server result instead of cached stock', async () => {
+test('published inventory reports render and export calculated server results instead of cached stock', async () => {
   const previous = globalThis.fetch;
   const downloads = [];
   const requests = [];
@@ -13,12 +13,13 @@ test('published inventory reports render and export the server result instead of
   globalThis.fetch = async (url) => {
     requests.push(url);
     return Response.json({
-      version: 3, columns: [{ key: 'available', label: 'Available' }, { key: 'item_code', label: 'Item code & name' }],
-      groupBy: null, chart: false, total: 1, truncated: false, rows: [{ Available: available, 'Item code & name': 'A1 · Nuts' }],
+      version: 3, columns: [{ key: 'available', label: 'Available' }, { key: 'item_code', label: 'Item code & name' }, { key: 'expression_1', label: 'Case quantity' }],
+      groupBy: null, chart: false, total: 1, truncated: false, rows: [{ Available: available, 'Item code & name': 'A1 · Nuts', 'Case quantity': available / 2 }],
     });
   };
   const workspace = {
-    runtimeConfig: { version: 3, reports: [{ key: 'snacks', name: 'Snack stock', entity: 'inventory', columns: ['available', 'item_code'], filters: { category: 'Snacks' } }] },
+    runtimeConfig: { version: 3, reports: [{ key: 'snacks', name: 'Snack stock', entity: 'inventory', columns: ['available', 'item_code'],
+      filters: { category: 'Snacks' }, expressions: [{ label: 'Case quantity', formula: 'available / 2' }] }] },
     authToken: 'test-token', locationId: 'warehouse',
     items: [{ id: 'a', name: 'Nuts', code: 'A1', category: 'Snacks' }],
     stockRows: [{ itemId: 'a', locationId: 'warehouse', physicalQuantity: 7 }, { itemId: 'a', locationId: 'store', physicalQuantity: 20 }],
@@ -27,11 +28,12 @@ test('published inventory reports render and export the server result instead of
   try {
     const { rerender } = render(<WorkspaceProvider value={workspace}><StudioReports /></WorkspaceProvider>);
     await screen.findByText('8');
-    assert.deepEqual(screen.getAllByRole('columnheader').map((header) => header.textContent), ['Available', 'Item code & name']);
+    assert.deepEqual(screen.getAllByRole('columnheader').map((header) => header.textContent), ['Available', 'Item code & name', 'Case quantity']);
+    assert.equal(screen.getByRole('cell', { name: '4' }).textContent, '4');
     assert.equal(screen.queryByText('7'), null);
     assert.deepEqual(requests, ['/api/v1/reports/studio/stock?reportKey=snacks&locationId=warehouse']);
     fireEvent.click(screen.getByRole('button', { name: 'Export published report' }));
-    assert.deepEqual(downloads, [[[ { Available: 8, 'Item code & name': 'A1 · Nuts' } ], 'studio-snacks']]);
+    assert.deepEqual(downloads, [[[ { Available: 8, 'Item code & name': 'A1 · Nuts', 'Case quantity': 4 } ], 'studio-snacks']]);
     available = 9;
     rerender(<WorkspaceProvider value={{ ...workspace, stockRows: [...workspace.stockRows] }}><StudioReports /></WorkspaceProvider>);
     await screen.findByText('9');

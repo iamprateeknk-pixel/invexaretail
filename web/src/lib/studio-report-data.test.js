@@ -83,3 +83,19 @@ test('the database-free demo shows the lot label and leaves stock value blank', 
   });
   assert.deepEqual(result.rows, [{ Lot: 'Batch A', Value: '' }]);
 });
+
+test('report expressions use the dataset’s numeric fields and honor missing inputs', () => {
+  const report = { entity: 'inventory', columns: [], expressions: [
+    { label: 'Free stock', formula: 'MAX(available, 0)' },
+    { label: 'Value per unit', formula: 'value / physical' },
+  ] };
+  const definition = studioReportDefinition(report);
+  assert.ok(definition);
+  const result = studioReportResult(report, definition, {
+    locationId: 'pick-face',
+    stockRows: [{ locationId: 'pick-face', physicalQuantity: 10, reservedQuantity: 2, availableQuantity: 8 }],
+  });
+  assert.deepEqual(result.rows, [{ 'Free stock': 8, 'Value per unit': '' }]);
+  assert.equal(studioReportDefinition({ ...report, expressions: [{ label: 'Ambiguous', formula: 'item_code + 1' }] }), null);
+  assert.equal(studioReportDefinition({ ...report, columns: ['available'], expressions: [{ label: 'available', formula: '1' }] }), null);
+});

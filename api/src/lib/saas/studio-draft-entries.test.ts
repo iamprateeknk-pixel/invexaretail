@@ -21,6 +21,8 @@ test('release validation rejects an invalid stored report definition', () => {
   const draft = plane.ensureDraft(locked(plane));
   const report = { ...draft.reports[0], groupBy: 'available', view: 'bar' as const };
   assert.equal(code(() => validateStudioRelease({ ...draft, reports: [report] })), 'INVALID_REPORT');
+  const invalidExpression = { ...draft.reports[0], expressions: [{ label: 'Unavailable field', formula: 'item_code * 2' }] };
+  assert.equal(code(() => validateStudioRelease({ ...draft, reports: [invalidExpression] })), 'INVALID_REPORT');
 });
 
 test('the browser uses the generated copy of the report catalog and validator', () => {

@@ -4216,6 +4216,7 @@ export interface components {
             /** @description Number of matching records or groups before the output limit. */
             total: number;
             truncated: boolean;
+            /** @description Values are keyed by the displayed column label. An unavailable input or invalid calculation produces a blank calculated cell. */
             rows: {
                 [key: string]: string | number;
             }[];
@@ -4225,6 +4226,11 @@ export interface components {
             name: string;
             entity: string;
             columns: string[];
+            /** @description Calculated columns for individual records. Expressions use only numeric fields from the selected dataset. */
+            expressions?: {
+                label: string;
+                formula: string;
+            }[];
             /** @description Exact match values for allowlisted columns. Filter values must match their column type. */
             filters?: {
                 [key: string]: string | number;
