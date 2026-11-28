@@ -19,13 +19,16 @@ From `web/`:
 ```sh
 E2E_WEB_URL=https://<staging-web-host> \
 E2E_API_URL=https://<staging-api-host> \
+E2E_EXPECTED_RELEASE=<first 12 characters of the staging commit SHA> \
 E2E_EMAIL=<staging admin email> \
 E2E_PASSWORD=<staging admin password> \
 npx playwright test -c playwright.staging.config.js
 ```
 
-When any `E2E_*` variable is missing, every spec **skips with an explanatory
+When a URL or test credential is missing, every spec **skips with an explanatory
 message** — the default CI run (mocked specs, no staging secrets) stays green.
+For a configured run, preflight reads the API's public `/meta` endpoint without credentials.
+It requires the explicit staging marker (`INVEXA_ENV=staging`) and the expected release before any journey starts.
 Do not point these at production: the journeys write real records (a one-unit
 order is fulfilled; a count is recorded).
 

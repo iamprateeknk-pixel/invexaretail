@@ -10,6 +10,7 @@ import { defineConfig } from '@playwright/test';
 // Run (from web/):
 //   E2E_WEB_URL=https://staging-web.example \
 //   E2E_API_URL=https://staging-api.example \
+//   E2E_EXPECTED_RELEASE=012345abcdef \
 //   E2E_EMAIL=<staging user email> E2E_PASSWORD=<staging user password> \
 //   npx playwright test -c playwright.staging.config.js
 //
@@ -18,6 +19,7 @@ import { defineConfig } from '@playwright/test';
 // staging run is part of the R10 evidence, not a formality.
 export default defineConfig({
   testDir: './e2e/staging',
+  globalSetup: './e2e/staging-preflight.js',
   timeout: 90_000,
   expect: { timeout: 15_000 },
   retries: 0,

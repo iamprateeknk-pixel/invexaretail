@@ -34,12 +34,14 @@ Run (from `web/`):
 
 ```sh
 E2E_WEB_URL=https://<staging-web> E2E_API_URL=https://<staging-api> \
+E2E_EXPECTED_RELEASE=<first-12-characters-of-staging-commit> \
 E2E_EMAIL=<staging admin> E2E_PASSWORD=<staging admin password> \
 npx playwright test -c playwright.staging.config.js
 ```
 
-Without the `E2E_*` variables every spec **skips with a message**, so CI stays
-green. Fixtures are discovered from the live API (locations, catalogue, first
+Without the staging URLs and test credentials every spec **skips with a message**. A configured run
+requires the API's explicit staging marker and the matching release before sending credentials.
+Fixtures are discovered from the live API (locations, catalogue, first
 stocked lot) — no hardcoded ids, no hardcoded credentials. Journeys: login,
 stock check, transfer create → confirm (confirm leg conditional — a fresh
 transfer needs the picker flow first; see `web/e2e/staging/README.md`),

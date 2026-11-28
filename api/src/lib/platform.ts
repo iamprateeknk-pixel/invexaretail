@@ -33,12 +33,13 @@ export const PLATFORM_CAPABILITIES = [
   'drift-native',
 ] as const;
 
-export function buildPlatformMeta(release: string) {
+export function buildPlatformMeta(release: string, env = process.env) {
   return {
     ok: true,
     service: 'retail-inventory-api',
     apiVersion: API_VERSION,
     release,
+    ...(env.INVEXA_ENV === 'staging' ? { environment: 'staging' as const } : {}),
     capabilities: [...PLATFORM_CAPABILITIES],
   };
 }
