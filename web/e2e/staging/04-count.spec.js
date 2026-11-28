@@ -1,50 +1,70 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { currentSection } from '../support.js';
-import { apiContext, apiLogin, discoverFixtures, guardStaging, signInViaUi } from './staging-support.js';
+import { apiContext, apiLogin, guardStaging, signInViaUi } from './staging-support.js';
 
 // Golden journey 4 — stock count flow (audit R10).
-// An ADMIN can record an ad-hoc blind count (POST /api/v1/stock-counts);
+// An ADMIN can record an ad-hoc count (POST /api/v1/stock-counts);
 // operational roles need an assignment first, which is why the staging
 // user must be an admin (see README). The count is recorded for exactly
 // the book quantity of a stocked lot, so the staging data stays
 // variance-free. Re-submitting with the same requestId must NOT create a
 // second count: the API answers 200 { duplicate: true } for a replayed
-// requestId, or 409 when the lot is already waiting for review — either
-// outcome proves the guard; a second fresh 201 would fail this test.
+// requestId and returns the original count ID.
 
 guardStaging(test);
 
-test('record a blind count for a stocked lot; a replay does not double-record', async ({ page }) => {
+test('replay a committed stock count and reject a different quantity for the same request', async ({ page }) => {
   const { token, user } = await apiLogin();
   expect(user.role, 'staging user must be ADMIN for ad-hoc counts (operational roles need assignments)').toBe('ADMIN');
   const api = await apiContext(token);
   try {
-    const { stocked, items } = await discoverFixtures(api);
-    test.skip(!stocked, 'Staging has no stocked location — seed opening stock before running R10.');
-    const item = items.find((entry) => entry.id === stocked.row.itemId);
-    const lot = (item?.lots ?? []).find((entry) => entry.id === stocked.row.lotId);
-    const requestId = `e2e-r10-${Date.now()}`;
+    const locationId = process.env.E2E_COUNT_LOCATION;
+    test.skip(!locationId, 'Set E2E_COUNT_LOCATION to a dedicated staging count fixture.');
+    const listCounts = async () => {
+      const response = await api.get('/api/v1/counts');
+      expect(response.status()).toBe(200);
+      return (await response.json()).counts;
+    };
+    const pending = new Set((await listCounts()).filter((count) =>
+      count.locationId === locationId && count.submittedBy === user.id && count.status === 'PENDING_REVIEW',
+    ).map(({ lotId }) => lotId));
+    const stock = await api.get(`/api/v1/stock/${encodeURIComponent(locationId)}`);
+    expect(stock.status()).toBe(200);
+    const catalog = await api.get('/api/v1/items');
+    expect(catalog.status()).toBe(200);
+    const { items } = await catalog.json();
+    const lots = new Map(items.flatMap((item) => (item.lots ?? []).map((lot) => [lot.id, lot.lotNo])));
+    const row = (await stock.json()).items.find((entry) => Number(entry.bookQuantity) > 0 &&
+      lots.get(entry.lotId) && !pending.has(entry.lotId));
+    expect(row, 'The dedicated location needs a stocked lot without a pending count by this admin').toBeTruthy();
+    const requestId = randomUUID();
 
     const payload = {
-      itemId: stocked.row.itemId,
-      locationId: stocked.location.id,
-      lotNo: lot?.lotNo,
-      physicalQuantity: Number(stocked.row.bookQuantity),
+      itemId: row.itemId,
+      locationId,
+      lotNo: lots.get(row.lotId),
+      physicalQuantity: Number(row.bookQuantity),
       requestId,
     };
-    const first = await api.post('/api/v1/stock-counts', { data: payload });
+    const submit = (data) => api.post('/api/v1/stock-counts', { data, headers: { 'X-Mutation-Id': requestId } });
+    const first = await submit(payload);
     const firstBody = await first.json().catch(() => ({}));
-    expect([200, 201], `count submit: ${JSON.stringify(firstBody)}`).toContain(first.status());
-    expect(firstBody.count ?? firstBody.duplicate, 'count submit returns a count (or a duplicate marker)').toBeTruthy();
+    expect(first.status(), 'Create a fresh count').toBe(201);
+    expect(firstBody.count?.id).toBeTruthy();
+    expect(firstBody.count.lotId).toBe(row.lotId);
+    test.info().annotations.push({ type: 'count-id', description: firstBody.count.id });
 
-    const replay = await api.post('/api/v1/stock-counts', { data: payload });
+    const replay = await submit(payload);
     const replayBody = await replay.json().catch(() => ({}));
-    const guarded =
-      (replay.status() === 200 && replayBody.duplicate === true) || replay.status() === 409;
-    expect(guarded, `replay must be deduped (200 duplicate) or refused (409); got ${replay.status()} ${JSON.stringify(replayBody)}`).toBe(true);
+    expect(replay.status(), 'Replay returns the committed business receipt').toBe(200);
+    expect(replayBody.duplicate).toBe(true);
+    expect(replayBody.count.id).toBe(firstBody.count.id);
 
-    const counts = await (await api.get('/api/v1/counts')).json();
-    expect(Array.isArray(counts.counts ?? counts), 'counts list is readable').toBe(true);
+    const changed = await submit({ ...payload, physicalQuantity: payload.physicalQuantity + 1 });
+    expect(changed.status(), 'The same request ID cannot submit a different quantity').toBe(409);
+    const saved = (await listCounts()).filter((count) => count.requestId === requestId);
+    expect(saved.map(({ id }) => id)).toEqual([firstBody.count.id]);
   } finally {
     await api.dispose();
   }
