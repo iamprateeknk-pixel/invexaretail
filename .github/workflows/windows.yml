@@ -97,6 +97,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Signing the installer failed' }
       - name: Record release artifact checksums
         run: |
+          if ($env:SIGNTOOL) {
+            $installer = "dist\InvexaRetail-Setup-$env:BUILD_NAME.exe"
+            & $env:SIGNTOOL verify /pa /tw "mobile\build\windows\x64\runner\Release\InvexaRetail.exe" $installer
+            if ($LASTEXITCODE -ne 0) { throw 'Windows signature or timestamp verification failed' }
+          }
           $mode = if ($env:SIGNTOOL) { 'release' } else { 'unsigned' }
           node mobile/scripts/release-manifest.mjs windows $mode dist/release-manifest.json "dist/InvexaRetail-Windows-$env:BUILD_NAME-portable.zip" "dist/InvexaRetail-Setup-$env:BUILD_NAME.exe"
       - name: Upload Windows artifacts

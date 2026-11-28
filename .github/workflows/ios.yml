@@ -162,6 +162,19 @@ jobs:
           flutter build ipa --release \
             --build-name=$BUILD_NAME --build-number=$BUILD_NUMBER \
             --export-options-plist="$RUNNER_TEMP/ExportOptions.plist"
+      - name: Verify the exported iOS app signature
+        if: env.INVEXA_IOS_SIGN == 'true'
+        run: |
+          set -euo pipefail
+          ipa=(mobile/build/ios/ipa/*.ipa)
+          test "${#ipa[@]}" -eq 1
+          expanded=$(mktemp -d "$RUNNER_TEMP/invexa-ipa-verify.XXXXXX")
+          ditto -x -k "${ipa[0]}" "$expanded"
+          app=("$expanded"/Payload/*.app)
+          test "${#app[@]}" -eq 1
+          codesign --verify --deep --strict "${app[0]}"
+          signature=$(codesign -dvv "${app[0]}" 2>&1)
+          grep -Fxq "TeamIdentifier=$IOS_TEAM_ID" <<< "$signature"
       - name: Record signed artifact checksums
         if: env.INVEXA_IOS_SIGN == 'true'
         run: |
