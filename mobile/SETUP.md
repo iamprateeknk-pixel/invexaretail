@@ -75,7 +75,9 @@ On macOS or Linux, run `shasum -a 256 <file>`. Compare the result with the
 artifact's `sha256` entry.
 
 Signed builds check signatures before publishing the manifest. Android checks
-the APK and app bundle against the release key. iOS checks the device target,
+the APK and app bundle against the release key. Android CI also compares the
+APK package name and version with the build and checks the app bundle archive.
+iOS checks the device target,
 bundle identifier and version in both exported packages, plus the signature
 and team for signed builds. Windows checks Authenticode signatures and timestamps.
 Installation and store acceptance still require device and distribution tests.

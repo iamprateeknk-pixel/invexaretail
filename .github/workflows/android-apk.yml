@@ -39,7 +39,7 @@ jobs:
         with:
           node-version: 22
       - name: Test release manifest
-        run: node --test mobile/scripts/release-manifest.test.mjs
+        run: node --test mobile/scripts/release-manifest.test.mjs mobile/scripts/android-package.test.mjs
       - name: Read app version from pubspec.yaml
         run: |
           version=$(sed -n 's/^version:[[:space:]]*//p' mobile/pubspec.yaml | tr -d '[:space:]')
@@ -92,6 +92,19 @@ jobs:
         run: |
           flutter build appbundle --release --build-name=$BUILD_NAME --build-number=$BUILD_NUMBER
           flutter build apk --release --build-name=$BUILD_NAME --build-number=$BUILD_NUMBER
+      - name: Verify built Android packages
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK path is required}}"
+          aapt=$(find "$sdk/build-tools" -name aapt2 -type f | sort -V | tail -n 1)
+          test -x "$aapt"
+          "$aapt" dump badging mobile/build/app/outputs/flutter-apk/app-release.apk | node mobile/scripts/android-package.mjs
+          aab=mobile/build/app/outputs/bundle/release/app-release.aab
+          unzip -tq "$aab"
+          entries=$(unzip -Z1 "$aab")
+          grep -Fxq 'BundleConfig.pb' <<< "$entries"
+          grep -Fxq 'base/manifest/AndroidManifest.xml' <<< "$entries"
+          grep -Fxq 'base/dex/classes.dex' <<< "$entries"
       - name: Verify Android release signatures
         if: github.event_name != 'pull_request'
         env:
