@@ -29,6 +29,11 @@ When a URL or test credential is missing, every spec **skips with an explanatory
 message** — the default CI run (mocked specs, no staging secrets) stays green.
 For a configured run, preflight reads the API's public `/meta` endpoint without credentials.
 It requires the explicit staging marker (`INVEXA_ENV=staging`) and the expected release before any journey starts.
+The browser must send its API requests to `E2E_API_URL` directly. Use the
+same origin for both URLs if staging serves the workspace and API together.
+The suite blocks browser service workers and rejects redirects on browser
+navigation, browser writes, and direct API calls. Configure the final staging
+origins in both variables.
 Do not point these at production: the journeys write real records (a one-unit
 order is fulfilled; a count is recorded).
 

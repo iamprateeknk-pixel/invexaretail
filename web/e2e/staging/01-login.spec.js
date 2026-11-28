@@ -1,5 +1,5 @@
 import { expect, request, test } from '@playwright/test';
-import { PASSWORD, apiLogin, guardStaging, signInViaUi } from './staging-support.js';
+import { PASSWORD, apiLogin, guardStaging, openStagingWorkspace, signInViaUi } from './staging-support.js';
 
 // Golden journey 1 — login (audit R10).
 // Proves, against the REAL staging stack (no mocks):
@@ -12,7 +12,7 @@ import { PASSWORD, apiLogin, guardStaging, signInViaUi } from './staging-support
 guardStaging(test);
 
 test('API: wrong password is rejected, right password returns a token and a company', async () => {
-  const ctx = await request.newContext({ baseURL: process.env.E2E_API_URL });
+  const ctx = await request.newContext({ baseURL: process.env.E2E_API_URL, maxRedirects: 0 });
   try {
     const bad = await ctx.post('/api/v1/auth/login', {
       data: { email: process.env.E2E_EMAIL, password: `${PASSWORD}-wrong` },
@@ -40,7 +40,7 @@ test('browser: a person can sign in with the staging credentials', async ({ page
 });
 
 test('browser: a wrong password keeps the person on the login form', async ({ page }) => {
-  await page.goto('/');
+  await openStagingWorkspace(page);
   await page.getByLabel('Email').fill(process.env.E2E_EMAIL);
   await page.getByLabel('Password').fill(`${PASSWORD}-wrong`);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();

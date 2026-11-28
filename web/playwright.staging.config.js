@@ -26,6 +26,7 @@ export default defineConfig({
   workers: 1,
   use: {
     baseURL: process.env.E2E_WEB_URL,
+    serviceWorkers: 'block',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },

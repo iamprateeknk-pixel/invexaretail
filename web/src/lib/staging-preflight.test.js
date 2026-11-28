@@ -1,6 +1,31 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { verifyStagingTarget } from '../../e2e/staging-preflight.js';
+import { guardStagingBrowser } from '../../e2e/staging-browser.js';
+
+test('staging browser blocks unexpected API origins and redirects before following them', async () => {
+  let routeHandler;
+  await guardStagingBrowser({ route: async (_matcher, handler) => { routeHandler = handler; } },
+    'https://workspace.example.test', 'https://staging.example.test');
+  const run = async (url, { status = 200, method = 'POST', navigation = false } = {}) => {
+    const actions = [];
+    const route = {
+      request: () => ({ url: () => url, method: () => method, isNavigationRequest: () => navigation }),
+      abort: async () => { actions.push('abort'); },
+      fetch: async (options) => { assert.equal(options.maxRedirects, 0); actions.push('fetch'); return { status: () => status }; },
+      fulfill: async () => { actions.push('fulfill'); },
+      continue: async () => { actions.push('continue'); },
+    };
+    await routeHandler(route);
+    return actions;
+  };
+  assert.deepEqual(await run('https://production.example.test/api/v1/auth/login'), ['abort']);
+  assert.deepEqual(await run('https://workspace.example.test/api/v1/auth/login'), ['abort']);
+  assert.deepEqual(await run('https://staging.example.test/api/v1/auth/login', { status: 307 }), ['fetch', 'abort']);
+  assert.deepEqual(await run('https://workspace.example.test/', { method: 'GET', navigation: true, status: 302 }), ['fetch', 'abort']);
+  assert.deepEqual(await run('https://staging.example.test/api/v1/auth/login'), ['fetch', 'fulfill']);
+  assert.deepEqual(await run('https://workspace.example.test/assets/app.js', { method: 'GET' }), ['continue']);
+});
 
 test('staging preflight verifies the exact release without following redirects or sending credentials', async () => {
   const release = 'abcdef123456';
