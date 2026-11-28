@@ -53,10 +53,12 @@ Transfers, counts and fulfilled orders create staging records. Keep them as evid
 | `02-stock-check.spec.js` | stock check | `GET /stock/:locationId` rows satisfy `available = onHand − reserved`; the stocked item is findable via item search and its detail names the location |
 | `03-transfer.spec.js` | transfer from assignment to receipt | A warehouse picker completes and packs a one-unit transfer. The admin confirms, dispatches and receives it. Replaying the receipt leaves stock posted exactly once. |
 | `04-count.spec.js` | count submission and replay | At `E2E_COUNT_LOCATION`, the original count ID is returned on replay, changed quantity is rejected, and exactly one count is recorded. |
-| `05-order-fulfil.spec.js` | order fulfil | Create a one-unit order at the stocked location → fulfil → 200, and the lot's on-hand drops by exactly one |
+| `05-order-fulfil.spec.js` | order fulfil and replay | At `E2E_ORDER_LOCATION`, reserve and fulfil one unit. Replaying the command and trying a new command leave exactly one unit deducted and the reservation released. |
 
 ## Transfer settings
 
 Set `E2E_PICKER_EMAIL` and `E2E_PICKER_PASSWORD` for a warehouse picker in the same staging company, assigned to `E2E_TRANSFER_SOURCE`. Set `E2E_TRANSFER_SOURCE` and `E2E_TRANSFER_DESTINATION` to distinct dedicated location IDs. The source needs a lot with at least two units on hand and one available. The transfer journey skips when these extra settings are absent.
 
 Set `E2E_COUNT_LOCATION` to the dedicated staging location for the count journey. It needs a stocked lot without a pending count by the test admin. The count is retained with its original receipt.
+
+Set `E2E_ORDER_LOCATION` to a dedicated staging order fixture with a lot that has at least two available units. The fulfilled order is retained.

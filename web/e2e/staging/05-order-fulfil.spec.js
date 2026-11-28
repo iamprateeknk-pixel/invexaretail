@@ -1,49 +1,68 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
-import { apiContext, apiLogin, discoverFixtures, guardStaging, signInViaUi } from './staging-support.js';
+import { apiContext, apiLogin, guardStaging, signInViaUi } from './staging-support.js';
 
 // Golden journey 5 — order create → fulfil (audit R10).
 // Channel orders are admin-only (POST /api/v1/orders, requireAdmin). The
 // order is placed against the stocked location for one unit of the
-// stocked item, then fulfilled (POST /api/v1/orders/:id/fulfill), which
-// is the step that actually decrements stock through the canonical
-// posting path. Afterwards the location's on-hand for that lot must be
-// exactly one less than before — the end-to-end money/stock assertion of
-// this pack.
+// stocked item, then fulfilled through the canonical posting path.
+// Read totals across lots because the allocation policy chooses the lot.
 
 guardStaging(test);
 
-test('create a one-unit order at the stocked location and fulfil it', async ({ page }) => {
+test('reserve and fulfil a one-unit order, then replay without a second posting', async ({ page }) => {
+  const locationId = process.env.E2E_ORDER_LOCATION;
+  test.skip(!locationId, 'Set E2E_ORDER_LOCATION to a dedicated staging order fixture.');
   const { token, user } = await apiLogin();
   expect(user.role, 'staging user must be ADMIN to create channel orders').toBe('ADMIN');
   const api = await apiContext(token);
   try {
-    const { stocked } = await discoverFixtures(api);
-    test.skip(!stocked, 'Staging has no stocked location — seed opening stock before running R10.');
-    const before = Number(stocked.row.bookQuantity);
-    test.skip(before < 2, 'Staging stocked row has < 2 units — fulfil leg needs a spare unit.');
+    const readStock = async () => {
+      const response = await api.get(`/api/v1/stock/${encodeURIComponent(locationId)}`);
+      expect(response.status()).toBe(200);
+      return (await response.json()).items;
+    };
+    const initial = await readStock();
+    const stocked = initial.find((row) => Number(row.bookQuantity) >= 2 && Number(row.availableQuantity) >= 2);
+    expect(stocked, 'The dedicated order location needs a lot with at least two available units').toBeTruthy();
+    const milliUnits = (quantity) => Math.round(Number(quantity) * 1_000);
+    const oneUnit = milliUnits(1);
+    const totals = (rows) => rows.filter(({ itemId }) => itemId === stocked.itemId).reduce((total, row) => ({
+      onHand: total.onHand + milliUnits(row.bookQuantity),
+      reserved: total.reserved + milliUnits(row.reservedQuantity),
+    }), { onHand: 0, reserved: 0 });
+    const before = totals(initial);
 
     const create = await api.post('/api/v1/orders', {
       data: {
         channel: 'E2E-STAGING',
-        fulfillmentLocationId: stocked.location.id,
-        lines: [{ itemId: stocked.row.itemId, quantity: 1 }],
+        fulfillmentLocationId: locationId,
+        lines: [{ itemId: stocked.itemId, quantity: 1 }],
       },
     });
     const createBody = await create.json().catch(() => ({}));
-    expect([200, 201], `order create: ${JSON.stringify(createBody)}`).toContain(create.status());
-    const order = createBody.order ?? createBody;
+    expect(create.status(), 'Create a new order').toBe(201);
+    const order = createBody.order;
     expect(order?.id, 'order create returns an order id').toBeTruthy();
+    expect(order.status).toBe('RESERVED');
+    test.info().annotations.push({ type: 'order-id', description: order.id });
+    expect(totals(await readStock())).toEqual({ ...before, reserved: before.reserved + oneUnit });
 
-    const fulfil = await api.post(`/api/v1/orders/${order.id}/fulfill`, { data: {} });
-    const fulfilBody = await fulfil.json().catch(() => ({}));
-    expect(fulfil.status(), `order fulfil: ${JSON.stringify(fulfilBody)}`).toBe(200);
+    const path = `/api/v1/orders/${encodeURIComponent(order.id)}/fulfill`;
+    const command = { data: {}, headers: { 'X-Mutation-Id': randomUUID() } };
+    const fulfil = await api.post(path, command);
+    expect(fulfil.status(), 'Fulfil the reserved order').toBe(200);
+    expect((await fulfil.json()).order).toMatchObject({ id: order.id, status: 'FULFILLED' });
+    const after = { onHand: before.onHand - oneUnit, reserved: before.reserved };
+    expect(totals(await readStock())).toEqual(after);
 
-    const stockBody = await (await api.get(`/api/v1/stock/${stocked.location.id}`)).json();
-    const after = (stockBody.items ?? []).find(
-      (entry) => entry.itemId === stocked.row.itemId && entry.lotId === stocked.row.lotId,
-    );
-    expect(after, 'the stocked row is still readable after fulfil').toBeTruthy();
-    expect(Number(after.bookQuantity), 'fulfilment decremented on-hand by exactly one').toBe(before - 1);
+    const replay = await api.post(path, command);
+    expect(replay.status(), 'Replay the successful fulfilment').toBe(200);
+    expect(replay.headers()['idempotent-replay']).toBe('true');
+    expect((await replay.json()).order).toMatchObject({ id: order.id, status: 'FULFILLED' });
+    const newCommand = await api.post(path, { data: {}, headers: { 'X-Mutation-Id': randomUUID() } });
+    expect(newCommand.status(), 'A new command cannot fulfil an already fulfilled order').toBe(409);
+    expect(totals(await readStock())).toEqual(after);
   } finally {
     await api.dispose();
   }
