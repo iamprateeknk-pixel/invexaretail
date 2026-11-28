@@ -255,8 +255,9 @@ export async function commitStudioRelease(plane: ControlPlane, scope: ScopeConte
       snapshot.versions = [...snapshot.versions.filter(([id]) => id !== companyId), [companyId, history]];
       snapshot.audit = [...snapshot.audit, ...audit].slice(-500);
       snapshot.outbox = [...snapshot.outbox, ...outbox].slice(-200);
+      const reportLocationIds = [...new Set((published.reports ?? []).flatMap(({ schedule }) => schedule ? [schedule.locationId] : []))];
       await persistControlPlaneRows(plane, snapshot, { companyId, actorId: scope.actorId, versionId: published.id,
-        reviewerId: published.releaseReview?.reviewerId, scheduled: Boolean(activation) });
+        reviewerId: published.releaseReview?.reviewerId, scheduled: Boolean(activation), reportLocationIds });
     }
     if (draft) plane.drafts.set(companyId, draft);
     else plane.drafts.delete(companyId);

@@ -5,7 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { FormulaError, validateFormula } from '@/lib/formula.js';
-import { reportNumericFields, STUDIO_REPORT_EXPRESSION_LIMIT, studioReportDefinition } from '@/lib/studio-report-config.js';
+import { reportNumericFields, STUDIO_REPORT_CADENCES, STUDIO_REPORT_EXPRESSION_LIMIT, studioReportDefinition, studioReportSchedule } from '@/lib/studio-report-config.js';
 import { controlRequest } from './control-api';
 import {
   AUTOMATION_ACTIONS, AUTOMATION_EVENTS, AUTOMATION_SCHEDULES, ENTITY_OPTIONS, FIELD_TYPE_OPTIONS, MOBILE_SCREENS, OFFLINE_HOURS_OPTIONS,
@@ -253,9 +253,98 @@ function ReportExpressions({ dataset, expressions = [], grouped, onChange }) {
   );
 }
 
+function ReportSchedule({ controlToken, schedule, onChange }) {
+  const [locations, setLocations] = useState(null);
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const enabled = Boolean(schedule);
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    controlRequest('/studio/v1/reports/locations', { token: controlToken, signal: controller.signal })
+      .then(({ locations }) => {
+        if (!controller.signal.aborted) {
+          setLocations(locations);
+          setError('');
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setError('Could not load the company locations.');
+      });
+    return () => controller.abort();
+  }, [controlToken, enabled, attempt]);
+
+  return (
+    <fieldset className="space-y-2">
+      <legend className="text-sm font-medium">Schedule</legend>
+      <Choice label="Run report" value={schedule?.cadence ?? ''} options={[{ value: '', label: 'On demand only' }, ...STUDIO_REPORT_CADENCES]}
+        onChange={(cadence) => onChange(cadence ? { cadence, locationId: schedule?.locationId ?? '' } : undefined)} />
+      {enabled && <>
+        <p className="text-xs text-muted-foreground">
+          Uses the company timezone after publishing. Company administrators can open the result in Reports.
+        </p>
+        {error ? <div className="flex flex-wrap items-center gap-2">
+          <p role="alert" className="text-xs text-destructive">{error}</p>
+          <Button type="button" variant="outline" size="sm" onClick={() => { setError(''); setAttempt((count) => count + 1); }}>Retry</Button>
+        </div> : !locations ? <p role="status" className="text-xs text-muted-foreground">Loading company locations…</p>
+          : <Choice label="Report location" value={schedule.locationId} options={[
+            { value: '', label: 'Choose location' }, ...locations.map(({ id, name }) => ({ value: id, label: name })),
+          ]} onChange={(locationId) => onChange({ ...schedule, locationId })} />}
+      </>}
+    </fieldset>
+  );
+}
+
+const reportRunState = {
+  PENDING: 'Waiting to run', DONE: 'Ready', CANCELLED: 'Cancelled', DEAD_LETTER: 'Failed',
+};
+
+function ReportRunHistory({ controlToken, reports }) {
+  const [runs, setRuns] = useState(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  async function refresh() {
+    setLoading(true);
+    setError('');
+    try {
+      const response = await controlRequest('/studio/v1/reports/runs', { token: controlToken });
+      setRuns(response.runs ?? []);
+    } catch {
+      setError('Could not load report runs.');
+    } finally {
+      setLoading(false);
+    }
+  }
+  return (
+    <details className="rounded-lg border p-3" onToggle={(event) => {
+      if (event.currentTarget.open && !runs && !loading) void refresh();
+    }}>
+      <summary className="cursor-pointer text-sm font-medium">Scheduled report history</summary>
+      <div className="mt-3 space-y-2">
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        {loading && <p role="status" className="text-sm text-muted-foreground">Loading scheduled runs…</p>}
+        {!loading && runs?.length === 0 && <p className="text-sm text-muted-foreground">No scheduled reports have run yet.</p>}
+        {runs?.length > 0 && <ul className="divide-y">
+          {runs.map((run) => (
+            <li key={run.id} className="grid gap-1 py-2 text-sm sm:grid-cols-[minmax(0,1fr)_auto]">
+              <span className="break-words">{reports.find(({ key }) => key === run.reportKey)?.name ?? run.reportKey}</span>
+              <span className="text-muted-foreground">{run.occurrence} · Version {run.configVersion} · {reportRunState[run.status] ?? run.status}
+                {run.failureCode === 'NO_ACTIVE_ADMINS' && ' · No active company administrator'}
+                {run.failureCode === 'REPORT_FAILED' && ' · Report could not run'}
+              </span>
+            </li>
+          ))}
+        </ul>}
+        <Button type="button" variant="outline" size="sm" onClick={refresh} disabled={loading}>Refresh runs</Button>
+      </div>
+    </details>
+  );
+}
+
 export function ReportsEditor({ controlToken, draft, onSaved }) {
   const entries = draft?.reports ?? [];
   return (
+    <div className="grid gap-4">
     <StudioListEditor
       title="Reports"
       description="Choose columns and exact match filters. Group results to count records by category, status or another supported field."
@@ -279,6 +368,7 @@ export function ReportsEditor({ controlToken, draft, onSaved }) {
           return [key, number];
         }));
         const payload = { ...report, filters };
+        if (report.schedule && !studioReportSchedule(report.schedule)) throw new Error('Choose a company location for the schedule.');
         if (report.expressions?.length && !studioReportDefinition(payload)) {
           throw new Error('Give each calculated column a unique name and use a valid formula with numeric fields from this report.');
         }
@@ -307,6 +397,8 @@ export function ReportsEditor({ controlToken, draft, onSaved }) {
               <ReportFilters dataset={dataset} filters={report.filters} onChange={(filters) => set({ filters })} />
               <ReportExpressions dataset={dataset} expressions={report.expressions} grouped={Boolean(report.groupBy)}
                 onChange={(expressions) => set({ expressions: expressions.length ? expressions : undefined })} />
+              <ReportSchedule controlToken={controlToken} schedule={report.schedule}
+                onChange={(schedule) => set({ schedule })} />
             </>}
             <Advanced>
               <Text label="Technical key" mono value={report.key} onChange={(key) => isNew && set({ key })} />
@@ -316,6 +408,8 @@ export function ReportsEditor({ controlToken, draft, onSaved }) {
         );
       }}
     />
+    <ReportRunHistory key={controlToken} controlToken={controlToken} reports={entries} />
+    </div>
   );
 }
 

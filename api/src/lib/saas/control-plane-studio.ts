@@ -46,7 +46,7 @@ function validateAutomationForPublish(automation: AutomationDefinition): void {
 function validateReport(report: ReportDefinition): void {
   if (!report || typeof report.key !== 'string' || !/^[a-zA-Z0-9_.-]{1,100}$/.test(report.key)
     || typeof report.name !== 'string' || !report.name.trim() || report.name.length > 160 || !studioReportDefinition(report)) {
-    throw new ControlPlaneError('Choose a supported dataset, columns, typed filters, grouping, and valid calculated columns.', 'INVALID_REPORT', 400);
+    throw new ControlPlaneError('Check the report dataset, columns, filters, grouping, formulas, and schedule.', 'INVALID_REPORT', 400);
   }
 }
 

@@ -32,6 +32,11 @@
         "name": "locationId", "in": "query", "required": true,
         "schema": { "type": "string", "minLength": 1, "maxLength": 191 }
       },
+      "StudioReportScheduled": {
+        "name": "scheduled", "in": "query", "required": false,
+        "description": "Company administrators may request the latest completed snapshot for the active published version at the scheduled location.",
+        "schema": { "type": "string", "enum": ["true"] }
+      },
       "IdempotencyKey": {
         "name": "requestId",
         "in": "query",
@@ -59,6 +64,13 @@
         "required": ["version", "columns", "groupBy", "chart", "total", "truncated", "rows"],
         "properties": {
           "version": { "type": "integer", "description": "Published configuration version used for the report." },
+          "scheduledRun": {
+            "type": "object", "required": ["occurrence", "finishedAt"],
+            "properties": {
+              "occurrence": { "type": "string", "format": "date", "description": "Scheduled date in the company timezone." },
+              "finishedAt": { "type": ["string", "null"], "format": "date-time" }
+            }
+          },
           "columns": {
             "type": "array",
             "items": {
@@ -85,6 +97,13 @@
           "name": { "type": "string" },
           "entity": { "type": "string" },
           "columns": { "type": "array", "items": { "type": "string" } },
+          "schedule": {
+            "type": "object", "required": ["cadence", "locationId"],
+            "properties": {
+              "cadence": { "type": "string", "enum": ["daily@09:00", "daily@18:00", "weekly@mon", "monthly@1"] },
+              "locationId": { "type": "string", "minLength": 1, "maxLength": 191 }
+            }
+          },
           "expressions": {
             "type": "array", "maxItems": 8,
             "description": "Calculated columns for individual records. Expressions use only numeric fields from the selected dataset.",
@@ -7217,7 +7236,7 @@
         "summary": "Run a published stock report at the selected location",
         "description": "The lot column identifies the stock lot. Value is on-hand quantity times landed unit cost or purchase rate, rounded to two decimal places. Unpriced lots return a blank value.",
         "security": [{ "bearerAuth": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/StudioReportKey" }, { "$ref": "#/components/parameters/StudioReportLocation" }],
+        "parameters": [{ "$ref": "#/components/parameters/StudioReportKey" }, { "$ref": "#/components/parameters/StudioReportLocation" }, { "$ref": "#/components/parameters/StudioReportScheduled" }],
         "responses": {
           "200": {
             "description": "Scoped rows or groups from the published definition.",
@@ -7237,7 +7256,7 @@
         "operationId": "getStudioCountReport",
         "summary": "Run a published stock-count report at the selected location",
         "security": [{ "bearerAuth": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/StudioReportKey" }, { "$ref": "#/components/parameters/StudioReportLocation" }],
+        "parameters": [{ "$ref": "#/components/parameters/StudioReportKey" }, { "$ref": "#/components/parameters/StudioReportLocation" }, { "$ref": "#/components/parameters/StudioReportScheduled" }],
         "responses": {
           "200": {
             "description": "Scoped rows or groups from the published definition.",
@@ -7257,7 +7276,7 @@
         "operationId": "getStudioTransferReport",
         "summary": "Run a published transfer report at the selected location",
         "security": [{ "bearerAuth": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/StudioReportKey" }, { "$ref": "#/components/parameters/StudioReportLocation" }],
+        "parameters": [{ "$ref": "#/components/parameters/StudioReportKey" }, { "$ref": "#/components/parameters/StudioReportLocation" }, { "$ref": "#/components/parameters/StudioReportScheduled" }],
         "responses": {
           "200": {
             "description": "Scoped rows or groups from the published definition. Counterparty locations outside the viewer's scope have no name in the result.",
@@ -7277,7 +7296,7 @@
         "operationId": "getStudioSalesOrderReport",
         "summary": "Run a published sales order report at the selected location",
         "security": [{ "bearerAuth": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/StudioReportKey" }, { "$ref": "#/components/parameters/StudioReportLocation" }],
+        "parameters": [{ "$ref": "#/components/parameters/StudioReportKey" }, { "$ref": "#/components/parameters/StudioReportLocation" }, { "$ref": "#/components/parameters/StudioReportScheduled" }],
         "responses": {
           "200": {
             "description": "Scoped rows or groups from the published definition.",
@@ -7297,7 +7316,7 @@
         "operationId": "getStudioPurchaseOrderReport",
         "summary": "Run a published purchase order report at the selected location",
         "security": [{ "bearerAuth": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/StudioReportKey" }, { "$ref": "#/components/parameters/StudioReportLocation" }],
+        "parameters": [{ "$ref": "#/components/parameters/StudioReportKey" }, { "$ref": "#/components/parameters/StudioReportLocation" }, { "$ref": "#/components/parameters/StudioReportScheduled" }],
         "responses": {
           "200": {
             "description": "Scoped rows or groups from the published definition.",

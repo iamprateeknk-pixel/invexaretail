@@ -13,9 +13,12 @@ import { createHandoff, redeemHandoff } from '../lib/saas/session-handoff.js';
 import { isAllowedOrigin, normalizeOrigin } from '../lib/cors-origins.js';
 import { listStudioAutomationRuns, retryStudioAutomationRun } from '../lib/saas/studio-automation-worker.js';
 import { listLocationsForCompany } from '../lib/repositories/location-repository.js';
+import { listScheduledStudioReportRuns } from '../lib/repositories/studio-report-repository.js';
+import type { TenantContext } from '../lib/tenant-context.js';
 import { getIndustryPack } from '../lib/industry-packs.js';
 import { findCompanyProfile } from '../lib/repository.js';
 import { compareStudioVersions, describeStudioVersion, readStudioVersions } from '../lib/saas/studio-versions.js';
+import { studioReportSchedule } from '../lib/saas/studio-report-config.js';
 
 function sendError(res: Response, error: unknown): void {
   if (error instanceof StudioConfigConflict) {
@@ -945,9 +948,41 @@ studioRouter.post('/rules/evaluate', (req: Request, res: Response) => {
   res.json({ success: true, outcomes: controlPlane.evaluateRule(scopedCompany(req), req.body ?? {}) });
 });
 
-studioRouter.post('/reports', (req: Request, res: Response) => {
+function studioReportContext(req: Request): TenantContext {
+  const scope = requireScope(req);
+  return { companyId: scopedCompany(req), tenantId: scope.tenantId, userId: scope.actorId, role: 'ADMIN' };
+}
+
+studioRouter.get('/reports/locations', async (req: Request, res: Response) => {
   try {
-    res.json({ success: true, draft: controlPlane.upsertReport(requireScope(req), req.body) });
+    const locations = await listLocationsForCompany(studioReportContext(req));
+    res.set('Cache-Control', 'no-store');
+    res.json({ locations: locations.map(({ id, name }) => ({ id, name })) });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+studioRouter.get('/reports/runs', async (req: Request, res: Response) => {
+  try {
+    res.set('Cache-Control', 'no-store');
+    const runs = resolveDatabaseUrl() ? await listScheduledStudioReportRuns(studioReportContext(req)) : [];
+    res.json({ runs });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+studioRouter.post('/reports', async (req: Request, res: Response) => {
+  try {
+    const scope = requireScope(req);
+    if (req.body?.schedule !== undefined) {
+      const schedule = studioReportSchedule(req.body.schedule);
+      if (!schedule || !(await listLocationsForCompany(studioReportContext(req))).some(({ id }) => id === schedule.locationId)) {
+        throw new ControlPlaneError('Choose a valid schedule and a location in this company.', 'INVALID_REPORT', 400);
+      }
+    }
+    res.json({ success: true, draft: controlPlane.upsertReport(scope, req.body) });
   } catch (error) {
     sendError(res, error);
   }

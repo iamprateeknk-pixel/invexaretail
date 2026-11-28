@@ -35,6 +35,27 @@ function mount(element) {
   return render(React.createElement(StudioModeProvider, { initialAdvanced: false }, React.createElement(ModeSwitch), element));
 }
 
+test('Studio saves a report schedule for a location loaded from the locked company', async () => {
+  const original = globalThis.fetch;
+  const report = { key: 'stock', name: 'Stock report', entity: 'inventory', columns: ['lot_no'], filters: {} };
+  let saved;
+  globalThis.fetch = async (url, request) => {
+    if (String(url).includes('/studio/v1/reports/locations')) {
+      return Response.json({ locations: [{ id: 'warehouse', name: 'Main warehouse' }] });
+    }
+    saved = JSON.parse(request.body);
+    return Response.json({ success: true });
+  };
+  try {
+    mount(React.createElement(ReportsEditor, { controlToken: 't', draft: { reports: [report] } }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Run report' }), { target: { value: 'daily@09:00' } });
+    await screen.findByRole('option', { name: 'Main warehouse' });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Report location' }), { target: { value: 'warehouse' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save changes' })); });
+    assert.deepEqual(saved, { ...report, schedule: { cadence: 'daily@09:00', locationId: 'warehouse' } });
+  } finally { globalThis.fetch = original; }
+});
+
 test('Studio edits and saves a calculated report column with a labeled formula builder', async () => {
   const calls = [];
   const restore = stubFetch(calls);

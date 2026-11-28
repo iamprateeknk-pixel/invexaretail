@@ -92,6 +92,12 @@ test('HTTP: runtime config is authenticated, company-scoped, and follows Studio 
     });
     const studioAuth = { Authorization: `Bearer ${groceryLock.body.token}` };
     const previousVersion = before.body.runtime.version;
+    assert.equal((await json(url, '/studio/v1/reports/runs', { headers: { Authorization: `Bearer ${grocery}` } })).status, 401);
+    assert.equal((await json(url, '/studio/v1/reports/locations', { headers: { Authorization: `Bearer ${grocery}` } })).status, 401);
+    const reportLocations = await json(url, '/studio/v1/reports/locations', { headers: studioAuth });
+    assert.equal(reportLocations.status, 200);
+    assert.ok(reportLocations.body.locations.length > 0);
+    assert.equal(reportLocations.body.locations.some(({ id }: { id: string }) => id === 'loc-jaipur-1'), false);
     const nonControlRuns = await json(url, '/studio/v1/automations/runs', { headers: { Authorization: `Bearer ${grocery}` } });
     assert.equal(nonControlRuns.status, 401);
     assert.deepEqual((await json(url, '/studio/v1/automations/runs', { headers: studioAuth })).body.runs, []);
@@ -139,6 +145,7 @@ test('HTTP: runtime config is authenticated, company-scoped, and follows Studio 
       expressions: [{ label: 'Unit cost', formula: 'ROUND(value / physical, 2)' }] };
     assert.equal((await saveReport({ ...valuationReport, expressions: [{ label: 'Unit cost', formula: 'supplier + 1' }] })).status, 400);
     assert.equal((await saveReport({ ...valuationReport, expressions: [{ label: 'Value', formula: '1' }] })).status, 400);
+    assert.equal((await saveReport({ ...valuationReport, schedule: { cadence: 'daily@09:00', locationId: 'loc-jaipur-1' } })).status, 400);
     assert.equal((await saveReport(valuationReport)).status, 200);
     const workflow = {
       key: 'dispatch.live', name: 'Dispatch review', version: 1, enforce: true, graph: { nodes: [

@@ -28,7 +28,8 @@ import { canAccessLocation as canAccessOrderLocation } from './opext-shared.js';
 import { controlPlane } from '../lib/saas/control-plane.js';
 import { readStudioRuntime } from '../lib/saas/studio-versions.js';
 import { canViewStudioReports, STUDIO_REPORT_SOURCES, studioReportDefinition } from '../lib/saas/studio-report-config.js';
-import { runStudioReport } from '../lib/repositories/studio-report-repository.js';
+import { findScheduledStudioReport, runStudioReport } from '../lib/repositories/studio-report-repository.js';
+import { featureForEntitlementPath } from '../lib/saas/entitlements.js';
 
 const router = Router();
 router.use(extractToken, requireAuth, enforcePermissionOverrides);
@@ -62,9 +63,10 @@ for (const [path, dataset] of STUDIO_REPORT_SOURCES) {
       return sendError(res, 403, 'FORBIDDEN', 'This role cannot run published Studio reports.');
     }
     if (!requireDatabaseForReport(res)) return;
-    const { reportKey, locationId } = req.query;
+    const { reportKey, locationId, scheduled } = req.query;
     if (typeof reportKey !== 'string' || !/^[a-zA-Z0-9_.-]{1,100}$/.test(reportKey)
-      || typeof locationId !== 'string' || !locationId || locationId.length > 191) {
+      || typeof locationId !== 'string' || !locationId || locationId.length > 191
+      || (scheduled !== undefined && scheduled !== 'true')) {
       return sendError(res, 400, 'VALIDATION_FAILED', 'Choose a published report and a location.');
     }
     const ctx = tenantContextFor(req);
@@ -79,6 +81,22 @@ for (const [path, dataset] of STUDIO_REPORT_SOURCES) {
     if (!report) return sendError(res, 404, 'NOT_FOUND', 'Published report not found.');
     const definition = studioReportDefinition(report);
     if (!definition) return sendError(res, 422, 'VALIDATION_FAILED', 'Update this report in Studio before running it.');
+    if (scheduled) {
+      if (ctx.role !== 'ADMIN') return sendError(res, 403, 'FORBIDDEN', 'Only company administrators can view scheduled results.');
+      const feature = featureForEntitlementPath(path);
+      if (!feature || runtime.killSwitches[feature] === false || runtime.modules[feature] !== true) {
+        return sendError(res, 403, 'FORBIDDEN', 'This report dataset is currently unavailable.');
+      }
+      const previous = report.schedule?.locationId === locationId
+        ? await findScheduledStudioReport(ctx, locationId, reportKey, runtime.version) : null;
+      if (!previous?.result || typeof previous.result !== 'object' || Array.isArray(previous.result)) {
+        return sendError(res, 404, 'NOT_FOUND', 'No completed scheduled run is available for this location and published version.');
+      }
+      res.set('Cache-Control', 'no-store');
+      return res.json({ ...previous.result, version: runtime.version, scheduledRun: {
+        occurrence: previous.occurrence, finishedAt: previous.finishedAt,
+      } });
+    }
     const result = await runStudioReport(ctx, locationId, dataset, definition, assignedLocationIds);
     res.set('Cache-Control', 'no-store');
     return res.json({ version: runtime.version, ...result });

@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { resolveDatabaseUrl } from '../db.js';
 import type { ControlPlane } from './control-plane.js';
+import { ControlPlaneError } from './control-plane-values.js';
 import {
   applyControlPlaneSnapshot,
   serializeControlPlane,
@@ -688,7 +689,10 @@ export class StudioConfigConflict extends Error {
   constructor() { super('Studio configuration changed in another session. Refresh the company configuration before trying again.'); }
 }
 
-type StudioReleaseEvent = { companyId: string; actorId: string; versionId: string; reviewerId?: string; scheduled?: boolean };
+type StudioReleaseEvent = {
+  companyId: string; actorId: string; versionId: string; reviewerId?: string;
+  scheduled?: boolean; reportLocationIds?: string[];
+};
 
 /** Coordinate live policy reads with publication of a company configuration. */
 export async function lockStudioConfig(tx: Prisma.TransactionClient, companyId: string, mode: 'shared' | 'exclusive'): Promise<void> {
@@ -721,6 +725,15 @@ async function applyDiffInTransaction(diff: SnapshotDiff, nextRows: ControlPlane
       const expected = previous.configs.filter((row) => row.companyId === companyId);
       const comparable = (rows: readonly unknown[]) => rows.map(stableStringify).sort();
       if (stableStringify(comparable(current)) !== stableStringify(comparable(expected))) throw new StudioConfigConflict();
+    }
+    if (release?.reportLocationIds?.length) {
+      const locations = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM "Location" WHERE "companyId" = ${release.companyId}
+          AND id = ANY(${release.reportLocationIds}::text[]) ORDER BY id FOR SHARE
+      `;
+      if (locations.length !== release.reportLocationIds.length) {
+        throw new ControlPlaneError('Choose locations in this company for all scheduled reports before publishing.', 'INVALID_REPORT', 400);
+      }
     }
     if (release?.reviewerId) {
       const [reviewer] = await tx.$queryRaw<{ id: string }[]>`

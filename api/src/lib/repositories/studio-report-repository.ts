@@ -131,6 +131,7 @@ function reportSource(ctx: TenantContext, locationId: string, dataset: StudioRep
 
 export async function runStudioReport(
   ctx: TenantContext, locationId: string, dataset: StudioReportDataset, definition: Definition, assignedLocationIds: string[],
+  db: Pick<Prisma.TransactionClient, '$queryRaw'> = prisma,
 ) {
   const { columns, expressions, groupBy, filters, chart } = definition;
   const fields = new Set([...columns.map(({ key }) => key), ...filters.map(([key]) => key), ...expressions.flatMap(({ fields }) => fields)]);
@@ -156,7 +157,7 @@ export async function runStudioReport(
         SELECT "reportData", count(*) OVER () AS "total"
         FROM "matching" ORDER BY ${order}
       `;
-  const records = await prisma.$queryRaw<QueryRow[]>`
+  const records = await db.$queryRaw<QueryRow[]>`
     WITH "sourceRows" AS (${source}), "matching" AS (SELECT * FROM "sourceRows" ${matches})
     ${select} LIMIT ${STUDIO_REPORT_ROW_LIMIT}
   `;
@@ -165,4 +166,28 @@ export async function runStudioReport(
     columns, groupBy: groupBy ?? null, chart, total, truncated: total > STUDIO_REPORT_ROW_LIMIT,
     rows: records.map(({ reportData }) => projectStudioReportRow(definition, reportData)),
   };
+}
+
+export async function findScheduledStudioReport(ctx: TenantContext, locationId: string, reportKey: string, configVersion: number) {
+  if (ctx.role !== 'ADMIN') return null;
+  const [admin, company] = await Promise.all([
+    prisma.user.findFirst({
+      where: { id: ctx.userId, companyId: ctx.companyId, role: 'ADMIN', status: 'ACTIVE' }, select: { id: true },
+    }),
+    prisma.controlPlaneCompany.findUnique({ where: { id: ctx.companyId }, select: { status: true } }),
+  ]);
+  if (!admin || company?.status !== 'active') return null;
+  return prisma.studioReportRun.findFirst({
+    where: { companyId: ctx.companyId, reportKey, locationId, configVersion, status: 'DONE' },
+    orderBy: [{ occurrence: 'desc' }, { id: 'desc' }],
+    select: { occurrence: true, finishedAt: true, result: true },
+  });
+}
+
+export function listScheduledStudioReportRuns(ctx: TenantContext) {
+  return prisma.studioReportRun.findMany({
+    where: { companyId: ctx.companyId }, orderBy: [{ nextAttemptAt: 'desc' }, { id: 'desc' }], take: 25,
+    select: { id: true, reportKey: true, occurrence: true, configVersion: true, status: true,
+      attempts: true, nextAttemptAt: true, finishedAt: true, failureCode: true },
+  });
 }

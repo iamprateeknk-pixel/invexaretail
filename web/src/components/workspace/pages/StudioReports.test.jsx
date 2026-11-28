@@ -5,6 +5,34 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { WorkspaceProvider } from '../WorkspaceContext.jsx';
 import { StudioReports } from './StudioReports.jsx';
 
+test('the scheduled report uses the saved result and exports the same rows', async () => {
+  const previous = globalThis.fetch;
+  const downloads = [];
+  globalThis.fetch = async (url) => {
+    const scheduled = String(url).includes('scheduled=true');
+    return Response.json({
+      version: 4, columns: [{ key: 'lot_no', label: 'Lot' }], rows: [{ Lot: scheduled ? 'SAVED LOT' : 'LIVE LOT' }],
+      ...(scheduled ? { scheduledRun: { occurrence: '2030-01-07' } } : {}),
+    });
+  };
+  try {
+    render(<WorkspaceProvider value={{
+      role: 'ADMIN', locationId: 'warehouse', authToken: 'token',
+      runtimeConfig: { version: 4, reports: [{ key: 'lots', name: 'Lots', entity: 'inventory', columns: ['lot_no'],
+        schedule: { cadence: 'daily@09:00', locationId: 'warehouse' } }] },
+      downloadReportCsv: (...args) => downloads.push(args),
+    }}><StudioReports /></WorkspaceProvider>);
+    await screen.findByText('LIVE LOT');
+    const button = screen.getByRole('button', { name: 'Latest scheduled run' });
+    fireEvent.click(button);
+    await screen.findByText('SAVED LOT');
+    assert.equal(button.getAttribute('aria-pressed'), 'true');
+    assert.equal(screen.queryByText('LIVE LOT'), null);
+    fireEvent.click(screen.getByRole('button', { name: 'Export published report' }));
+    assert.deepEqual(downloads, [[[{ Lot: 'SAVED LOT' }], 'studio-lots']]);
+  } finally { cleanup(); globalThis.fetch = previous; }
+});
+
 test('published inventory reports render and export calculated server results instead of cached stock', async () => {
   const previous = globalThis.fetch;
   const downloads = [];

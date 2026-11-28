@@ -3,11 +3,13 @@ import { randomUUID } from 'node:crypto';
 import test, { type TestContext } from 'node:test';
 import express from 'express';
 import { prisma } from '../lib/db.js';
+import { listScheduledStudioReportRuns } from '../lib/repositories/studio-report-repository.js';
 import { createEnhancedUser } from '../lib/enterprise-repository.js';
 import { generateJWT } from '../lib/otp-auth.js';
 import { controlPlane, type ReportDefinition } from '../lib/saas/control-plane.js';
 import { enforcePlanEntitlements } from '../lib/saas/entitlements.js';
 import { enforceOperationalCompanyScope } from '../lib/saas/tenant-scope.js';
+import { drainStudioReportRuns, enqueueStudioReportSchedules } from '../lib/saas/studio-report-worker.js';
 import { extractToken } from './enterprise-auth.js';
 import reportsRouter from './reports.js';
 
@@ -52,12 +54,102 @@ async function reportApi(t: TestContext) {
   t.after(() => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }));
   const address = server.address();
   assert.ok(address && typeof address === 'object');
-  return async (token: string, key: string, locationId: string, source: string) => {
-    const path = `/api/v1/reports/studio/${source}?${new URLSearchParams({ reportKey: key, locationId })}`;
+  return async (token: string, key: string, locationId: string, source: string, scheduled = false) => {
+    const params = new URLSearchParams({ reportKey: key, locationId });
+    if (scheduled) params.set('scheduled', 'true');
+    const path = `/api/v1/reports/studio/${source}?${params}`;
     const response = await fetch(`http://127.0.0.1:${address.port}${path}`, { headers: { Authorization: `Bearer ${token}` } });
     return { status: response.status, body: await response.json().catch(() => ({})) };
   };
 }
+
+integration('company-timezone report schedules run once, preserve the snapshot, and stay inside the owning company', async (t) => {
+  process.env.CONTROL_PLANE_PERSIST_IN_TESTS = '1';
+  const owner = await fixture();
+  const foreign = await fixture();
+  t.after(async () => {
+    await prisma.studioReportRun.deleteMany({ where: { companyId: owner.companyId } });
+    await prisma.controlPlaneConfig.deleteMany({ where: { companyId: owner.companyId } });
+    await prisma.controlPlaneCompany.deleteMany({ where: { id: owner.companyId } });
+  });
+  await prisma.companyProfile.update({ where: { id: owner.companyId }, data: { timezone: 'Asia/Kolkata' } });
+  await prisma.controlPlaneCompany.create({ data: {
+    id: owner.companyId, name: owner.companyId, tenantId: 'tenant-invexa', status: 'active', planId: 'pro',
+    createdAt: '2026-01-01T00:00:00Z', entitlements: { OMS: true }, limitOverrides: {}, billing: {},
+  } });
+  const report = { key: 'picked', name: 'Picked orders', entity: 'orders', columns: ['order_no'], filters: {},
+    schedule: { cadence: 'daily@09:00', locationId: owner.locationId } };
+  const unrelated = { ...report, key: 'foreign-location', schedule: { ...report.schedule, locationId: foreign.locationId } };
+  await config(owner.companyId, [report, unrelated], 2, 'draft');
+  const now = new Date('2030-01-07T03:30:00Z');
+  await enqueueStudioReportSchedules(now);
+  assert.equal(await prisma.studioReportRun.count({ where: { companyId: owner.companyId } }), 0);
+  await config(owner.companyId, [report, unrelated], 2, 'published');
+  const request = await reportApi(t);
+  const branchManager = await owner.user('BRANCH_MANAGER', [owner.locationId]);
+  assert.equal((await request(owner.admin.token, report.key, owner.locationId, 'orders', true)).status, 404);
+  assert.equal((await request(branchManager.token, report.key, owner.locationId, 'orders', true)).status, 403);
+  assert.equal((await request(foreign.admin.token, report.key, owner.locationId, 'orders', true)).status, 404);
+  await enqueueStudioReportSchedules(new Date(now.getTime() - 1_000));
+  assert.equal(await prisma.studioReportRun.count({ where: { companyId: owner.companyId } }), 0);
+  const orderAt = (f: typeof owner, locationId: string, externalReference: string) => ({
+    companyId: f.companyId, fulfillmentLocationId: locationId, createdById: f.admin.id, externalReference,
+    channel: 'POS', status: 'PACKED',
+  });
+  await prisma.order.createMany({ data: [
+    orderAt(owner, owner.locationId, 'VISIBLE'), orderAt(owner, owner.secondLocationId, 'OTHER-BRANCH'),
+    orderAt(foreign, foreign.locationId, 'OTHER-TENANT'),
+  ] });
+  await Promise.all([enqueueStudioReportSchedules(now), enqueueStudioReportSchedules(now)]);
+  await Promise.all([drainStudioReportRuns(now), drainStudioReportRuns(now)]);
+  const runs = await prisma.studioReportRun.findMany({ where: { companyId: owner.companyId }, orderBy: { reportKey: 'asc' } });
+  assert.deepEqual(runs.map(({ status, attempts }) => ({ status, attempts })), [
+    { status: 'CANCELLED', attempts: 1 }, { status: 'DONE', attempts: 1 },
+  ]);
+  await prisma.order.create({ data: orderAt(owner, owner.locationId, 'AFTER-SCHEDULE') });
+  const snapshot = await request(owner.admin.token, report.key, owner.locationId, 'orders', true);
+  assert.equal(snapshot.status, 200, JSON.stringify(snapshot.body));
+  assert.equal(snapshot.body.version, 2);
+  assert.equal(snapshot.body.scheduledRun.occurrence, '2030-01-07');
+  assert.deepEqual(snapshot.body.rows, [{ 'Order no.': 'VISIBLE' }]);
+  const history = (f: typeof owner) => listScheduledStudioReportRuns({
+    companyId: f.companyId, userId: f.admin.id, role: 'ADMIN', tenantId: 'tenant-invexa',
+  });
+  const ownerHistory = await history(owner);
+  assert.equal(ownerHistory.length, 2);
+  assert.ok(ownerHistory.every((run) => !('result' in run)));
+  assert.deepEqual(await history(foreign), []);
+  assert.equal((await request(foreign.admin.token, report.key, foreign.locationId, 'orders', true)).status, 404);
+  assert.equal((await request(owner.admin.token, report.key, owner.secondLocationId, 'orders', true)).status, 404);
+  const notifications = await prisma.userNotification.findMany({ where: { type: 'studio.report', companyId: owner.companyId } });
+  assert.deepEqual(notifications.map(({ userId }) => userId), [owner.admin.id]);
+  assert.equal(await prisma.userNotification.count({ where: { type: 'studio.report', companyId: foreign.companyId } }), 0);
+  await prisma.controlPlaneCompany.update({ where: { id: owner.companyId }, data: { status: 'suspended' } });
+  assert.equal((await request(owner.admin.token, report.key, owner.locationId, 'orders', true)).status, 404);
+  await prisma.controlPlaneCompany.update({ where: { id: owner.companyId }, data: { status: 'active' } });
+  const nextDay = new Date('2030-01-08T03:30:00Z');
+  await enqueueStudioReportSchedules(nextDay);
+  await config(owner.companyId, [{ ...report, schedule: undefined }], 3, 'published');
+  await drainStudioReportRuns(nextDay);
+  assert.ok((await prisma.studioReportRun.findMany({ where: { companyId: owner.companyId, occurrence: '2030-01-08' } }))
+    .every(({ status, result }) => status === 'CANCELLED' && result === null));
+  assert.equal((await request(owner.admin.token, report.key, owner.locationId, 'orders', true)).status, 404);
+  await config(owner.companyId, [report], 4, 'published');
+  const retryDay = new Date('2030-01-09T03:30:00Z');
+  await prisma.user.update({ where: { id: owner.admin.id, companyId: owner.companyId }, data: { status: 'INACTIVE' } });
+  await enqueueStudioReportSchedules(retryDay);
+  await drainStudioReportRuns(retryDay);
+  const findRetry = () => prisma.studioReportRun.findFirstOrThrow({ where: { companyId: owner.companyId, configVersion: 4 } });
+  const failed = await findRetry();
+  assert.equal(failed.failureCode, 'NO_ACTIVE_ADMINS');
+  assert.equal(failed.result, null);
+  await prisma.user.update({ where: { id: owner.admin.id, companyId: owner.companyId }, data: { status: 'ACTIVE' } });
+  await drainStudioReportRuns(new Date(failed.nextAttemptAt.getTime() - 1));
+  assert.equal((await findRetry()).attempts, 1);
+  await drainStudioReportRuns(failed.nextAttemptAt);
+  assert.equal((await findRetry()).status, 'DONE');
+  assert.equal((await findRetry()).attempts, 2);
+});
 
 integration('published order reports apply company and branch scope, typed filters, grouping and output limits in PostgreSQL', async (t) => {
   process.env.CONTROL_PLANE_PERSIST_IN_TESTS = '1';

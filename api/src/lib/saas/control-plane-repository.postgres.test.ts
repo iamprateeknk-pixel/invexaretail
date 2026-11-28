@@ -78,6 +78,29 @@ function lockedScope(plane: ControlPlane, companyId = 'default-company') {
   return plane.requireControlSession(selected.token).scope;
 }
 
+integration('publication requires a scheduled report location owned by the locked company', async () => {
+  process.env.CONTROL_PLANE_PERSIST_IN_TESTS = '1';
+  const plane = new ControlPlane();
+  await hydrateControlPlaneRows(plane);
+  const { company } = plane.createCompany(platformScope(plane), {
+    name: 'Report Scheduling', planId: 'pro', adminName: 'Owner', adminEmail: `${randomUUID()}@test.invexa.local`,
+  });
+  await persistControlPlaneRows(plane);
+  const scope = lockedScope(plane, company.id);
+  const locationId = randomUUID();
+  await prisma.location.create({ data: { id: locationId, companyId: 'default-company', code: locationId, name: 'Report warehouse', type: 'warehouse' } });
+  const current = plane.published.get(company.id)!.id;
+  const report = { key: 'scheduled-stock', name: 'Stock by lot', entity: 'inventory', columns: ['lot_no'], filters: {},
+    schedule: { cadence: 'weekly@mon', locationId } };
+  plane.upsertReport(scope, report);
+  const command = { draftRevision: studioDraftRevision(plane.drafts.get(company.id))! };
+  await assert.rejects(commitStudioRelease(plane, scope, command), { code: 'INVALID_REPORT' });
+  assert.equal((await readStudioVersions(plane, company.id)).active?.id, current);
+  await prisma.location.update({ where: { id: locationId }, data: { companyId: company.id } });
+  const published = await commitStudioRelease(plane, scope, command);
+  assert.deepEqual(published.reports.find(({ key }) => key === report.key), report);
+});
+
 integration('a delegated approval is durable and the approver must still be a company admin at publication', async () => {
   process.env.CONTROL_PLANE_PERSIST_IN_TESTS = '1';
   const maker = new ControlPlane();

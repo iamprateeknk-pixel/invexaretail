@@ -4207,6 +4207,15 @@ export interface components {
         StudioReportResult: {
             /** @description Published configuration version used for the report. */
             version: number;
+            scheduledRun?: {
+                /**
+                 * Format: date
+                 * @description Scheduled date in the company timezone.
+                 */
+                occurrence: string;
+                /** Format: date-time */
+                finishedAt: string | null;
+            };
             columns: {
                 key: string;
                 label: string;
@@ -4226,6 +4235,11 @@ export interface components {
             name: string;
             entity: string;
             columns: string[];
+            schedule?: {
+                /** @enum {string} */
+                cadence: "daily@09:00" | "daily@18:00" | "weekly@mon" | "monthly@1";
+                locationId: string;
+            };
             /** @description Calculated columns for individual records. Expressions use only numeric fields from the selected dataset. */
             expressions?: {
                 label: string;
@@ -5979,6 +5993,8 @@ export interface components {
     parameters: {
         StudioReportKey: string;
         StudioReportLocation: string;
+        /** @description Company administrators may request the latest completed snapshot for the active published version at the scheduled location. */
+        StudioReportScheduled: "true";
         /** @description Client-supplied idempotency key. Mutating endpoints that accept one return the original result on replay instead of double-posting (ADR-006). Most endpoints in this contract take it as a body field, not a query parameter - see each operation. */
         IdempotencyKey: string;
         /** @description Exactly-once replay key, created once when the person acts and reused on every retry (including after a restart). 8-128 characters of letters, digits and . _ : -. A retry with the same id and the same request returns the original 2xx response with `Idempotent-Replay: true` and does not run again; a concurrent duplicate gets 409 MUTATION_IN_PROGRESS with Retry-After; the same id for a different request is 422 MUTATION_ID_REUSED. */
@@ -6872,6 +6888,8 @@ export interface operations {
             query: {
                 reportKey: components["parameters"]["StudioReportKey"];
                 locationId: components["parameters"]["StudioReportLocation"];
+                /** @description Company administrators may request the latest completed snapshot for the active published version at the scheduled location. */
+                scheduled?: components["parameters"]["StudioReportScheduled"];
             };
             header?: never;
             path?: never;
@@ -6937,6 +6955,8 @@ export interface operations {
             query: {
                 reportKey: components["parameters"]["StudioReportKey"];
                 locationId: components["parameters"]["StudioReportLocation"];
+                /** @description Company administrators may request the latest completed snapshot for the active published version at the scheduled location. */
+                scheduled?: components["parameters"]["StudioReportScheduled"];
             };
             header?: never;
             path?: never;
@@ -7002,6 +7022,8 @@ export interface operations {
             query: {
                 reportKey: components["parameters"]["StudioReportKey"];
                 locationId: components["parameters"]["StudioReportLocation"];
+                /** @description Company administrators may request the latest completed snapshot for the active published version at the scheduled location. */
+                scheduled?: components["parameters"]["StudioReportScheduled"];
             };
             header?: never;
             path?: never;
@@ -7067,6 +7089,8 @@ export interface operations {
             query: {
                 reportKey: components["parameters"]["StudioReportKey"];
                 locationId: components["parameters"]["StudioReportLocation"];
+                /** @description Company administrators may request the latest completed snapshot for the active published version at the scheduled location. */
+                scheduled?: components["parameters"]["StudioReportScheduled"];
             };
             header?: never;
             path?: never;
@@ -7132,6 +7156,8 @@ export interface operations {
             query: {
                 reportKey: components["parameters"]["StudioReportKey"];
                 locationId: components["parameters"]["StudioReportLocation"];
+                /** @description Company administrators may request the latest completed snapshot for the active published version at the scheduled location. */
+                scheduled?: components["parameters"]["StudioReportScheduled"];
             };
             header?: never;
             path?: never;

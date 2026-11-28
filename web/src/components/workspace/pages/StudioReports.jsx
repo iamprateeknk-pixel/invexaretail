@@ -11,16 +11,21 @@ import { ErrorState, LoadingState } from '@/components/ui/feedback-states';
 
 export function StudioReports() {
   const workspace = useWorkspace();
-  const { runtimeConfig, locationId, authToken, downloadReportCsv } = workspace;
+  const { runtimeConfig, locationId, role, authToken, downloadReportCsv } = workspace;
   const reports = runtimeConfig?.reports ?? [];
   const [selectedKey, setSelectedKey] = useState('');
   const [result, setResult] = useState(null);
   const [attempt, setAttempt] = useState(0);
+  const [scheduledFor, setScheduledFor] = useState(null);
   const report = reports.find(({ key }) => key === selectedKey) ?? reports[0];
   const configured = report && studioReportDefinition(report);
   const source = configured ? reportSourcePaths.get(report.entity) : null;
+  const canViewScheduled = role === 'ADMIN' && Boolean(locationId && report?.schedule?.locationId === locationId);
+  const scheduled = canViewScheduled && scheduledFor === report.key;
+  const parameters = new URLSearchParams({ reportKey: report?.key ?? '', locationId });
+  if (scheduled) parameters.set('scheduled', 'true');
   const resource = source && locationId && authToken
-    ? `/api/v1/reports/studio/${source}?${new URLSearchParams({ reportKey: report.key, locationId })}` : null;
+    ? `/api/v1/reports/studio/${source}?${parameters}` : null;
   const version = runtimeConfig?.version;
   const snapshot = source === 'stock' ? workspace.stockRows : source === 'counts' ? workspace.counts
     : source === 'transfers' ? workspace.transfers : undefined;
@@ -38,7 +43,7 @@ export function StudioReports() {
       } catch (error) {
         if (controller.signal.aborted) return;
         // Database-free demo keeps the existing local report behavior.
-        if (error?.status === 501) {
+        if (error?.status === 501 && !scheduled) {
           if (source !== 'orders' && source !== 'purchase-orders') {
             setResult({ ...context, local: true });
             return;
@@ -58,7 +63,7 @@ export function StudioReports() {
     }
     void load();
     return () => controller.abort();
-  }, [resource, authToken, version, attempt, source, locationId, snapshot]);
+  }, [resource, authToken, version, attempt, source, locationId, snapshot, scheduled]);
 
   if (!reports.length) return null;
   const current = result?.resource === resource && result?.authToken === authToken
@@ -73,10 +78,12 @@ export function StudioReports() {
       <CardHeader><CardTitle className="text-base">Published Studio reports</CardTitle></CardHeader>
       <CardContent className="space-y-4">
         <div className="flex flex-wrap gap-2">
-          <Select value={report?.key ?? ''} onValueChange={setSelectedKey}>
+          <Select value={report?.key ?? ''} onValueChange={(key) => { setSelectedKey(key); setScheduledFor(null); }}>
             <SelectTrigger aria-label="Published report" className="w-64"><SelectValue placeholder="Choose a report" /></SelectTrigger>
             <SelectContent>{reports.map(({ key, name }) => <SelectItem key={key} value={key}>{name}</SelectItem>)}</SelectContent>
           </Select>
+          {canViewScheduled && <Button variant="outline" aria-pressed={scheduled}
+            onClick={() => setScheduledFor(scheduled ? null : report.key)}>Latest scheduled run</Button>}
           <Button variant="outline" disabled={!rows.length} onClick={() => downloadReportCsv(rows, `studio-${report.key}`)}>Export published report</Button>
         </div>
         {report && (!definition ? <p role="status">This report has an unsupported configuration. Update it in Studio.</p>
@@ -87,6 +94,9 @@ export function StudioReports() {
           : <>
             {current?.remote && <p className="text-sm text-muted-foreground">Demo report using up to 200 recent records.</p>}
             {current?.local && <p className="text-sm text-muted-foreground">Demo report using workspace data.</p>}
+            {reportResult?.scheduledRun && <p className="text-sm text-muted-foreground">
+              Scheduled for {reportResult.scheduledRun.occurrence} · Version {reportResult.version}
+            </p>}
             {reportResult?.truncated && <p role="status" className="text-sm text-muted-foreground">
               Showing and exporting {rows.length} of {reportResult.total} matching {definition.groupBy ? 'groups' : 'records'}.
             </p>}

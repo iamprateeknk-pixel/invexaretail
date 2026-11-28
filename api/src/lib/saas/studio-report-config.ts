@@ -71,8 +71,15 @@ export function datasetOf(entity: unknown) {
 export const STUDIO_REPORT_ROW_LIMIT = 500;
 export const STUDIO_REPORT_EXPRESSION_LIMIT = 8;
 export const STUDIO_REPORT_EXPRESSION_LABEL_LIMIT = 80;
+export const STUDIO_REPORT_CADENCES = [
+  { value: 'daily@09:00', label: 'Daily at 9:00 AM' },
+  { value: 'daily@18:00', label: 'Daily at 6:00 PM' },
+  { value: 'weekly@mon', label: 'Mondays at 9:00 AM' },
+  { value: 'monthly@1', label: 'First of each month at 9:00 AM' },
+] as const;
 
 export type StudioReportExpression = { label: string; formula: string };
+export type StudioReportSchedule = { cadence: string; locationId: string };
 type CompiledExpression = { key: string; label: string; ast: FormulaNode; fields: string[] };
 
 // Preserve the source URL segments used by the API entitlement and permission gates.
@@ -86,7 +93,18 @@ export function canViewStudioReports(role: string) {
   return ['ADMIN', 'ADMIN_USER', 'BRANCH_MANAGER', 'AUDITOR'].includes(role);
 }
 
-type ReportOptions = { entity?: unknown; columns?: unknown; filters?: unknown; groupBy?: unknown; view?: unknown; expressions?: unknown };
+type ReportOptions = {
+  entity?: unknown; columns?: unknown; filters?: unknown; groupBy?: unknown; view?: unknown;
+  expressions?: unknown; schedule?: unknown;
+};
+
+export function studioReportSchedule(value: unknown): StudioReportSchedule | null {
+  if (!value || typeof value !== 'object' || !('cadence' in value) || !('locationId' in value)) return null;
+  const { cadence, locationId } = value;
+  if (typeof cadence !== 'string' || !STUDIO_REPORT_CADENCES.some((option) => option.value === cadence)
+    || typeof locationId !== 'string' || !locationId.trim() || locationId.length > 191) return null;
+  return { cadence, locationId };
+}
 
 export function reportNumericFields(dataset: ReportDataset) {
   return dataset.columns.filter(({ type }) => type === 'number').map(({ value }) => value);
@@ -120,6 +138,7 @@ export function studioReportDefinition(report: ReportOptions | null | undefined)
   const byKey = new Map(dataset.columns.map((column) => [column.value, column]));
   const selected = [...new Set(report.columns)].map((key) => byKey.get(key));
   if (selected.some((column) => !column)) return null;
+  if (report.schedule !== undefined && !studioReportSchedule(report.schedule)) return null;
   const expressions = compileReportExpressions(report.expressions, dataset, selected);
   if (!expressions) return null;
 

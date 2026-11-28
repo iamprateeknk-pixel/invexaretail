@@ -2379,6 +2379,27 @@ model StudioAutomationRun {
   @@index([companyId, createdAt])
 }
 
+model StudioReportRun {
+  id            String    @id @default(cuid())
+  companyId     String
+  reportKey     String
+  locationId    String
+  occurrence    String
+  configVersion Int
+  versionId     String
+  status        String    @default("PENDING")
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime
+  finishedAt    DateTime?
+  failureCode   String?
+  result        Json?
+
+  @@unique([companyId, reportKey, occurrence])
+  @@index([status, nextAttemptAt])
+  @@index([companyId, nextAttemptAt])
+  @@index([companyId, reportKey, locationId, configVersion, status, occurrence], map: "StudioReportRun_result_idx")
+}
+
 model ControlPlaneAudit {
   id          String   @id
   actorUserId String

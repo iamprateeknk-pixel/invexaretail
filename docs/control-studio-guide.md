@@ -74,7 +74,7 @@ the same way as Import columns: edit in place, **Add**, the bin icon to remove, 
 |---|---|---|
 | Extra fields | Field name, record type, value type and whether it must be filled | Published item fields appear in Item Stock Detail. Fields the creator can see and edit also appear in Add item, where required fields must have a value. |
 | Rules | When *this* is more/less than *that* (several conditions = all must be true), then *do this*. **Try your rules** checks a made-up case. | Not yet - only the Try box runs them |
-| Reports | Dataset, columns, calculated columns, exact filters and grouping | In the Reports workspace, choose a published report and location. Grouping counts matching records and can show a bar next to each total. Export downloads the displayed results. |
+| Reports | Dataset, columns, calculated columns, exact filters, grouping and schedules | Run a published report on demand in the Reports workspace. Company administrators can also open and export the latest scheduled result. |
 | Automations | When something happens / on a schedule, then do something | Published, enabled rules can send an in-app notification to company admins. They can also create an Exception Inbox task when task delivery is enabled. |
 | Mobile app | Per role: screens, what is kept offline, how long it may stay offline | Not yet - the phone app shows its standard screens |
 | Approvals | For transfers / adjustments / ...: approve automatically up to Rs X, above that a branch manager or admin. **Try an amount** checks it. | Not yet - live approvals use the main app's approval rules |
@@ -92,6 +92,8 @@ Stock availability uses on-hand stock less reservations. Quarantined stock stays
 Add **Lot** and **Value** to see stock value by lot. Value is on-hand quantity multiplied by the first positive cost available, using landed unit cost before purchase rate. Values are rounded to two decimal places. A lot without a valid recorded unit cost has a blank value. An empty lot with a recorded cost shows zero. The database-free demo leaves value blank.
 
 Use **Add calculated column** to give a result its own name and enter a formula such as `ROUND(value / physical, 2)` for unit cost. Formulas use the dataset's numeric fields and run for each displayed record. An unavailable input or division by zero leaves that cell blank. Filters and grouping use the dataset's fields. Calculated columns appear in detail tables and their CSV exports.
+
+To schedule a report, choose a cadence and one company location, save, then publish. The worker uses the company timezone and can catch up later on the scheduled day. It sends a notification to active company administrators when the snapshot is ready. In **Reports**, select the report and scheduled location, then choose **Latest scheduled run** to view or export the result. Studio shows recent run status and failures. Republishing cancels pending runs from the prior version and switches the workspace to results from the new version. Older run records stay in the database.
 
 Studio validates report settings on save and on publish. If a draft includes an older report with an unsupported column or filter, correct that report before publishing the draft.
 

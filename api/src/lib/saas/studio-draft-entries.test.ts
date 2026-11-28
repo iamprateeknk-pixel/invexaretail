@@ -23,6 +23,8 @@ test('release validation rejects an invalid stored report definition', () => {
   assert.equal(code(() => validateStudioRelease({ ...draft, reports: [report] })), 'INVALID_REPORT');
   const invalidExpression = { ...draft.reports[0], expressions: [{ label: 'Unavailable field', formula: 'item_code * 2' }] };
   assert.equal(code(() => validateStudioRelease({ ...draft, reports: [invalidExpression] })), 'INVALID_REPORT');
+  const invalidSchedule = { ...draft.reports[0], schedule: { cadence: 'every-minute', locationId: 'warehouse' } };
+  assert.equal(code(() => validateStudioRelease({ ...draft, reports: [invalidSchedule] })), 'INVALID_REPORT');
 });
 
 test('the browser uses the generated copy of the report catalog and validator', () => {
