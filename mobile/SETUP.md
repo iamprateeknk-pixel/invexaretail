@@ -78,3 +78,6 @@ Signed builds check signatures before publishing the manifest. Android checks
 the APK and app bundle against the release key. iOS checks the exported app
 and its signing team. Windows checks Authenticode signatures and timestamps.
 Installation and store acceptance still require device and distribution tests.
+The Windows workflow checks both the ZIP and the installed files against the
+Flutter build. It also runs the silent installer and uninstaller in a
+temporary directory on the hosted runner.

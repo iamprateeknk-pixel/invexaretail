@@ -95,6 +95,12 @@ jobs:
         run: |
           & $env:SIGNTOOL sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /f $env:INVEXA_PFX /p $env:WINDOWS_CERTIFICATE_PASSWORD "dist\InvexaRetail-Setup-$env:BUILD_NAME.exe"
           if ($LASTEXITCODE -ne 0) { throw 'Signing the installer failed' }
+      - name: Verify the portable ZIP and exercise silent install and uninstall
+        run: |
+          ./mobile/scripts/verify-windows-package.ps1 `
+            -ReleaseDirectory "mobile/build/windows/x64/runner/Release" `
+            -PortableArchive "dist/InvexaRetail-Windows-$env:BUILD_NAME-portable.zip" `
+            -Installer "dist/InvexaRetail-Setup-$env:BUILD_NAME.exe"
       - name: Record release artifact checksums
         run: |
           if ($env:SIGNTOOL) {
