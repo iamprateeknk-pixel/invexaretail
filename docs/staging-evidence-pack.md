@@ -77,8 +77,12 @@ Run (from `api/`):
 
 ```sh
 API_URL=https://<staging-api> LOAD_USERS=admin@x:pass[,user2@x:pass2] \
+E2E_EXPECTED_RELEASE=<first-12-characters-of-staging-commit> \
 npm run load:sse -- --subscribers 10 --pollers 5 --duration 60 --out summary.json
 ```
+
+The load probe checks the staging marker and exact release before sending
+credentials. Requests reject redirects.
 
 Server facts the harness is built around (`src/routes/events.ts`): heartbeat
 every 25 s, `retry: 3000`, streams capped at **5 per user** and 2000 total,

@@ -106,8 +106,8 @@ jobs:
       - name: Run API tests
         run: npm test
 
-      - name: Test the load probe's statistics (Phase 6)
-        run: node --test scripts/load-test.test.mjs
+      - name: Test load and reconnect probes
+        run: node --test scripts/load-test.test.mjs scripts/sse-reconnect-harness.test.mjs
 
       - name: Test the one-command verify script (Phase 7)
         run: node --test ../scripts/verify.test.mjs

@@ -20,6 +20,7 @@
 //
 // Usage:
 //   API_URL=https://staging-api.example \
+//   E2E_EXPECTED_RELEASE=012345abcdef \
 //   LOAD_USERS=admin@x:pass1,picker@x:pass2 \
 //   node scripts/sse-reconnect-harness.mjs [--subscribers 10] [--pollers 5] \
 //     [--duration 30] [--poll-interval-ms 2000] [--out summary.json] [--max-error-rate 0.01]
@@ -34,6 +35,8 @@
 // docs/staging-evidence-pack.md, not enforced here.
 //
 // This harness has NOT been run against staging yet (R12 evidence pending).
+
+import { verifyStagingTarget } from '../../web/e2e/staging-preflight.js';
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => {
@@ -125,6 +128,7 @@ export function summarizeSamples(samples) {
 async function signIn(user) {
   const response = await fetch(`${API_URL}/api/v1/auth/login`, {
     method: 'POST',
+    redirect: 'error',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email: user.email, password: user.password }),
   });
@@ -157,7 +161,7 @@ class StreamProbe {
     this.helloAt = 0; // per-connection: reset so reconnect hello timing is measurable
     const headers = { Authorization: `Bearer ${this.token}`, Accept: 'text/event-stream' };
     if (cursor !== undefined && cursor !== '') headers['Last-Event-ID'] = String(cursor);
-    const response = await fetch(`${API_URL}/api/v1/events`, { headers, signal: this.controller.signal });
+    const response = await fetch(`${API_URL}/api/v1/events`, { headers, redirect: 'error', signal: this.controller.signal });
     if (!response.ok || !response.body) throw new Error(`events connect failed (${response.status})`);
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
@@ -205,6 +209,7 @@ async function fireProbeMutation(token, tag) {
   const started = performance.now();
   const response = await fetch(`${API_URL}/api/v1/items`, {
     method: 'POST',
+    redirect: 'error',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ code: `SSE-PROBE-${tag}-${Date.now()}`, name: `SSE probe ${tag}` }),
   });
@@ -218,6 +223,7 @@ async function main() {
   }
   const users = parseUsers();
   if (!users.length) throw new Error('Set LOAD_USERS=email:password[,…] or LOAD_PASSWORD (staging credentials, never committed).');
+  await verifyStagingTarget(API_URL, process.env.E2E_EXPECTED_RELEASE);
   const tokens = [];
   for (const user of users) tokens.push(await signIn(user));
 
@@ -245,7 +251,7 @@ async function main() {
       flip += 1;
       const t0 = performance.now();
       try {
-        const response = await fetch(`${API_URL}${path}`, { headers: { Authorization: `Bearer ${tokens[0]}` } });
+        const response = await fetch(`${API_URL}${path}`, { redirect: 'error', headers: { Authorization: `Bearer ${tokens[0]}` } });
         await response.arrayBuffer();
         pollerSamples.push({ ok: response.ok, ms: performance.now() - t0 });
       } catch {
