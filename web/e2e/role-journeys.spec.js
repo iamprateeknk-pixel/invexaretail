@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { currentSection, mockApi, signIn, submitSignIn } from './support.js';
+import { currentSection, mockApi, signIn, submitSignIn, token } from './support.js';
 
 // Plan Phase 6 exit ("role journeys pass"): each role signs in, lands on the page that answers "what do I
 // do now?", sees a short primary rail (5-8 destinations, the rest under More) and can move around by
@@ -16,6 +16,35 @@ const EXPECTED = {
 
 const rail = (page) => page.getByRole('navigation', { name: 'Primary navigation' });
 const primaryButtons = (page) => rail(page).locator('button:not(details button)');
+
+test('background refresh keeps the workspace open through a lost connection and recovers', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.clock.install();
+  await signIn(page);
+
+  const sessionKey = 'invexaretail_session';
+  const staleToken = 'header.' + Buffer.from(JSON.stringify({ exp: 1, tokenType: 'access' })).toString('base64url') + '.sig';
+  const user = await page.evaluate(({ sessionKey, staleToken }) => {
+    const session = JSON.parse(localStorage.getItem(sessionKey));
+    localStorage.setItem(sessionKey, JSON.stringify({ ...session, token: staleToken }));
+    return session.user;
+  }, { sessionKey, staleToken });
+  let attempts = 0;
+  await page.route('**/api/v1/auth/refresh-token', (route) => {
+    attempts += 1;
+    return attempts === 1 ? route.abort('connectionrefused') : route.fulfill({ json: { token, user } });
+  });
+
+  await page.clock.fastForward(60_000);
+  await expect.poll(() => attempts).toBe(1);
+  await expect(page.getByRole('button', { name: 'Account menu' })).toBeVisible();
+  await expect.poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key))?.token, sessionKey)).toBe(staleToken);
+
+  await page.clock.fastForward(60_000);
+  await expect.poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key))?.token, sessionKey)).toBe(token);
+  expect(errors).toEqual([]);
+});
 
 test.describe('workspace asset recovery', () => {
   test.use({ serviceWorkers: 'block' });

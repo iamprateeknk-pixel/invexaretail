@@ -29,6 +29,9 @@ export async function refreshSessionAccessToken() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({}),
     });
+    if (response.status === 429 || response.status >= 500) {
+      throw new ApiError('Session refresh is temporarily unavailable. Please retry.', response.status);
+    }
     if (!response.ok) return null;
     const payload = await response.json().catch(() => ({}));
     if (!payload?.token || readPersistedSession()?.token !== session.token) return null;

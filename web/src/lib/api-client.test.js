@@ -41,6 +41,10 @@ test('session refresh and request retry stay with the account that started them'
     assert.deepEqual(readPersistedSession(), { ...newer, token: 'refreshed' });
   }
 
+  globalThis.fetch = async () => new Response(null, { status: 503 });
+  await assert.rejects(refreshSessionAccessToken(), { status: 503 });
+  assert.deepEqual(readPersistedSession(), { ...newer, token: 'refreshed' });
+
   writePersistedSession(original);
   const calls = [];
   let rejectOriginal;
