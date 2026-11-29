@@ -81,8 +81,8 @@ workers, 15 s per endpoint, enterprise plan (the default "pro" plan meters 20,00
 | `GET /reports/exceptions` | 7,893 | 0 | 526 | 34 | 56 | 75 | 295 |
 
 All four are inside the 500 ms p95 budget. This is a read-path probe on one machine, **not** a production-like run:
-mutation latency, a managed database and real network distance are not measured. Re-run with
-`API_URL=<staging> npm run load:test` on the staging stack before relying on it.
+mutation latency, a managed database and real network distance are not measured.
+The [deployment runbook](../PRODUCTION_RUNBOOK.md) specifies the release-pinned staging probe.
 
 The load test found a real bug, fixed in this change: the "daily API request" cap never reset, so a company on a
 20,000/day plan was locked out for good after 20,000 lifetime requests (`company-access.test.ts` proves the rollover).

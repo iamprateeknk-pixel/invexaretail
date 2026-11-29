@@ -94,8 +94,11 @@ Studio enforcement, since it cannot enforce the published policies or reviewer l
 
 1. CI green on the merge commit: API build/lint/tests, every real-Postgres suite,
    the migration matrix, web tests/build/E2E, audit gate, gitleaks.
-2. Staging first when one exists: migrate, then
-   `API_URL=<staging> LOAD_PASSWORD=<...> npm run load:test -- --duration 30 --concurrency 20 --p95-budget-ms 500`.
+2. Migrate staging, then verify the network read budget from `api/` with the
+   staging fixture account. Set `API_URL` to its HTTPS origin and
+   `E2E_EXPECTED_RELEASE` to the first 12 characters of the deployed commit.
+   Run `npm run load:test -- --duration 30 --concurrency 20 --p95-budget-ms 500 --out staging-load.json`.
+   Record the fixture size and concurrency with the result.
 3. On the cloud host, set `GITHUB_SHA` to the full approved release commit.
    Build `api`, `worker`, `web`, and `admin` from that revision. Run
    `docker compose run --rm api sh -ec 'npm run db:migrate && npm run db:verify'`
