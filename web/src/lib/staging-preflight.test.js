@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { verifyStagingTarget } from '../../e2e/staging-preflight.js';
+import { verifyStagingReadiness, verifyStagingTarget } from '../../e2e/staging-preflight.js';
 import { guardStagingBrowser } from '../../e2e/staging-browser.js';
 
 test('staging browser blocks unexpected API origins and redirects before following them', async () => {
@@ -41,4 +41,20 @@ test('staging preflight verifies the exact release without following redirects o
   await assert.rejects(verify({ ...expected, release: '012345abcdef' }), /release/);
   await assert.rejects(verify(expected, 503), /metadata/);
   await assert.rejects(verifyStagingTarget('https://staging.example.test', undefined, () => assert.fail()), /E2E_EXPECTED_RELEASE/);
+});
+
+test('hosted staging preflight requires matching database and worker readiness', async () => {
+  const release = 'abcdef123456';
+  const api = { ok: true, release, persistence: 'database', repository: { ready: true } };
+  const worker = { ok: true, release, state: 'ready' };
+  const verify = (appStatus = api, workerStatus = worker) => verifyStagingReadiness('https://staging.example.test', release, async (url, options) => {
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.headers, undefined);
+    assert.ok(['/ready', '/ready/worker'].includes(url.pathname));
+    return Response.json(url.pathname === '/ready' ? appStatus : workerStatus);
+  });
+  await verify();
+  await assert.rejects(verify({ ...api, persistence: 'memory' }), /\/ready did not/);
+  await assert.rejects(verify(api, { ...worker, release: '012345abcdef' }), /\/ready\/worker did not/);
+  await assert.rejects(verify(api, { ...worker, state: 'degraded' }), /\/ready\/worker did not/);
 });

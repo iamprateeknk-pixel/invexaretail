@@ -18,6 +18,22 @@ export async function verifyStagingTarget(apiUrl, expectedRelease, fetchMetadata
   if (metadata.release !== expectedRelease) throw new Error('The staging API release does not match E2E_EXPECTED_RELEASE.');
 }
 
+export async function verifyStagingReadiness(apiUrl, expectedRelease, fetchStatus = fetch) {
+  const checks = [
+    ['/ready', (body) => body.persistence === 'database' && body.repository?.ready === true],
+    ['/ready/worker', (body) => body.state === 'ready'],
+  ];
+  for (const [path, isReady] of checks) {
+    const response = await fetchStatus(new URL(path, apiUrl), {
+      redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10_000),
+    });
+    const body = response.ok ? await response.json() : null;
+    if (body?.ok !== true || body.release !== expectedRelease || !isReady(body)) {
+      throw new Error(`${path} did not confirm readiness for the staging release.`);
+    }
+  }
+}
+
 export default async function stagingPreflight() {
   const { E2E_WEB_URL, E2E_API_URL, E2E_EMAIL, E2E_PASSWORD, E2E_EXPECTED_RELEASE } = process.env;
   if (!E2E_WEB_URL || !E2E_API_URL || !E2E_EMAIL || !E2E_PASSWORD) return;

@@ -48,7 +48,7 @@ jobs:
           set -euo pipefail
           export E2E_EXPECTED_RELEASE="${GITHUB_SHA:0:12}"
           node --input-type=module <<'JS'
-          import { verifyStagingTarget } from './e2e/staging-preflight.js';
+          import { verifyStagingReadiness, verifyStagingTarget } from './e2e/staging-preflight.js';
           for (const name of ['E2E_API_URL', 'E2E_WEB_URL']) {
             const value = URL.parse(process.env[name]);
             if (!value || value.protocol !== 'https:' || value.username || value.password ||
@@ -62,6 +62,7 @@ jobs:
           for (const origin of new Set([process.env.E2E_API_URL, process.env.E2E_WEB_URL])) {
             await verifyStagingTarget(origin, process.env.E2E_EXPECTED_RELEASE);
           }
+          await verifyStagingReadiness(process.env.E2E_API_URL, process.env.E2E_EXPECTED_RELEASE);
           JS
           export STAGING_RUN_EXIT=0
           node node_modules/@playwright/test/cli.js test --config playwright.staging.config.js --reporter=json \
