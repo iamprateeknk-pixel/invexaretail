@@ -22,7 +22,7 @@
 //   API_URL=https://staging-api.example \
 //   LOAD_USERS=admin@x:pass1,picker@x:pass2 \
 //   node scripts/sse-reconnect-harness.mjs [--subscribers 10] [--pollers 5] \
-//     [--duration 30] [--out summary.json] [--max-error-rate 0.01]
+//     [--duration 30] [--poll-interval-ms 2000] [--out summary.json] [--max-error-rate 0.01]
 //
 // LOAD_EMAIL / LOAD_PASSWORD (or SEED_PASSWORD) work as a one-user
 // fallback, exactly like load-test.mjs.
@@ -45,6 +45,7 @@ const API_URL = (process.env.API_URL || 'http://127.0.0.1:4000').replace(/\/$/, 
 const SUBSCRIBERS = Number(flag('subscribers', '5'));
 const POLLERS = Number(flag('pollers', '5'));
 const DURATION_S = Number(flag('duration', '30'));
+const POLL_INTERVAL_MS = Number(flag('poll-interval-ms', '2000'));
 const OUT = flag('out');
 const MAX_ERROR_RATE = Number(flag('max-error-rate', '0.01'));
 const MAX_STREAMS_PER_USER = 5; // events.ts: MAX_STREAMS_PER_USER
@@ -212,6 +213,9 @@ async function fireProbeMutation(token, tag) {
 }
 
 async function main() {
+  if (!Number.isFinite(POLL_INTERVAL_MS) || POLL_INTERVAL_MS < 1) {
+    throw new Error('--poll-interval-ms must be positive.');
+  }
   const users = parseUsers();
   if (!users.length) throw new Error('Set LOAD_USERS=email:password[,…] or LOAD_PASSWORD (staging credentials, never committed).');
   const tokens = [];
@@ -247,6 +251,7 @@ async function main() {
       } catch {
         pollerSamples.push({ ok: false, ms: performance.now() - t0 });
       }
+      await sleep(Math.max(0, Math.min(deadline - Date.now(), POLL_INTERVAL_MS)));
     }
   });
 
@@ -289,6 +294,7 @@ async function main() {
     users: users.length,
     subscribers: streams.length,
     pollers: POLLERS,
+    pollIntervalMs: POLL_INTERVAL_MS,
     durationS: DURATION_S,
     probeEventLatencyMs: summarizeSamples(latencies1.map((ms) => ({ ok: true, ms }))),
     probeDeliveredTo: `${latencies1.length}/${streams.length} streams`,

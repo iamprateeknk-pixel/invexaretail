@@ -64,6 +64,15 @@ specs emit (fixture used, transfer status). File the report under
 
 ## R12 — SSE / polling load + reconnect
 
+The local PostgreSQL 17 rehearsal on 2026-11-29 ran ten subscribers, five
+pollers and two demo accounts for 60 seconds against `14c4417`. Each poller
+waited two seconds between requests, keeping the default API rate limit in
+place. All ten streams received the live event and replayed after reconnect.
+The run recorded 20 heartbeats and zero errors across 150 polling requests.
+The p95 timings were 664 ms for live delivery, 29 ms for reconnect hello, and
+74 ms for polling. These are loopback measurements. Hosted staging remains
+open.
+
 Run (from `api/`):
 
 ```sh
