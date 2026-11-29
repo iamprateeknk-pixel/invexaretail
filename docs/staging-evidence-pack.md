@@ -59,6 +59,11 @@ after the API rejected a competing pick and an over-pick. Receiving one good,
 one damaged and one short unit reconciled source, transit, sellable stock and
 quarantine. Replaying the receipt made no further change.
 
+On `44c2d31`, all nine staging specs passed together in 30.8 seconds. The
+local rehearsal used fresh PostgreSQL fixtures, a dedicated worker, and
+loopback HTTPS. Before sign-in, the readiness checks confirmed the staging
+marker, database-backed API, and worker on the same release.
+
 Run (from `web/`):
 
 ```sh
@@ -91,6 +96,13 @@ The run recorded 20 heartbeats and zero errors across 150 polling requests.
 The p95 timings were 664 ms for live delivery, 29 ms for reconnect hello, and
 74 ms for polling. These are loopback measurements. Hosted staging remains
 open.
+
+The guarded probe was repeated on `44c2d31` on a clean local API process with
+default limits. All ten streams received live delivery and replayed on
+reconnect. There were 20 heartbeats and zero errors across 150 polls. The p95
+timings were 795 ms for live delivery, 81 ms for reconnect hello, and 106 ms
+for polling. A prior attempt immediately after the browser rehearsal hit
+connection and request limits and produced no latency result.
 
 Run (from `api/`):
 
