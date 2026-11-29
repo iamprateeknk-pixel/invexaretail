@@ -15,7 +15,9 @@ $expectedFileVersion = "$BuildName.$BuildNumber"
 function Assert-ReleaseVersion([string] $file) {
     $info = (Get-Item -LiteralPath $file).VersionInfo
     $fixedVersion = "$($info.FileMajorPart).$($info.FileMinorPart).$($info.FileBuildPart).$($info.FilePrivatePart)"
-    if ($info.ProductName -cne 'Invexa Retail' -or $info.ProductVersion -cne $expectedTextVersion -or
+    # Inno Setup right-pads its version-resource strings with spaces.
+    if (([string]$info.ProductName).TrimEnd(' ') -cne 'Invexa Retail' -or
+        ([string]$info.ProductVersion).TrimEnd(' ') -cne $expectedTextVersion -or
         $fixedVersion -cne $expectedFileVersion -or $info.IsDebug) {
         throw "Unexpected release identity on $file. Expected Invexa Retail $expectedTextVersion, got $($info.ProductName) $($info.ProductVersion) ($fixedVersion)."
     }
