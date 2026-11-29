@@ -57,6 +57,8 @@ test('recovery requires a live event and replay or reset on every stream', () =>
   assert.deepEqual(checkRecovery(complete), []);
   assert.equal(checkRecovery({ ...complete, delivered: 1 }).length, 1);
   assert.equal(checkRecovery({ ...complete, reconnected: 1, recovered: 1 }).length, 2);
+  assert.deepEqual(checkRecovery({ ...complete, heartbeatStreams: 2 }), []);
+  assert.match(checkRecovery({ ...complete, heartbeatStreams: 1 })[0], /Heartbeat reached 1\/2/);
 });
 
 test('distributeStreams respects the 5-per-user server cap', () => {

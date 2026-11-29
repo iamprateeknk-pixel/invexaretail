@@ -137,7 +137,7 @@ jobs:
           await verifyStagingReadiness(API_URL, E2E_EXPECTED_RELEASE);
           JS
           node api/scripts/sse-reconnect-harness.mjs --subscribers 10 --pollers 5 --duration 60 \
-            --out "$RUNNER_TEMP/staging-reconnect.json"
+            --require-heartbeats --out "$RUNNER_TEMP/staging-reconnect.json"
       - name: Upload the reconnect summary
         if: ${{ always() }}
         uses: actions/upload-artifact@v7

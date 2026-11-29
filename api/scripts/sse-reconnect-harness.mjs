@@ -23,7 +23,7 @@
 //   E2E_EXPECTED_RELEASE=012345abcdef \
 //   LOAD_USERS=admin@x:pass1,picker@x:pass2 \
 //   node scripts/sse-reconnect-harness.mjs [--subscribers 10] [--pollers 5] \
-//     [--duration 30] [--poll-interval-ms 2000] [--out summary.json] [--max-error-rate 0.01]
+//     [--duration 30] [--poll-interval-ms 2000] [--out summary.json] [--max-error-rate 0.01] [--require-heartbeats]
 //
 // LOAD_EMAIL / LOAD_PASSWORD (or SEED_PASSWORD) work as a one-user
 // fallback, exactly like load-test.mjs.
@@ -49,6 +49,7 @@ const API_URL = (process.env.API_URL || 'http://127.0.0.1:4000').replace(/\/$/, 
 const SUBSCRIBERS = Number(flag('subscribers', '5'));
 const POLLERS = Number(flag('pollers', '5'));
 const DURATION_S = Number(flag('duration', '30'));
+const REQUIRE_HEARTBEATS = args.includes('--require-heartbeats');
 const POLL_INTERVAL_MS = Number(flag('poll-interval-ms', '2000'));
 const OUT = flag('out');
 const MAX_ERROR_RATE = Number(flag('max-error-rate', '0.01'));
@@ -143,11 +144,14 @@ export function itemEventRequestId(frame) {
   }
 }
 
-export function checkRecovery({ delivered, reconnected, recovered, subscribers }) {
+export function checkRecovery({ delivered, reconnected, recovered, subscribers, heartbeatStreams }) {
   const failures = [];
   if (delivered !== subscribers) failures.push(`Live probe reached ${delivered}/${subscribers} streams.`);
   if (reconnected !== subscribers) failures.push(`Reconnect hello reached ${reconnected}/${subscribers} streams.`);
   if (recovered !== subscribers) failures.push(`Replay or reset reached ${recovered}/${subscribers} streams.`);
+  if (heartbeatStreams !== undefined && heartbeatStreams !== subscribers) {
+    failures.push(`Heartbeat reached ${heartbeatStreams}/${subscribers} reconnected streams.`);
+  }
   return failures;
 }
 
@@ -201,7 +205,11 @@ class StreamProbe {
       buffer = rest;
       for (const frame of frames) {
         const now = performance.now();
-        if (frame.comment) { this.heartbeats += 1; continue; }
+        if (frame.comment) {
+          this.heartbeats += 1;
+          if (this.reconnect) this.reconnect.heartbeat = true;
+          continue;
+        }
         if (frame.id !== undefined && frame.id !== '') this.lastEventId = frame.id;
         if (frame.event === 'hello' && !this.helloAt) this.helloAt = now;
         if (frame.event) {
@@ -240,6 +248,9 @@ async function fireProbeMutation(token, requestId) {
 
 async function main() {
   if (!Number.isInteger(SUBSCRIBERS) || SUBSCRIBERS < 1) throw new Error('--subscribers must be a positive integer.');
+  if (!Number.isFinite(DURATION_S) || DURATION_S < (REQUIRE_HEARTBEATS ? 45 : 1)) {
+    throw new Error('--duration must be positive and at least 45 seconds when requiring heartbeats.');
+  }
   if (!Number.isFinite(POLL_INTERVAL_MS) || POLL_INTERVAL_MS < 1) {
     throw new Error('--poll-interval-ms must be positive.');
   }
@@ -304,19 +315,19 @@ async function main() {
     const done = stream.start(cursors[index] ?? '0');
     return { stream, started, done };
   });
-  await sleep(4000);
+  await Promise.allSettled([...pollers, sleep(Math.max(0, deadline - Date.now()))]);
   for (const { stream } of reconnects) {
     if (stream.reconnect && stream.helloAt) stream.reconnect.helloMs = stream.helloAt - stream.connectStartedAt;
   }
   const replayedCount = streams.filter((stream) => stream.reconnect?.replayed).length;
   const resetCount = streams.filter((stream) => stream.reconnect?.reset).length;
+  const heartbeatStreams = streams.filter((stream) => stream.reconnect?.heartbeat).length;
   const recoveryFailures = checkRecovery({
     subscribers: streams.length, delivered: latencies1.length,
-    reconnected: streams.filter((stream) => stream.helloAt).length,
+    reconnected: streams.filter((stream) => stream.reconnect?.helloMs).length,
     recovered: streams.filter((stream) => stream.reconnect?.replayed || stream.reconnect?.reset).length,
+    heartbeatStreams: REQUIRE_HEARTBEATS ? heartbeatStreams : undefined,
   });
-
-  await Promise.allSettled(pollers);
   for (const stream of streams) stream.drop();
   await Promise.allSettled(running);
 
@@ -335,6 +346,7 @@ async function main() {
       helloMs: summarizeSamples(streams.filter((s) => s.reconnect?.helloMs).map((s) => ({ ok: true, ms: s.reconnect.helloMs }))),
       replayedStreams: replayedCount,
       resetStreams: resetCount,
+      heartbeatStreams,
       note: 'replayed = missed item.changed arrived after cursor reconnect; reset = server asked for a full resync. Both are correct per events.ts.',
     },
     heartbeatsSeen: streams.reduce((sum, stream) => sum + stream.heartbeats, 0),

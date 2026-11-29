@@ -307,8 +307,8 @@ jobs:
           done
           API_URL=http://127.0.0.1:5173 E2E_EXPECTED_RELEASE="${GITHUB_SHA:0:12}" \
             LOAD_EMAIL=admin@retail.local LOAD_PASSWORD="$SEED_PASSWORD" \
-            node api/scripts/sse-reconnect-harness.mjs --subscribers 3 --pollers 1 --duration 30 \
-            --max-error-rate 0 --out "$RUNNER_TEMP/compose-reconnect.json"
+            node api/scripts/sse-reconnect-harness.mjs --subscribers 3 --pollers 1 --duration 45 \
+            --require-heartbeats --max-error-rate 0 --out "$RUNNER_TEMP/compose-reconnect.json"
           for path in /api/v1/items /control/v1/companies /studio/v1/versions /sync/v1/status; do
             status=$(curl --silent --show-error --output /tmp/invexa-route.json --write-out '%{http_code}' "http://127.0.0.1:5173$path")
             test "$status" = 401

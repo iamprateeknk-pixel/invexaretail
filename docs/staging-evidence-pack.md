@@ -116,7 +116,7 @@ Run (from `api/`):
 ```sh
 API_URL=https://<staging-api> LOAD_USERS=admin@x:pass[,user2@x:pass2] \
 E2E_EXPECTED_RELEASE=<first-12-characters-of-staging-commit> \
-npm run load:sse -- --subscribers 10 --pollers 5 --duration 60 --out summary.json
+npm run load:sse -- --subscribers 10 --pollers 5 --duration 60 --require-heartbeats --out summary.json
 ```
 
 The load probe checks the staging marker and exact release before sending
@@ -130,13 +130,15 @@ run from the browser journeys so the probes do not compete for connection
 and request limits. The workflow uploads the reconnect summary.
 
 Pull-request CI also runs a smaller probe through the disposable Compose
-stack's Nginx proxy. It checks three subscribers and one poller over 30
+stack's Nginx proxy. It checks three subscribers and one poller over 45
 seconds and uploads the result as `compose-reconnect-<sha>`.
 The first hosted run delivered and replayed the correlated event on all
 three streams, with no resets, stream errors, or failed polls across 15
 requests. The p95 timings were 526 ms for live delivery, 18 ms for reconnect
-hello, and 29 ms for polling. The short smoke ran through Nginx and recorded
-zero heartbeats. The 60-second staging probe covers that longer window.
+hello, and 29 ms for polling. This first run lasted 30 seconds and ended
+before the reconnected streams received a heartbeat. The 45-second CI
+probe and the 60-second managed staging probe now require a heartbeat
+on every reconnected stream.
 [Hosted Compose job and artifact](https://github.com/iamprateeknk-pixel/invexaretail/actions/runs/46294512489/job/141445481069)
 
 Server facts the harness is built around (`src/routes/events.ts`): heartbeat
