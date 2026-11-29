@@ -1,10 +1,10 @@
 // Week 11: the staged import lifecycle, exercised against real Postgres.
 // Skipped unless TEST_DATABASE_URL is set (see AGENTS.md "Required tests").
 import assert from 'node:assert/strict';
-import { loadMovementActivity, loadRejectedRows } from './import-control-center-service.js';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { prisma } from './db.js';
+import { loadMovementActivity, loadRejectedRows } from './import-control-center-service.js';
 import type { TenantContext } from './tenant-context.js';
 import { HO_LOCATION_NAME } from './import-business-rules.js';
 import {
@@ -218,10 +218,19 @@ integration('a late sales bill posts once, exports invalid rows and reverses wit
   assert.equal(Number((await prisma.stockLedger.findFirstOrThrow({ where: stockScope })).onHand), 9);
   const activity = () => loadMovementActivity(tenant.companyId, [branchLocationId],
     '2026-01-15T00:00:00.000Z', '2026-01-16T00:00:00.000Z');
-  assert.deepEqual(await activity(), [{
+  const legacyTime = '2026-01-15T23:59:59.999Z';
+  await prisma.inventoryMovement.createMany({
+    data: ['2026-01-14T23:59:59.999Z', legacyTime, '2026-01-16T00:00:00.000Z'].map((transactionAt) => ({
+      id: randomUUID(), dedupeKey: randomUUID(), itemId, locationId: branchLocationId,
+      movementType: 'SALE_OUT', sourceType: 'SALES', sourceReference: 'Legacy invoice',
+      qtyDelta: -1, transactionAt: new Date(transactionAt), createdById: tenant.userId,
+    })),
+  });
+  const legacyActivity = {
     locationId: branchLocationId, sourceType: 'SALES', count: 1,
-    lastTransactionAt: '2026-01-15T00:00:00.000Z', batchIds: [batch.id],
-  }]);
+    lastTransactionAt: legacyTime, batchIds: [],
+  };
+  assert.deepEqual(await activity(), [{ ...legacyActivity, count: 2, batchIds: [batch.id] }]);
   assert.deepEqual(await loadMovementActivity(randomUUID(), [branchLocationId],
     '2026-01-15T00:00:00.000Z', '2026-01-16T00:00:00.000Z'), []);
   const rejected = await loadRejectedRows(tenant.companyId, [batch.id],
@@ -234,7 +243,7 @@ integration('a late sales bill posts once, exports invalid rows and reverses wit
   assert.deepEqual(movements.map(({ qtyDelta }) => Number(qtyDelta)).sort((a, b) => a - b), [-1, 1, 10]);
   assert.equal(Number((await prisma.stockLedger.findFirstOrThrow({ where: stockScope })).onHand), 10);
   assert.equal((await prisma.importRow.findUniqueOrThrow({ where: { id: row.id, companyId: tenant.companyId } })).status, 'REVERSED');
-  assert.deepEqual(await activity(), []);
+  assert.deepEqual(await activity(), [legacyActivity]);
   const checkpoint = await prisma.syncCheckpoint.findUniqueOrThrow({ where: { locationId_sourceType: { locationId: branchLocationId, sourceType: 'SALES' } } });
   assert.equal(checkpoint.syncedThroughAt.toISOString(), '2026-02-01T00:00:00.000Z');
 });
