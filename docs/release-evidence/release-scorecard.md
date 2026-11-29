@@ -7,7 +7,7 @@
 | Data integrity | Zero unexplained stock delta; all mutation paths canonical | **Mostly met** | Reconciliation 11/11 explained, 0 mismatches after the opening-journal backfill; no Float money fields; concurrency suites green. Still open: some legacy stock-write call sites remain allowlisted (`docs/inventory-posting-coverage.md`) |
 | Security | No P0/P1 auth/tenant issue; replay/isolation suites pass | **Met in code** | Tenant sweep closed ~20 cross-company leaks, each with a negative test that fails on the old code; 2FA, lockout, non-enumerating OTP, one-time handoff codes. Dependency exceptions are owned and expire 2026-12-31 |
 | Reliability | Backup/restore, migration rollback, worker replay pass | Partial | GitHub Actions verified disposable backup/restore, API image rollback, and pending event delivery during worker image rotation. Managed staging recovery remains open. |
-| Performance | p95 budgets pass at target volume | Partial | Local read probe at 20k items: all four endpoints p95 <= 163 ms (budget 500). Mutations, managed DB and staging not measured |
+| Performance | Common API p95 ≤ 500 ms and workspace startup ≤ 2.5 s at the agreed load | Partial | Local read probe at 20,000 items measured p95 ≤ 163 ms on four endpoints. Three local authenticated reloads with the real API measured 415–538 ms. Managed staging still needs the agreed six-store, 100-active-user workload and connection profile. |
 | UX | Five golden journeys pass desktop/tablet/mobile + keyboard | Partial | Shared DataTable pattern, Entity 360, a11y names verified on all 28 sections in a real browser, no overflow at 375 px; 3 Playwright specs authored (not executed here); no usability tests |
 | Mobile | Signed build, secure storage, real offline DB, sync recovery | Partial | One SQLite outbox, offline read model (cold-start snapshot), identity-bound queues, no second login; **no signed build and no device matrix** |
 | Observability | Trace, logs, SLO alerts, business reconciliation visible | Partial | Reconciliation, sync health and outbox SLOs queryable and pushed to `ALERT_WEBHOOK_URL` (tested); no collector, hosted dashboard or configured destination |
@@ -57,4 +57,4 @@ gate open.
 
 ## Owner sign-off (to be completed by the human owner)
 
-All P0/P1 closed or rejected: **No** · Invariants proven: **No** · Five journeys pass on the release candidate: **No** · Backup/rollback/canary rehearsed: **No** · Mobile scope: **undecided** · Hosting path approved: **undecided** · Go decision: **No-go**.
+All P0/P1 closed or rejected: **No** · Invariants proven: **No** · Ten blueprint journeys pass on the managed staging candidate: **No** · Managed restore, rollback, and canary rehearsed: **No** · Signed native device matrix: **Pending** · Managed staging host approved: **Pending** · Go decision: **No-go**.
