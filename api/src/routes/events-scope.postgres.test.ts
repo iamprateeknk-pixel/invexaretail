@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import express from 'express';
 import { prisma } from '../lib/db.js';
 import { createEnhancedUser } from '../lib/enterprise-repository.js';
@@ -50,6 +51,38 @@ integration('SSE catch-up passes a page of hidden events and only advertises a v
     assert.match(stream, new RegExp(`"latestEventId":${visible.id}[,}]`));
     assert.match(stream, /company-wide/);
     assert.doesNotMatch(stream, /hidden-location|foreign-company/);
+
+    // Hold initialization on the outbox read. Headers are already sent,
+    // so the client can disconnect while the stream is still starting.
+    await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`LOCK TABLE "DomainEventOutbox" IN ACCESS EXCLUSIVE MODE`;
+      const pending = Array.from({ length: 4 }, () => new AbortController());
+      const connect = (signal: AbortSignal) => fetch(`http://127.0.0.1:${address.port}/api/v1/events`, {
+        headers: { Authorization: `Bearer ${generateJWT(userId, companyId)}` }, signal,
+      });
+      try {
+        const open = await Promise.all(pending.map((connection) => connect(connection.signal)));
+        assert.ok(open.every((connection) => connection.status === 200));
+        assert.equal((await connect(controller.signal)).status, 429);
+        pending.forEach((connection) => connection.abort());
+
+        let reconnected = false;
+        for (let attempt = 0; attempt < 20; attempt += 1) {
+          const next = new AbortController();
+          try {
+            const result = await connect(AbortSignal.any([next.signal, controller.signal]));
+            if (result.status === 200) { reconnected = true; break; }
+            assert.equal(result.status, 429);
+            await delay(25);
+          } finally {
+            next.abort();
+          }
+        }
+        assert.equal(reconnected, true, 'a disconnect releases the stream slot before the blocked read finishes');
+      } finally {
+        pending.forEach((connection) => connection.abort());
+      }
+    });
   } finally {
     clearTimeout(timer);
     controller.abort();
