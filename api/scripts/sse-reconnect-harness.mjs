@@ -36,6 +36,7 @@
 //
 // This harness has NOT been run against staging yet (R12 evidence pending).
 
+import { randomUUID } from 'node:crypto';
 import { verifyStagingTarget } from '../../web/e2e/staging-preflight.js';
 
 const args = process.argv.slice(2);
@@ -125,6 +126,24 @@ export function summarizeSamples(samples) {
   };
 }
 
+export function itemEventRequestId(frame) {
+  if (frame.event !== 'item.changed') return undefined;
+  try {
+    const id = JSON.parse(frame.data)?.requestId;
+    return typeof id === 'string' && id ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function checkRecovery({ delivered, reconnected, recovered, subscribers }) {
+  const failures = [];
+  if (delivered !== subscribers) failures.push(`Live probe reached ${delivered}/${subscribers} streams.`);
+  if (reconnected !== subscribers) failures.push(`Reconnect hello reached ${reconnected}/${subscribers} streams.`);
+  if (recovered !== subscribers) failures.push(`Replay or reset reached ${recovered}/${subscribers} streams.`);
+  return failures;
+}
+
 async function signIn(user) {
   const response = await fetch(`${API_URL}/api/v1/auth/login`, {
     method: 'POST',
@@ -141,9 +160,10 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** One SSE subscriber: connect, record frames, support a cursor reconnect. */
 class StreamProbe {
-  constructor(label, token) {
+  constructor(label, token, probeIds) {
     this.label = label;
     this.token = token;
+    this.probeIds = probeIds;
     this.controller = null;
     this.helloAt = 0;
     this.connectStartedAt = 0;
@@ -179,14 +199,9 @@ class StreamProbe {
         if (frame.event === 'hello' && !this.helloAt) this.helloAt = now;
         if (frame.event) {
           this.events.push({ topic: frame.event, at: now });
-          if (frame.event === 'item.changed') {
-            for (const tag of this.pendingProbes ?? []) {
-              if (!this.probeArrivals.has(tag)) this.probeArrivals.set(tag, now);
-            }
-          }
-          if (this.reconnect && frame.event === 'item.changed' && this.reconnect.replayed === undefined) {
-            this.reconnect.replayed = true;
-          }
+          const requestId = itemEventRequestId(frame);
+          if (requestId === this.probeIds.live && !this.probeArrivals.has(requestId)) this.probeArrivals.set(requestId, now);
+          if (this.reconnect && requestId === this.probeIds.missed) this.reconnect.replayed = true;
           if (this.reconnect && frame.event === 'reset') this.reconnect.reset = true;
         }
       }
@@ -194,7 +209,6 @@ class StreamProbe {
   }
 
   start(cursor) {
-    this.pendingProbes = this.pendingProbes ?? new Set();
     return this.connect(cursor).catch((error) => {
       if (!this.controller?.signal.aborted) this.error = error;
     });
@@ -205,33 +219,35 @@ class StreamProbe {
   }
 }
 
-async function fireProbeMutation(token, tag) {
+async function fireProbeMutation(token, requestId) {
   const started = performance.now();
   const response = await fetch(`${API_URL}/api/v1/items`, {
     method: 'POST',
     redirect: 'error',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ code: `SSE-PROBE-${tag}-${Date.now()}`, name: `SSE probe ${tag}` }),
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'X-Request-Id': requestId },
+    body: JSON.stringify({ code: `SSE-PROBE-${requestId}`, name: 'SSE reconnect probe' }),
   });
   if (!response.ok) throw new Error(`probe mutation failed (${response.status})`);
   return started;
 }
 
 async function main() {
+  if (!Number.isInteger(SUBSCRIBERS) || SUBSCRIBERS < 1) throw new Error('--subscribers must be a positive integer.');
   if (!Number.isFinite(POLL_INTERVAL_MS) || POLL_INTERVAL_MS < 1) {
     throw new Error('--poll-interval-ms must be positive.');
   }
   const users = parseUsers();
   if (!users.length) throw new Error('Set LOAD_USERS=email:password[,…] or LOAD_PASSWORD (staging credentials, never committed).');
+  const { counts, dropped } = distributeStreams(SUBSCRIBERS, users.length);
+  if (dropped) throw new Error(`Add staging test accounts to cover all ${SUBSCRIBERS} requested subscribers.`);
   await verifyStagingTarget(API_URL, process.env.E2E_EXPECTED_RELEASE);
   const tokens = [];
   for (const user of users) tokens.push(await signIn(user));
 
-  const { counts, dropped } = distributeStreams(SUBSCRIBERS, users.length);
-  if (dropped) console.error(`WARN: ${dropped} subscriber(s) dropped — the server caps streams at ${MAX_STREAMS_PER_USER} per user; add LOAD_USERS to scale.`);
+  const probeIds = { live: randomUUID(), missed: randomUUID() };
   const streams = [];
   counts.forEach((count, userIndex) => {
-    for (let i = 0; i < count; i += 1) streams.push(new StreamProbe(`u${userIndex}s${i}`, tokens[userIndex]));
+    for (let i = 0; i < count; i += 1) streams.push(new StreamProbe(`u${userIndex}s${i}`, tokens[userIndex], probeIds));
   });
   console.log(`SSE harness: ${API_URL}  users=${users.length}  subscribers=${streams.length}  pollers=${POLLERS}  duration=${DURATION_S}s`);
 
@@ -263,10 +279,9 @@ async function main() {
 
   // Probe 1: event latency on the healthy streams.
   await sleep(2000);
-  for (const stream of streams) stream.pendingProbes.add('p1');
-  const probe1At = await fireProbeMutation(tokens[0], 'p1');
+  const probe1At = await fireProbeMutation(tokens[0], probeIds.live);
   await sleep(3000);
-  const latencies1 = streams.map((stream) => stream.probeArrivals.get('p1')).filter(Boolean).map((at) => at - probe1At);
+  const latencies1 = streams.map((stream) => stream.probeArrivals.get(probeIds.live)).filter(Boolean).map((at) => at - probe1At);
 
   // Drop phase: cut every stream, mutate while disconnected, reconnect
   // with cursors and see whether the missed event is replayed (or a reset
@@ -274,7 +289,7 @@ async function main() {
   const cursors = streams.map((stream) => stream.lastEventId);
   for (const stream of streams) stream.drop();
   await sleep(1500);
-  const probe2At = await fireProbeMutation(tokens[0], 'p2');
+  await fireProbeMutation(tokens[0], probeIds.missed);
   await sleep(500);
   const reconnects = streams.map((stream, index) => {
     stream.reconnect = { helloMs: 0, replayed: undefined, reset: false };
@@ -288,6 +303,11 @@ async function main() {
   }
   const replayedCount = streams.filter((stream) => stream.reconnect?.replayed).length;
   const resetCount = streams.filter((stream) => stream.reconnect?.reset).length;
+  const recoveryFailures = checkRecovery({
+    subscribers: streams.length, delivered: latencies1.length,
+    reconnected: streams.filter((stream) => stream.helloAt).length,
+    recovered: streams.filter((stream) => stream.reconnect?.replayed || stream.reconnect?.reset).length,
+  });
 
   await Promise.allSettled(pollers);
   for (const stream of streams) stream.drop();
@@ -312,6 +332,7 @@ async function main() {
     },
     heartbeatsSeen: streams.reduce((sum, stream) => sum + stream.heartbeats, 0),
     streamErrors,
+    recoveryFailures,
     pollerSummary,
     thresholdsNote: 'Latency figures are reported, not gated — no staging baseline exists yet. Proposed thresholds live in docs/staging-evidence-pack.md.',
   };
@@ -324,7 +345,7 @@ async function main() {
   let failed = false;
   if (pollerSummary.errorRate > MAX_ERROR_RATE) { console.error(`FAIL: poller error rate ${(pollerSummary.errorRate * 100).toFixed(1)}% > ${(MAX_ERROR_RATE * 100).toFixed(1)}%`); failed = true; }
   if (streamErrors) { console.error(`FAIL: ${streamErrors} stream error(s)`); failed = true; }
-  if (!latencies1.length) { console.error('FAIL: the probe event reached no stream'); failed = true; }
+  for (const failure of recoveryFailures) { console.error(`FAIL: ${failure}`); failed = true; }
   process.exit(failed ? 1 : 0);
 }
 

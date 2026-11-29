@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { distributeStreams, parseSseText, parseUsers, summarizeSamples } from './sse-reconnect-harness.mjs';
+import { checkRecovery, distributeStreams, itemEventRequestId, parseSseText, parseUsers, summarizeSamples } from './sse-reconnect-harness.mjs';
 
 test('the CLI leaves a non-staging API after metadata without submitting credentials', async (t) => {
   const requests = [];
@@ -43,6 +43,20 @@ test('parseSseText reads the hello frame the server sends first', () => {
   const { frames } = parseSseText('retry: 3000\n\nevent: hello\ndata: {"epoch":"e1","latestEventId":3}\n\n');
   assert.equal(frames[1].event, 'hello');
   assert.equal(JSON.parse(frames[1].data).latestEventId, 3);
+});
+
+test('an item event must carry the probe request ID to count as evidence', () => {
+  assert.equal(itemEventRequestId({ event: 'item.changed', data: '{"requestId":"probe"}' }), 'probe');
+  assert.equal(itemEventRequestId({ event: 'stock.changed', data: '{"requestId":"probe"}' }), undefined);
+  assert.equal(itemEventRequestId({ event: 'item.changed', data: '{"id":7}' }), undefined);
+  assert.equal(itemEventRequestId({ event: 'item.changed', data: 'invalid' }), undefined);
+});
+
+test('recovery requires a live event and replay or reset on every stream', () => {
+  const complete = { delivered: 2, reconnected: 2, recovered: 2, subscribers: 2 };
+  assert.deepEqual(checkRecovery(complete), []);
+  assert.equal(checkRecovery({ ...complete, delivered: 1 }).length, 1);
+  assert.equal(checkRecovery({ ...complete, reconnected: 1, recovered: 1 }).length, 2);
 });
 
 test('distributeStreams respects the 5-per-user server cap', () => {

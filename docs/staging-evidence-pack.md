@@ -104,6 +104,13 @@ timings were 795 ms for live delivery, 81 ms for reconnect hello, and 106 ms
 for polling. A prior attempt immediately after the browser rehearsal hit
 connection and request limits and produced no latency result.
 
+The request-correlated probe passed against the local staging-mode API built
+from `c31e9b4` and backed by disposable PostgreSQL. All ten streams received
+the identified live event and replayed the identified missed event. There
+were 20 heartbeats and zero errors across 150 polling requests. The p95
+timings were 591 ms for live delivery, 34 ms for reconnect hello, and 45 ms
+for polling. These measurements cover local API delivery.
+
 Run (from `api/`):
 
 ```sh
@@ -121,9 +128,12 @@ reconnect via `Last-Event-ID` replays missed events from the durable log (or
 answers `event: reset` when the cursor is stale — both correct). The harness
 spreads subscribers across `LOAD_USERS` respecting the per-user cap, times a
 mutation → `item.changed` fan-out, then drops every stream, mutates again,
-and records per-stream reconnect hello latency and replay-vs-reset outcome,
-while pollers measure the read paths beside it. Output is a JSON summary
-(also written to `--out`).
+and records per-stream reconnect hello latency and replay-vs-reset outcome.
+Both mutations use a unique request ID so unrelated catalog events cannot
+satisfy the probe. The harness fails if any requested subscriber cannot run,
+misses the live event, or fails to reconnect and receive either the missed
+event or a reset. The JSON summary includes poller readings and any
+recovery failures and can be saved with `--out`.
 
 **Proposed thresholds — PROPOSED, not measured.** There is no staging
 baseline, so these are starting points to ratify or revise after the first
