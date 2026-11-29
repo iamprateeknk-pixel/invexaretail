@@ -141,6 +141,11 @@ probe and the 60-second managed staging probe now require a heartbeat
 on every reconnected stream.
 [Hosted Compose job and artifact](https://github.com/iamprateeknk-pixel/invexaretail/actions/runs/46294512489/job/141445481069)
 
+The 45-second hosted run passed on `d01728e`. All three subscribers
+received the correlated live event, replayed the missed event, and received
+a heartbeat after reconnect. All 23 polls succeeded.
+[Hosted heartbeat job and artifact](https://github.com/iamprateeknk-pixel/invexaretail/actions/runs/46295587962/job/141448825853)
+
 Server facts the harness is built around (`src/routes/events.ts`): heartbeat
 every 25 s, `retry: 3000`, streams capped at **5 per user** and 2000 total,
 reconnect via `Last-Event-ID` replays missed events from the durable log (or
