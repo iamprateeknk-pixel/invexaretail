@@ -12,7 +12,9 @@ import { prisma } from '../lib/db.js';
 import { generateJWT } from '../lib/otp-auth.js';
 import { createEnhancedUser } from '../lib/enterprise-repository.js';
 import { drainStudioAutomationRuns } from '../lib/saas/studio-automation-worker.js';
+import { STAGING_BIN_ID } from '../lib/bin-stock.js';
 import catalogProcurementRouter from './catalog-procurement.js';
+import operationsExtensionRouter from './operations-extension.js';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? test : test.skip;
@@ -25,6 +27,7 @@ async function withServer(run: (call: Api) => Promise<void>): Promise<void> {
   // catalogProcurementRouter applies its own extractToken/requireAuth
   // internally - no external auth middleware needed.
   app.use('/api/v1', catalogProcurementRouter);
+  app.use('/api/v1', operationsExtensionRouter);
   const server = app.listen(0);
   const address = server.address();
   if (!address || typeof address === 'string') {
@@ -147,6 +150,7 @@ integration('POST /purchase-orders/:id/receive: another company\'s purchase orde
 // swallowed, so the journal could silently disagree with the ledger.
 integration('a partial PO receipt journals sellable stock once and quarantines QC failures', async () => {
   const a = await makeFixture();
+  const bin = await prisma.bin.create({ data: { locationId: a.locationId, code: 'PO-PUTAWAY' } });
   const item = await prisma.item.create({ data: { code: `CANON-${randomUUID().slice(0, 8)}`, name: 'Canonical Rice', companyId: a.companyId } });
   await prisma.qcChecklistTemplate.create({
     data: { label: 'Receiving', checks: [{ key: 'packaging', label: 'Packaging intact' }], createdById: a.userId },
@@ -177,6 +181,19 @@ integration('a partial PO receipt journals sellable stock once and quarantines Q
       qcInspections: [{ itemId: item.id, lineId: po.lines[0].id, results: { packaging: 'FAIL' } }],
     });
     assert.equal(failed.status, 200, JSON.stringify(failed.body));
+
+    const tasks = await prisma.putawayTask.findMany({ where: { sourceDocument: po.id, locationId: a.locationId }, include: { lot: true } });
+    assert.equal(tasks.length, 1, 'only accepted stock gets a putaway task, even after receipt replay');
+    const [task] = tasks;
+    assert.equal(task.lot?.lotNo, 'CANON-LOT');
+    assert.equal(task.suggestedBinId, bin.id);
+    assert.equal(Number(task.quantity), 8);
+    const binScope = { companyId: a.companyId, itemId: item.id, locationId: a.locationId, lotId: task.lotId! };
+    assert.equal(Number((await prisma.binStock.findFirstOrThrow({ where: { ...binScope, binId: STAGING_BIN_ID } })).onHand), 8);
+    const confirmed = await call('POST', `/putaway-tasks/${task.id}/confirm`, a.token, { scannedBinCode: bin.code, requireScan: true });
+    assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+    assert.equal(Number((await prisma.binStock.findFirstOrThrow({ where: { ...binScope, binId: bin.id } })).onHand), 8);
+    assert.equal(Number((await prisma.binStock.findFirstOrThrow({ where: { ...binScope, binId: STAGING_BIN_ID } })).onHand), 0);
   });
   const stockScope = { companyId: a.companyId, itemId: item.id, locationId: a.locationId };
   const ledger = await prisma.stockLedger.findMany({ where: stockScope, include: { lot: true }, orderBy: { lot: { lotNo: 'asc' } } });

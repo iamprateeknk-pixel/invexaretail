@@ -153,7 +153,7 @@ export async function moveBinStockInTransaction(tx: Prisma.TransactionClient, in
 
 export class BinStockShortageError extends Error {}
 
-async function applyBinStockDelta(tx: Prisma.TransactionClient, input: BinStockKey & { companyId: string; qtyDelta: number }): Promise<void> {
+export async function applyBinStockDelta(tx: Prisma.TransactionClient, input: BinStockKey & { companyId: string; qtyDelta: number }): Promise<void> {
   const { companyId, itemId, locationId, binId, qtyDelta } = input;
   const key = { companyId, itemId, lotId: input.lotId ?? '', locationId, binId };
   const update = { onHand: { increment: qtyDelta }, version: { increment: 1 } };

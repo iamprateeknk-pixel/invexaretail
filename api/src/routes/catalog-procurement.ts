@@ -35,6 +35,7 @@ import { validatePrice } from '../lib/price-guardrails.js';
 import { resolvePrice } from '../lib/price-resolution.js';
 import { DEFAULT_COMPANY_ID, DEFAULT_TENANT_ID } from '../lib/saas/tenant-scope.js';
 import { postInventoryMovementInTransaction } from '../lib/inventory-posting-service.js';
+import { stageReceiptPutaway } from '../lib/putaway.js';
 import type { TenantContext } from '../lib/tenant-context.js';
 import { applySavedViewFilter, type SavedViewFilterConfig } from '../lib/saved-view-filter.js';
 import { transitionPurchaseOrderStatus } from '../lib/domain-policies.js';
@@ -652,6 +653,10 @@ router.post('/purchase-orders/:id/receive', async (req, res) => {
             reason: 'Purchase order receive', sourceDocument: order.number, sourceLineId: posting.lineId, correlationId: order.id,
           });
           afterBalance = posted.balance.onHand;
+          await stageReceiptPutaway(tx, {
+            companyId: order.companyId, itemId: posting.itemId, lotId: lot.id, locationId: order.locationId,
+            quantity: posting.goodQty, sourceDocument: order.id, sourceLineId: posting.lineId,
+          });
         } else {
           afterBalance = Number((await tx.stockLedger.findUnique({ where: { companyId_itemId_lotId_locationId: { companyId: order.companyId, itemId: posting.itemId, lotId: lot.id, locationId: order.locationId } } }))?.onHand ?? 0);
         }

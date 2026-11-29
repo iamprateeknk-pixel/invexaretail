@@ -1,4 +1,6 @@
 import { prisma } from './db.js';
+import type { Prisma } from '@prisma/client';
+import { applyBinStockDelta, STAGING_BIN_ID } from './bin-stock.js';
 import { recordAudit } from './audit.js';
 import { persistAudit } from './persistence.js';
 
@@ -76,21 +78,21 @@ export function rankBinCandidates(candidates: BinCandidate[], ctx: { incomingQty
 const VELOCITY_WINDOW_DAYS = 30;
 const VELOCITY_THRESHOLD_UNITS = 20;
 
-async function suggestBin(companyId: string, locationId: string, itemId: string, quantity: number): Promise<string | null> {
-  const bins = await prisma.bin.findMany({ where: { locationId, status: 'ACTIVE' } });
+async function suggestBin(companyId: string, locationId: string, itemId: string, quantity: number, db: Prisma.TransactionClient = prisma): Promise<string | null> {
+  const bins = await db.bin.findMany({ where: { locationId, status: 'ACTIVE' } });
   if (!bins.length) return null;
 
-  const item = await prisma.item.findFirst({ where: { id: itemId, companyId }, select: { category: true } });
+  const item = await db.item.findFirst({ where: { id: itemId, companyId }, select: { category: true } });
   const categoryMatches = item?.category ? bins.filter((bin) => bin.storageClass && bin.storageClass.toLowerCase() === item.category!.toLowerCase()) : [];
   const candidateBins = categoryMatches.length ? categoryMatches : bins;
 
   const [openCounts, outboundMovements] = await Promise.all([
-    prisma.putawayTask.groupBy({
+    db.putawayTask.groupBy({
       by: ['suggestedBinId'],
       where: { locationId, status: 'PENDING', suggestedBinId: { in: candidateBins.map((bin) => bin.id) } },
       _sum: { quantity: true },
     }),
-    prisma.stockMovement.aggregate({
+    db.stockMovement.aggregate({
       where: {
         itemId, locationId,
         movementType: { in: ['SALES_DEDUCTION', 'TRANSFER_OUT'] },
@@ -106,6 +108,18 @@ async function suggestBin(companyId: string, locationId: string, itemId: string,
     id: bin.id, capacity: bin.capacity, zone: bin.zone, pendingQty: pendingQtyByBin.get(bin.id) ?? 0,
   }));
   return rankBinCandidates(candidates, { incomingQty: quantity, highVelocity });
+}
+
+export async function stageReceiptPutaway(tx: Prisma.TransactionClient, input: CreatePutawayTaskInput): Promise<void> {
+  const { companyId, itemId, lotId, locationId, quantity, sourceDocument, sourceLineId } = input;
+  if (!await tx.bin.count({ where: { locationId, status: 'ACTIVE', location: { companyId } } })) return;
+  const suggestedBinId = await suggestBin(companyId, locationId, itemId, quantity, tx);
+  await applyBinStockDelta(tx, { companyId, itemId, lotId, locationId, binId: STAGING_BIN_ID, qtyDelta: quantity });
+  const task = await tx.putawayTask.create({ data: { itemId, lotId, locationId, quantity, suggestedBinId, sourceDocument, sourceLineId } });
+  await tx.auditLog.create({ data: {
+    actorId: 'system', actorRole: 'SYSTEM', action: 'PUTAWAY_TASK_OPENED', entityType: 'PutawayTask', entityId: task.id,
+    metadata: { companyId, itemId, locationId, quantity, suggestedBinId },
+  } });
 }
 
 /**
