@@ -92,6 +92,8 @@ test('HTTP: runtime config is authenticated, company-scoped, and follows Studio 
     });
     const studioAuth = { Authorization: `Bearer ${groceryLock.body.token}` };
     const previousVersion = before.body.runtime.version;
+    const baseline = structuredClone(controlPlane.published.get('default-company'));
+    assert.ok(baseline);
     assert.equal((await json(url, '/studio/v1/reports/runs', { headers: { Authorization: `Bearer ${grocery}` } })).status, 401);
     assert.equal((await json(url, '/studio/v1/reports/locations', { headers: { Authorization: `Bearer ${grocery}` } })).status, 401);
     const reportLocations = await json(url, '/studio/v1/reports/locations', { headers: studioAuth });
@@ -106,6 +108,17 @@ test('HTTP: runtime config is authenticated, company-scoped, and follows Studio 
     assert.equal((await json(url, retryPath, { method: 'POST', headers: studioAuth, body: '{}' })).status, 400);
 
     const columnKey = `runtime_min_${Date.now().toString(36)}`;
+    const field = { entityType: 'item', key: `${columnKey}_field`, name: 'Runtime field', type: 'text' };
+    assert.equal((await json(url, '/studio/v1/fields', {
+      method: 'POST', headers: studioAuth, body: JSON.stringify(field),
+    })).status, 200);
+    const rule = {
+      key: `${columnKey}_cap`, name: 'Adjustment cap', liveFor: 'STOCK_ADJUSTMENT',
+      condition: { adjustmentValueGt: 500 }, outcome: { action: 'BLOCK' },
+    };
+    assert.equal((await json(url, '/studio/v1/rules', {
+      method: 'POST', headers: studioAuth, body: JSON.stringify(rule),
+    })).status, 200);
     const column = await json(url, '/studio/v1/draft/stock/columns', {
       method: 'POST',
       headers: studioAuth,
@@ -178,6 +191,8 @@ test('HTTP: runtime config is authenticated, company-scoped, and follows Studio 
     assert.deepEqual(published.body.published.automations.find((entry: { key: string }) => entry.key === taskAutomation.key), taskAutomation);
 
     try {
+      assert.ok(published.body.published.fields.some((entry: { fieldKey: string }) => entry.fieldKey === field.key));
+      assert.deepEqual(published.body.published.rules.find((entry: { key: string }) => entry.key === rule.key), rule);
       const after = await json(url, '/api/v1/runtime/config', { headers: { Authorization: `Bearer ${grocery}` } });
       assert.equal(after.status, 200);
       assert.equal(after.body.runtime.page.columns.some((entry: { key: string }) => entry.key === columnKey), true);
@@ -206,8 +221,14 @@ test('HTTP: runtime config is authenticated, company-scoped, and follows Studio 
         body: JSON.stringify({ version: previousVersion }),
       });
       assert.equal(restored.status, 200);
+      for (const section of ['fields', 'rules', 'reports', 'workflows', 'automations', 'mobilePolicies'] as const) {
+        assert.deepEqual(restored.body.published[section], baseline[section], `Rollback must restore ${section}`);
+      }
     }
     const rolledBack = await json(url, '/api/v1/runtime/config', { headers: { Authorization: `Bearer ${grocery}` } });
-    assert.equal(rolledBack.body.runtime.reports.some((entry: { key: string }) => entry.key === reportKey), false);
+    assert.equal(rolledBack.status, 200);
+    for (const section of ['page', 'reports', 'mobilePolicy'] as const) {
+      assert.deepEqual(rolledBack.body.runtime[section], before.body.runtime[section], `Runtime must restore ${section}`);
+    }
   });
 });
