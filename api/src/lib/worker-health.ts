@@ -2,7 +2,7 @@ import { prisma, resolveDatabaseUrl } from './db.js';
 
 export const WORKER_HEALTH_WINDOW_MS = 180_000;
 const HEARTBEAT_INTERVAL_MS = 10_000;
-type WorkerPoll = 'outbox' | 'imports' | 'automations' | 'studioReleases' | 'studioReports';
+export type WorkerPoll = 'outbox' | 'imports' | 'automations' | 'studioReleases' | 'studioReports';
 export type WorkerPollProgress = Partial<Record<WorkerPoll, Date>>;
 
 /** A later write from a slower replica must not move the release's progress backwards. */

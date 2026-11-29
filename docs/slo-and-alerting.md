@@ -34,6 +34,11 @@ Spans never carry request bodies, tokens or user data. Failures to start are log
 
 Page: availability burn > 2 %/h, reconciliation delta > 0, outbox lag > 5 min, DB pool saturation > 90 %. Ticket: p95 breach for 1 h, POISON outbox rows > 0, import failure rate > 5 %.
 
+When `ALERT_WEBHOOK_URL` is configured, the running worker warns about each
+critical poll that stops completing after its three-minute startup window.
+It sends a resolution after recovery. A separate monitor of `/ready/worker`
+is required to detect when the whole worker process stops.
+
 ## Failure drills - not yet run
 
 Restart API/worker, replay events, degrade the database, restore a backup and rehearse migration rollback all need a staging environment. `docs/release-evidence/week-01-containment/backup-restore-runbook.md` holds the one restore rehearsal done so far (local).

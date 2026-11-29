@@ -7,6 +7,15 @@ test('nothing fires for a healthy system', () => {
   assert.deepEqual(collectAlerts({ outbox: { pending: 3, poison: 0, oldestPendingAgeSeconds: 20 }, mismatchCompanies: [], stuckReceipts: 0 }), []);
 });
 
+test('a stalled scheduled-report poll is named and resolves without affecting other alerts', async () => {
+  const report = collectAlerts({ stalledWorkerPolls: ['studioReports'] });
+  assert.deepEqual(report.map(({ key }) => key), ['worker-poll:studioReports']);
+  assert.match(report[0].detail, /scheduled reports/i);
+  const notifier = new AlertNotifier(async () => {});
+  await notifier.notify(report, 1_000);
+  assert.deepEqual((await notifier.notify(collectAlerts({ stalledWorkerPolls: [] }), 2_000)).resolved, ['worker-poll:studioReports']);
+});
+
 test('poison events, a stuck outbox, a stock mismatch and stuck receipts each raise their own alert', () => {
   const keys = collectAlerts({
     outbox: { pending: 9, poison: 2, oldestPendingAgeSeconds: OUTBOX_LAG_ALERT_SECONDS },

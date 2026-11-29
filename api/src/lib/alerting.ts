@@ -3,6 +3,8 @@ import { databaseEnabled } from './persistence.js';
 import { outboxHealthSnapshot } from './event-bus.js';
 import { STALE_IN_PROGRESS_MS } from './mutation-idempotency.js';
 import { withDistributedLock } from './distributed-lock.js';
+import { runtimeReleaseId } from './platform.js';
+import { readWorkerHealth, WORKER_HEALTH_WINDOW_MS, type WorkerPoll } from './worker-health.js';
 
 // Release checklist (Operations / DR): "Alerts ... are live." The queryable SLO signals
 // (`/ops/metrics`, `/ops/reconciliation`, `/ops/sync-health`) only help if someone is told. This sweep
@@ -16,12 +18,21 @@ export const REPEAT_ALERT_MS = 6 * 3_600_000;
 
 export type Alert = { key: string; severity: 'page' | 'warn'; title: string; detail: string };
 
+const WORKER_POLL_NAMES: Record<WorkerPoll, string> = {
+  outbox: 'outbox delivery',
+  imports: 'imports',
+  automations: 'Studio automations',
+  studioReleases: 'Studio releases',
+  studioReports: 'scheduled reports',
+};
+
 export type AlertInputs = {
   outbox?: { pending: number; poison: number; oldestPendingAgeSeconds: number };
   /** Companies whose latest stock reconciliation found journal mismatches. */
   mismatchCompanies?: Array<{ companyId: string; mismatches: number }>;
   /** Mutation receipts still IN_PROGRESS past the stale window, across all companies. */
   stuckReceipts?: number;
+  stalledWorkerPolls?: WorkerPoll[];
 };
 
 /** Pure: which alerts are firing for a snapshot of the signals. */
@@ -39,6 +50,10 @@ export function collectAlerts(input: AlertInputs): Alert[] {
   }
   if ((input.stuckReceipts ?? 0) > 0) {
     alerts.push({ key: 'sync-stuck', severity: 'warn', title: 'Offline commands are stuck', detail: `${input.stuckReceipts} mutation receipt(s) claimed but never finished. See GET /ops/sync-health.` });
+  }
+  for (const poll of input.stalledWorkerPolls ?? []) {
+    alerts.push({ key: `worker-poll:${poll}`, severity: 'warn', title: 'Worker poll is stalled',
+      detail: `No recent success for ${WORKER_POLL_NAMES[poll]}. See worker.stalledPolls in GET /ops/metrics.` });
   }
   return alerts;
 }
@@ -95,7 +110,11 @@ async function gatherInputs(now = new Date()): Promise<AlertInputs> {
     if (row.mismatches > 0) mismatchCompanies.push({ companyId: id, mismatches: row.mismatches });
   }
   const stuckReceipts = await prisma.mutationReceipt.count({ where: { state: 'IN_PROGRESS', updatedAt: { lt: new Date(now.getTime() - STALE_IN_PROGRESS_MS) } } });
-  return { outbox, mismatchCompanies, stuckReceipts };
+  // Allow the worker to complete its initial polls before alerting.
+  const worker = process.uptime() * 1_000 >= WORKER_HEALTH_WINDOW_MS
+    ? await readWorkerHealth(runtimeReleaseId(), now) : null;
+  const stalledWorkerPolls = worker?.state === 'degraded' || worker?.state === 'stale' ? worker.stalledPolls : [];
+  return { outbox, mismatchCompanies, stuckReceipts, stalledWorkerPolls };
 }
 
 let notifier: AlertNotifier | null = null;
