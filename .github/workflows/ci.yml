@@ -127,7 +127,7 @@ jobs:
           path: rollback-fixture
           persist-credentials: false
 
-      - name: Rehearse API image rollback and roll-forward against disposable PostgreSQL
+      - name: Rehearse API and worker image rollback and roll-forward against disposable PostgreSQL
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
           DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/invexa_rollback_ci

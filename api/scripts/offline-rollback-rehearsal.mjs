@@ -33,40 +33,93 @@ async function freePort() {
   return port;
 }
 
-async function withApi(target, env, scenario) {
-  const port = await freePort();
-  const origin = `http://127.0.0.1:${port}`;
+async function withBuildProcess(target, env, entrypoint, scenario) {
   const container = target.image ? `invexa-rollback-${randomUUID()}` : null;
   const dockerEnv = ['NODE_ENV', 'REQUIRE_DATABASE', 'RUN_SCHEDULERS', 'DATABASE_URL', 'SEED_PASSWORD', 'JWT_SECRET', 'PORT'];
   const child = spawn(target.image ? 'docker' : process.execPath, target.image
-    ? ['run', '--rm', '--name', container, '--network', 'host', ...dockerEnv.flatMap((name) => ['--env', name]), '--', target.image]
-    : ['dist/index.js'], {
-    cwd: target.directory, env: { ...env, PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+    ? ['run', '--rm', '--name', container, '--network', 'host', ...dockerEnv.flatMap((name) => ['--env', name]), '--', target.image, 'node', entrypoint]
+    : [entrypoint], {
+    cwd: target.directory, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
   });
   let diagnostics = '';
   for (const stream of [child.stdout, child.stderr]) {
     stream.on('data', (chunk) => { diagnostics = (diagnostics + chunk).slice(-12_000); });
   }
   const exited = new Promise((resolveExit) => {
-    child.once('error', resolveExit);
+    child.once('error', (error) => {
+      diagnostics += error.message;
+      resolveExit();
+    });
     child.once('exit', resolveExit);
   });
+  const running = () => child.pid !== undefined && child.exitCode === null && child.signalCode === null;
   try {
-    const deadline = Date.now() + 30_000;
-    while (Date.now() < deadline) {
-      if (child.exitCode !== null || child.pid === undefined) break;
-      const ready = await fetch(`${origin}/ready`, { signal: AbortSignal.timeout(1_000) }).catch(() => null);
-      if (ready) await ready.arrayBuffer();
-      if (ready?.ok) return await scenario(origin);
-      await delay(250);
-    }
-    throw new Error(`Built API failed readiness for ${target.image ?? target.directory}.\n${diagnostics}`);
+    return await scenario(running);
+  } catch (error) {
+    throw new Error(`${entrypoint} from ${target.image ?? target.directory}: ${error.message}\n${diagnostics}`, { cause: error });
   } finally {
-    if (container && child.exitCode === null && child.pid !== undefined) {
+    if (container && running()) {
       spawnSync('docker', ['rm', '--force', container], { timeout: 10_000, stdio: 'ignore', env });
     }
-    if (child.exitCode === null && child.pid !== undefined) child.kill();
+    if (running()) child.kill();
     await exited;
+  }
+}
+
+async function withApi(target, env, scenario) {
+  const port = await freePort();
+  const origin = `http://127.0.0.1:${port}`;
+  return withBuildProcess(target, { ...env, PORT: String(port) }, 'dist/index.js', async (running) => {
+    const deadline = Date.now() + 30_000;
+    while (running() && Date.now() < deadline) {
+      const ready = await fetch(`${origin}/ready`, { signal: AbortSignal.timeout(1_000) }).catch(() => null);
+      if (ready) await ready.arrayBuffer();
+      if (ready?.ok) return scenario(origin);
+      await delay(250);
+    }
+    throw new Error('API failed readiness.');
+  });
+}
+
+async function readEvent(database, requestId) {
+  const { rows } = await database.query(`
+    SELECT status, attempts, "deliveredAt", "lastError"
+    FROM "DomainEventOutbox" WHERE "companyId" = $1 AND "requestId" = $2
+  `, [companyId, requestId]);
+  assert.equal(rows.length, 1, 'Exactly one fixture event must remain in the outbox.');
+  return rows[0];
+}
+
+async function rehearseWorkerRotation(database, env, candidate, rollback) {
+  const delivered = new Map();
+  for (const [phase, target] of [['candidate', candidate], ['rollback', rollback], ['roll-forward', candidate]]) {
+    const requestId = randomUUID();
+    await database.query(`
+      INSERT INTO "DomainEventOutbox" (topic, "companyId", "requestId") VALUES ($1, $2, $3)
+    `, ['stock.changed', companyId, requestId]);
+    assert.deepEqual(await readEvent(database, requestId), {
+      status: 'PENDING', attempts: 0, deliveredAt: null, lastError: null,
+    });
+    await withBuildProcess(target, env, 'dist/worker.js', async (running) => {
+      const deadline = Date.now() + 30_000;
+      while (running() && Date.now() < deadline) {
+        const event = await readEvent(database, requestId);
+        assert.notEqual(event.status, 'POISON', 'The fixture event must stay deliverable.');
+        if (event.status === 'DELIVERED') {
+          assert.ok(event.deliveredAt instanceof Date);
+          assert.equal(event.attempts, 0);
+          assert.equal(event.lastError, null);
+          delivered.set(requestId, event);
+          return;
+        }
+        await delay(250);
+      }
+      throw new Error(`Worker did not deliver the pending ${phase} event.`);
+    });
+    for (const [id, previous] of delivered) {
+      assert.deepEqual(await readEvent(database, id), previous, 'A delivered event must retain its original delivery record.');
+    }
+    console.log(`Worker ${phase} drained pending work and preserved earlier delivery records.`);
   }
 }
 
@@ -215,6 +268,7 @@ async function main() {
       WHERE "companyId" = $1 AND "locationId" = 'loc-2' AND "itemId" = 'item-1003' AND "lotId" = 'lot-1003'
     `, [companyId]);
     assert.equal(stock.rows[0]?.quantity, 8);
+    await rehearseWorkerRotation(database, env, candidate, rollback);
     assert.deepEqual((await database.query(migrationRecords)).rows, migrations);
     console.log(`Roll-forward kept revocation active and recovered the rollback receipt. Verified 2 receipts, 2 movements, 8 units and ${migrations.length} unchanged migration records.`);
   } finally {
