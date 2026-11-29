@@ -8,9 +8,10 @@ import { createEnhancedUser } from '../lib/enterprise-repository.js';
 import { generateJWT } from '../lib/otp-auth.js';
 import { controlPlane, type ReportDefinition } from '../lib/saas/control-plane.js';
 import { enforcePlanEntitlements } from '../lib/saas/entitlements.js';
-import { enforceOperationalCompanyScope } from '../lib/saas/tenant-scope.js';
+import { enforceOperationalCompanyScope, registerLocationCompany } from '../lib/saas/tenant-scope.js';
 import { drainStudioReportRuns, enqueueStudioReportSchedules } from '../lib/saas/studio-report-worker.js';
 import { extractToken } from './enterprise-auth.js';
+import itemsRouter from './items.js';
 import reportsRouter from './reports.js';
 
 const integration = process.env.TEST_DATABASE_URL ? test : test.skip;
@@ -48,19 +49,28 @@ async function config(companyId: string, reports: ReportDefinition[], version: n
 
 async function reportApi(t: TestContext) {
   const app = express();
-  app.use('/api/v1', extractToken, enforceOperationalCompanyScope, enforcePlanEntitlements, reportsRouter);
+  app.use(express.json());
+  app.use('/api/v1', extractToken, enforceOperationalCompanyScope, enforcePlanEntitlements);
+  app.use('/api/v1', itemsRouter, reportsRouter);
   const server = app.listen(0, '127.0.0.1');
   await new Promise<void>((resolve) => server.once('listening', resolve));
   t.after(() => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }));
   const address = server.address();
   assert.ok(address && typeof address === 'object');
-  return async (token: string, key: string, locationId: string, source: string, scheduled = false) => {
-    const params = new URLSearchParams({ reportKey: key, locationId });
-    if (scheduled) params.set('scheduled', 'true');
-    const path = `/api/v1/reports/studio/${source}?${params}`;
-    const response = await fetch(`http://127.0.0.1:${address.port}${path}`, { headers: { Authorization: `Bearer ${token}` } });
+  const request = async (token: string, path: string, body?: Record<string, unknown>) => {
+    const response = await fetch(`http://127.0.0.1:${address.port}/api/v1${path}`, {
+      method: body ? 'POST' : 'GET',
+      headers: { Authorization: `Bearer ${token}`, ...(body && { 'Content-Type': 'application/json' }) },
+      body: body && JSON.stringify(body),
+    });
     return { status: response.status, body: await response.json().catch(() => ({})) };
   };
+  const run = (token: string, key: string, locationId: string, source: string, scheduled = false) => {
+    const params = new URLSearchParams({ reportKey: key, locationId });
+    if (scheduled) params.set('scheduled', 'true');
+    return request(token, `/reports/studio/${source}?${params}`);
+  };
+  return { run, request };
 }
 
 integration('company-timezone report schedules run once, preserve the snapshot, and stay inside the owning company', async (t) => {
@@ -85,7 +95,7 @@ integration('company-timezone report schedules run once, preserve the snapshot, 
   await enqueueStudioReportSchedules(now);
   assert.equal(await prisma.studioReportRun.count({ where: { companyId: owner.companyId } }), 0);
   await config(owner.companyId, [report, unrelated], 2, 'published');
-  const request = await reportApi(t);
+  const { run: request } = await reportApi(t);
   const branchManager = await owner.user('BRANCH_MANAGER', [owner.locationId]);
   assert.equal((await request(owner.admin.token, report.key, owner.locationId, 'orders', true)).status, 404);
   assert.equal((await request(branchManager.token, report.key, owner.locationId, 'orders', true)).status, 403);
@@ -192,7 +202,7 @@ integration('published order reports apply company and branch scope, typed filte
     number: 'PO-OTHER-AMOUNT', totalAmount: 17.36,
   } });
 
-  const run = await reportApi(t);
+  const { run } = await reportApi(t);
   const report = (token: string, key: string, locationId = owner.locationId, source = 'orders') => run(token, key, locationId, source);
 
   assert.equal((await report(owner.admin.token, 'grouped')).status, 404);
@@ -291,7 +301,7 @@ integration('inventory, count and transfer reports use scoped database rows and 
     requestedById: foreign.admin.id,
   } });
 
-  const run = await reportApi(t);
+  const { run, request } = await reportApi(t);
   const stock = await run(assigned.token, 'stock', owner.locationId, 'stock');
   assert.equal(stock.status, 200, JSON.stringify(stock.body));
   assert.deepEqual(stock.body.rows, [{ 'Item code & name': 'RICE · Rice', 'Total physical': 10, Available: 8, Quarantine: 3 }]);
@@ -302,6 +312,32 @@ integration('inventory, count and transfer reports use scoped database rows and 
   const foreignStock = await run(foreign.admin.token, 'stock', foreign.locationId, 'stock');
   assert.equal(foreignStock.status, 200, JSON.stringify(foreignStock.body));
   assert.deepEqual(foreignStock.body.rows, [{ 'Item code & name': 'RICE · Foreign rice', 'Total physical': 77 }]);
+  for (const [tenant, ownItem, ownLot, otherItem] of [
+    [owner, item, lot, foreignItem],
+    [foreign, foreignItem, foreignLot, item],
+  ] as const) {
+    const { token } = tenant.admin;
+    const found = await request(token, '/items/search?q=RICE');
+    assert.equal(found.status, 200);
+    assert.deepEqual(found.body.items.filter(({ code }: { code: string }) => code === 'RICE')
+      .map(({ id }: { id: string }) => id), [ownItem.id]);
+    const detail = await request(token, `/items/${ownItem.id}/stock-detail`);
+    assert.equal(detail.status, 200);
+    assert.equal(detail.body.itemId, ownItem.id);
+    assert.equal((await request(token, `/items/${otherItem.id}/stock-detail`)).status, 404);
+    registerLocationCompany(tenant.locationId, tenant.companyId);
+    const adjustment = { locationId: tenant.locationId, lotId: ownLot.id, qtyDelta: 1,
+      reason: 'Scope fixture', idempotencyKey: randomUUID() };
+    assert.equal((await request(token, `/items/${otherItem.id}/adjust`, adjustment)).status, 404);
+    const posted = await request(token, `/items/${ownItem.id}/adjust`, adjustment);
+    assert.equal(posted.status, 201, JSON.stringify(posted.body));
+    const movements = await prisma.stockMovement.findMany({
+      where: { companyId: tenant.companyId, locationId: tenant.locationId },
+      select: { itemId: true, lotId: true, qtyDelta: true },
+    });
+    assert.deepEqual(movements.map(({ itemId, lotId, qtyDelta }) => [itemId, lotId, Number(qtyDelta)]),
+      [[ownItem.id, ownLot.id, 1]]);
+  }
   assert.equal((await run(store.token, 'counts', owner.locationId, 'counts')).status, 403, 'blind counts stay blind');
 
   const counts = await run(assigned.token, 'counts', owner.locationId, 'counts');
@@ -345,7 +381,7 @@ integration('stock reports value each lot at its recorded cost and leave unprice
     { key: 'zeros', name: 'Zero value records', entity: 'inventory', columns: ['lot_no', 'value'], filters: { value: 0 } },
   ];
   await config(owner.companyId, reports, 2, 'published');
-  const run = await reportApi(t);
+  const { run } = await reportApi(t);
   const request = (key: string) => run(owner.admin.token, key, owner.locationId, 'stock');
   const list = await request('values');
   assert.equal(list.status, 200, JSON.stringify(list.body));
