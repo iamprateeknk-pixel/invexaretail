@@ -11,7 +11,7 @@ import { persistConfirmedPickAllocations, persistCount, persistCountBatch, persi
 import { createOrderWithReservation, fulfillOrder } from './orders.js';
 import { drainStudioAutomationRuns, listStudioAutomationRuns } from './saas/studio-automation-worker.js';
 import { queueStudioBusinessEvent } from './saas/studio-business-events.js';
-import { createCountRecord, items, type CountRecord } from './repository.js';
+import { createCountRecord, items, users, type CountRecord } from './repository.js';
 import { createEnhancedUser, findUserById as findEnhancedUser } from './enterprise-repository.js';
 import { mutationIdempotency } from './mutation-idempotency.js';
 import { generateJWT, issueOfflineCountPermit, verifyJWT } from './otp-auth.js';
@@ -368,7 +368,7 @@ integration('a revoked offline count permit cannot create either a lot or pooled
   assert.equal(await prisma.countSubmissionReceipt.count({ where: { companyId: f.companyId } }), 0);
 });
 
-integration('assigned offline counts detect intervening sales and post an independent approval once', async () => {
+integration('an offline count survives intervening sales, then a blind recount posts once after independent review', async () => {
   const f = await fixture(10);
   const previousPersistenceFlag = process.env.CONTROL_PLANE_PERSIST_IN_TESTS;
   process.env.CONTROL_PLANE_PERSIST_IN_TESTS = '1';
@@ -468,27 +468,54 @@ integration('assigned offline counts detect intervening sales and post an indepe
     assert.deepEqual(replay.body.counts.map((row: { id: string }) => row.id), accepted.body.counts.map((row: { id: string }) => row.id));
 
     const count = await prisma.stockCount.findFirstOrThrow({ where: { companyId: f.companyId, requestId: command.requestId, lotId: f.lot.id } });
-    const expectedDelta = Number(count.physicalQty) - Number(count.bookQty);
-    assert.notEqual(expectedDelta, 0);
     const beforeApproval = Number((await prisma.stockLedger.findUniqueOrThrow({ where: ledgerKey })).onHand);
     const reviewerId = randomUUID();
     const reviewer = { id: reviewerId, companyId: f.companyId, email: `${reviewerId}@test.invexa.local`, name: 'Independent count reviewer', passwordHash: 'x', role: 'ADMIN' as const };
     await prisma.user.create({ data: { ...reviewer, assignedLocations: JSON.stringify([f.loc.id]) } });
     createEnhancedUser({ ...reviewer, branchIds: [], locationIds: [f.loc.id], status: 'active' });
-    const approve = (id: string) => fetch(`http://127.0.0.1:${address.port}/api/v1/stock-counts/${count.id}/review`, {
-      method: 'PATCH',
+    const commandAs = (id: string, path: string, method: string, data: Record<string, unknown>) => fetch(`http://127.0.0.1:${address.port}/api/v1/${path}`, {
+      method,
       headers: { Authorization: `Bearer ${generateJWT(id, f.companyId)}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'APPROVED', reviewReason: 'Validated after sale and offline replay.' }),
+      body: JSON.stringify(data),
     });
-    const selfReview = await approve(f.userId);
+    const review = (id: string, countId: string, status: 'RECOUNT' | 'APPROVED') => commandAs(id, `stock-counts/${countId}/review`, 'PATCH', {
+      status, reviewReason: 'Validated after sale and offline replay.',
+    });
+    const selfReview = await review(f.userId, count.id, 'APPROVED');
     assert.equal(selfReview.status, 403);
     assert.equal((await selfReview.json()).code, 'SELF_REVIEW');
-    const approved = await approve(reviewerId);
+
+    const recount = await review(reviewerId, count.id, 'RECOUNT');
+    assert.equal(recount.status, 200, await recount.clone().text());
+    const assignmentId = (await recount.json()).recountAssignment.id;
+    assert.equal(await prisma.stockMovement.count({ where: { companyId: f.companyId, sourceDocument: count.id } }), 0);
+
+    const secondId = randomUUID();
+    const second = { id: secondId, companyId: f.companyId, email: `${secondId}@test.invexa.local`, name: 'Blind recount worker', passwordHash: 'x', role: 'STORE_USER' as const };
+    await prisma.user.create({ data: { ...second, assignedLocations: JSON.stringify([f.loc.id]) } });
+    createEnhancedUser({ ...second, branchIds: [], locationIds: [f.loc.id], status: 'active' });
+    users.push({ ...second, assignedLocationIds: [f.loc.id] });
+    const assigned = await commandAs(reviewerId, `count-assignments/${assignmentId}`, 'PATCH', { assignedToId: secondId });
+    assert.equal(assigned.status, 200, await assigned.text());
+
+    const recountQuantity = beforeApproval - 1;
+    const submitted = await commandAs(secondId, 'stock-counts', 'POST', {
+      itemId: f.item.id, locationId: f.loc.id, lotNo: f.lot.lotNo, physicalQuantity: recountQuantity, requestId: randomUUID(),
+    });
+    assert.equal(submitted.status, 201, await submitted.clone().text());
+    const { count: blind } = await submitted.json();
+    assert.equal(blind.bookQty, undefined);
+    assert.equal(blind.variance, undefined);
+    const savedRecount = await prisma.stockCount.findUniqueOrThrow({ where: { id: blind.id, companyId: f.companyId } });
+    assert.equal(savedRecount.parentCountId, count.id);
+    assert.equal(savedRecount.submittedById, secondId);
+
+    const approved = await review(reviewerId, blind.id, 'APPROVED');
     assert.equal(approved.status, 200, await approved.text());
-    assert.equal((await approve(reviewerId)).status, 409);
-    const adjustments = await prisma.stockMovement.findMany({ where: { companyId: f.companyId, sourceDocument: count.id } });
-    assert.deepEqual(adjustments.map((movement) => Number(movement.qtyDelta)), [expectedDelta]);
-    assert.equal(Number((await prisma.stockLedger.findUniqueOrThrow({ where: ledgerKey })).onHand), beforeApproval + expectedDelta);
+    assert.equal((await review(reviewerId, blind.id, 'APPROVED')).status, 409);
+    const adjustments = await prisma.stockMovement.findMany({ where: { companyId: f.companyId, sourceDocument: { in: [count.id, blind.id] } } });
+    assert.deepEqual(adjustments.map((movement) => [movement.sourceDocument, Number(movement.qtyDelta)]), [[blind.id, -1]]);
+    assert.equal(Number((await prisma.stockLedger.findUniqueOrThrow({ where: ledgerKey })).onHand), recountQuantity);
   } finally {
     if (previousPersistenceFlag === undefined) delete process.env.CONTROL_PLANE_PERSIST_IN_TESTS;
     else process.env.CONTROL_PLANE_PERSIST_IN_TESTS = previousPersistenceFlag;
