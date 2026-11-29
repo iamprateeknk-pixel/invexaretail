@@ -22,6 +22,7 @@ export async function refreshSessionAccessToken() {
   if (refreshInFlight) return refreshInFlight;
   refreshInFlight = (async () => {
     const session = readPersistedSession();
+    if (!session?.token) return null;
     const response = await fetch(`${API_BASE}/api/v1/auth/refresh-token`, {
       method: 'POST',
       credentials: 'include',
@@ -30,7 +31,7 @@ export async function refreshSessionAccessToken() {
     });
     if (!response.ok) return null;
     const payload = await response.json().catch(() => ({}));
-    if (!payload?.token) return null;
+    if (!payload?.token || readPersistedSession()?.token !== session.token) return null;
     writePersistedSession({
       ...session,
       token: payload.token,
