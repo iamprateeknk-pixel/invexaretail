@@ -64,6 +64,13 @@ local rehearsal used fresh PostgreSQL fixtures, a dedicated worker, and
 loopback HTTPS. Before sign-in, the readiness checks confirmed the staging
 marker, database-backed API, and worker on the same release.
 
+On `66a1e13`, the authenticated startup check ran against the real
+staging-mode API and disposable PostgreSQL over a loopback HTTPS proxy.
+Three repeated Command Center reloads rendered data in 538 ms, 415 ms, and
+465 ms with the 2,500 ms threshold enabled. These samples cover the local
+fixture and connection. The agreed managed staging connection and dataset
+still need measurement.
+
 Run (from `web/`):
 
 ```sh
