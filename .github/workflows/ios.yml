@@ -91,7 +91,7 @@ jobs:
           INVEXA_STAGING_API_ORIGIN: ${{ vars.INVEXA_STAGING_API_ORIGIN }}
           INVEXA_STAGING_WEB_ORIGIN: ${{ vars.INVEXA_STAGING_WEB_ORIGIN }}
           INVEXA_STAGING_CONTROL_ORIGIN: ${{ vars.INVEXA_STAGING_CONTROL_ORIGIN }}
-        run: dart run scripts/write-build-defines.dart "$RUNNER_TEMP/invexa-build-defines.json"
+        run: dart run scripts/write_build_defines.dart "$RUNNER_TEMP/invexa-build-defines.json"
       - name: Test
         working-directory: mobile
         run: flutter test
