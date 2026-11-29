@@ -11,6 +11,7 @@ import { enforcePlanEntitlements } from '../lib/saas/entitlements.js';
 import { enforceOperationalCompanyScope, registerLocationCompany } from '../lib/saas/tenant-scope.js';
 import { drainStudioReportRuns, enqueueStudioReportSchedules } from '../lib/saas/studio-report-worker.js';
 import { extractToken } from './enterprise-auth.js';
+import eventsRouter from './events.js';
 import itemsRouter from './items.js';
 import reportsRouter from './reports.js';
 
@@ -51,16 +52,20 @@ async function reportApi(t: TestContext) {
   const app = express();
   app.use(express.json());
   app.use('/api/v1', extractToken, enforceOperationalCompanyScope, enforcePlanEntitlements);
-  app.use('/api/v1', itemsRouter, reportsRouter);
+  app.use('/api/v1', itemsRouter, reportsRouter, eventsRouter);
   const server = app.listen(0, '127.0.0.1');
   await new Promise<void>((resolve) => server.once('listening', resolve));
   t.after(() => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }));
   const address = server.address();
   assert.ok(address && typeof address === 'object');
+  const fetchApi = (token: string, path: string, options: RequestInit = {}) =>
+    fetch(`http://127.0.0.1:${address.port}/api/v1${path}`, {
+      ...options, headers: { Authorization: `Bearer ${token}`, ...options.headers },
+    });
   const request = async (token: string, path: string, body?: Record<string, unknown>) => {
-    const response = await fetch(`http://127.0.0.1:${address.port}/api/v1${path}`, {
+    const response = await fetchApi(token, path, {
       method: body ? 'POST' : 'GET',
-      headers: { Authorization: `Bearer ${token}`, ...(body && { 'Content-Type': 'application/json' }) },
+      headers: body ? { 'Content-Type': 'application/json' } : {},
       body: body && JSON.stringify(body),
     });
     return { status: response.status, body: await response.json().catch(() => ({})) };
@@ -70,7 +75,7 @@ async function reportApi(t: TestContext) {
     if (scheduled) params.set('scheduled', 'true');
     return request(token, `/reports/studio/${source}?${params}`);
   };
-  return { run, request };
+  return { run, request, fetchApi };
 }
 
 integration('company-timezone report schedules run once, preserve the snapshot, and stay inside the owning company', async (t) => {
@@ -301,7 +306,7 @@ integration('inventory, count and transfer reports use scoped database rows and 
     requestedById: foreign.admin.id,
   } });
 
-  const { run, request } = await reportApi(t);
+  const { run, request, fetchApi } = await reportApi(t);
   const stock = await run(assigned.token, 'stock', owner.locationId, 'stock');
   assert.equal(stock.status, 200, JSON.stringify(stock.body));
   assert.deepEqual(stock.body.rows, [{ 'Item code & name': 'RICE · Rice', 'Total physical': 10, Available: 8, Quarantine: 3 }]);
@@ -312,6 +317,7 @@ integration('inventory, count and transfer reports use scoped database rows and 
   const foreignStock = await run(foreign.admin.token, 'stock', foreign.locationId, 'stock');
   assert.equal(foreignStock.status, 200, JSON.stringify(foreignStock.body));
   assert.deepEqual(foreignStock.body.rows, [{ 'Item code & name': 'RICE · Foreign rice', 'Total physical': 77 }]);
+  const cursor = (await prisma.domainEventOutbox.findFirst({ orderBy: { id: 'desc' }, select: { id: true } }))?.id ?? 0n;
   for (const [tenant, ownItem, ownLot, otherItem] of [
     [owner, item, lot, foreignItem],
     [foreign, foreignItem, foreignLot, item],
@@ -337,6 +343,34 @@ integration('inventory, count and transfer reports use scoped database rows and 
     });
     assert.deepEqual(movements.map(({ itemId, lotId, qtyDelta }) => [itemId, lotId, Number(qtyDelta)]),
       [[ownItem.id, ownLot.id, 1]]);
+  }
+  for (const [tenant, other] of [[owner, foreign], [foreign, owner]] as const) {
+    const marker = randomUUID();
+    await prisma.domainEventOutbox.create({
+      data: { companyId: tenant.companyId, topic: 'permission.changed', requestId: marker },
+    });
+    const controller = new AbortController();
+    try {
+      const response = await fetchApi(tenant.admin.token, '/events', {
+        headers: { 'Last-Event-ID': String(cursor) },
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5_000)]),
+      });
+      assert.equal(response.status, 200);
+      const reader = response.body!.getReader();
+      const decoder = new TextDecoder();
+      let stream = '';
+      while (!stream.includes(marker)) {
+        const { value, done } = await reader.read();
+        assert.equal(done, false);
+        stream += decoder.decode(value, { stream: true });
+      }
+      assert.ok(stream.includes('event: stock.changed'));
+      assert.ok(stream.includes(tenant.locationId));
+      assert.ok(!stream.includes(other.companyId));
+      assert.ok(!stream.includes(other.locationId));
+    } finally {
+      controller.abort();
+    }
   }
   assert.equal((await run(store.token, 'counts', owner.locationId, 'counts')).status, 403, 'blind counts stay blind');
 
