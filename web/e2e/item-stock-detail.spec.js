@@ -46,7 +46,7 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test('browser login keeps refresh credential HttpOnly and item search adjustment completes by keyboard', async ({ page }) => {
+test('item adjustment retains its draft and request identity after a lost response', async ({ page }) => {
   await page.goto('/');
   await page.getByLabel('Email').fill('admin@example.com');
   await page.getByLabel('Password').fill('password');
@@ -67,11 +67,24 @@ test('browser login keeps refresh credential HttpOnly and item search adjustment
 
   await page.getByLabel('Quantity change').fill('2');
   await page.getByLabel('Reason').fill('Verified browser journey');
-  const adjustment = page.waitForRequest((request) => request.url().endsWith('/api/v1/items/item-1/adjust') && request.method() === 'POST');
-  await page.getByRole('button', { name: 'Post adjustment' }).click();
-  await adjustment;
+  const attempts = [];
+  await page.route('**/api/v1/items/item-1/adjust', async (route) => {
+    attempts.push(route.request().postDataJSON());
+    if (attempts.length === 1) return route.abort('connectionreset');
+    return route.fulfill({ json: { movement: { id: 'move-1' }, duplicate: true } });
+  });
+  const post = page.getByRole('button', { name: 'Post adjustment' });
+  await post.click();
+  await expect(page.getByRole('alert')).toContainText('Cannot reach the Invexa API');
+  await expect(page.getByLabel('Quantity change')).toHaveValue('2');
+  await expect(page.getByLabel('Reason')).toHaveValue('Verified browser journey');
+  await expect(post).toBeEnabled();
+  await post.click();
   await expect(page.getByLabel('Quantity change')).toHaveValue('');
-  await expect(page.getByRole('button', { name: 'Post adjustment' })).toBeDisabled();
+  await expect(post).toBeDisabled();
+  expect(attempts).toHaveLength(2);
+  expect(attempts[0].idempotencyKey).toMatch(/^[0-9a-f-]{36}$/i);
+  expect(attempts[1]).toEqual(attempts[0]);
 
   const caseSize = page.getByRole('spinbutton', { name: 'Case size' });
   await expect(caseSize).toHaveValue('12');

@@ -34,7 +34,9 @@ export function AdjustmentWizard({ authToken, itemId, branches, lots, onPosted }
 
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-3" aria-label="Manual stock adjustment">
-      {error && <ErrorState description={error} />}
+      <div role="alert" className="empty:absolute">
+        {error && <ErrorState description={error} />}
+      </div>
 
       <div className="flex flex-col gap-1">
         <Label htmlFor="adjust-location">Location</Label>
