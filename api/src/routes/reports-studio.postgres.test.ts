@@ -349,10 +349,15 @@ integration('inventory, count and transfer reports use scoped database rows and 
   }
   const systemAction = `SCOPE_FIXTURE_${randomUUID()}`;
   await prisma.auditLog.createMany({
-    data: [owner, foreign].map(({ companyId }) => ({
+    data: [owner, foreign].flatMap(({ companyId }) => [
+      { entityId: `${companyId}-before`, createdAt: new Date('2026-11-28T18:29:59.999Z') },
+      { entityId: companyId, createdAt: new Date('2026-11-28T18:30:00.000Z') },
+      { entityId: `${companyId}-last`, createdAt: new Date('2026-11-29T18:29:59.999Z') },
+      { entityId: `${companyId}-after`, createdAt: new Date('2026-11-29T18:30:00.000Z') },
+    ].map((event) => ({
       actorId: 'SYSTEM', actorRole: 'SYSTEM', action: systemAction,
-      entityType: 'Fixture', entityId: companyId, metadata: { companyId },
-    })),
+      entityType: 'Fixture', metadata: { companyId }, ...event,
+    }))),
   });
   for (const [tenant, other] of [[owner, foreign], [foreign, owner]] as const) {
     const csv = await fetchApi(tenant.admin.token, '/reports/audit-export?action=STOCK_MOVEMENT_POSTED');
@@ -362,9 +367,16 @@ integration('inventory, count and transfer reports use scoped database rows and 
     assert.equal(rows.length, 2);
     assert.ok(rows[1].includes(movementByCompany.get(tenant.companyId)!));
     assert.ok(!rows[1].includes(movementByCompany.get(other.companyId)!));
-    const system = await request(tenant.admin.token, `/reports/audit-export?format=json&action=${systemAction}`);
+    const exportPath = `/reports/audit-export?action=${systemAction}&from=2026-11-29&to=2026-11-29&timezone=Asia%2FKolkata`;
+    const system = await request(tenant.admin.token, `${exportPath}&format=json`);
     assert.equal(system.status, 200);
-    assert.deepEqual(system.body.events.map(({ entityId }: { entityId: string }) => entityId), [tenant.companyId]);
+    const systemIds = [`${tenant.companyId}-last`, tenant.companyId];
+    assert.deepEqual(system.body.events.map(({ entityId }: { entityId: string }) => entityId), systemIds);
+    const systemCsv = await fetchApi(tenant.admin.token, exportPath);
+    assert.equal(systemCsv.status, 200);
+    assert.equal(systemCsv.headers.get('cache-control'), 'no-store');
+    assert.deepEqual((await systemCsv.text()).trim().split(/\r?\n/).slice(1)
+      .map((row) => row.split(',')[6]), systemIds.map((id) => `"${id}"`));
 
     const marker = randomUUID();
     await prisma.domainEventOutbox.create({

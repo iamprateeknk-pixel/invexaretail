@@ -177,6 +177,7 @@ router.get('/reports/audit-export', ...guard, async (req: Request, res: Response
     : filterAudit(companyAudit(companyId, req.user!.role), filter)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 50_000);
   const names = new Map(listUsersByCompany(companyId).map((user) => [user.id, user.name]));
+  res.setHeader('Cache-Control', 'no-store');
   if (req.query.format === 'json') return res.json({ count: events.length, events });
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="audit-export-${new Date().toISOString().slice(0, 10)}.csv"`);

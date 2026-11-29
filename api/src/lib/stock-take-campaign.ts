@@ -158,10 +158,10 @@ export function startOfLocalDayIso(dateOnly: string, timezone: string): string {
   return new Date(guess.getTime() - timezoneOffsetMs(guess, timezone)).toISOString();
 }
 
-/** 23:59:59 local time on `dateOnly` in `timezone`, as an ISO instant. */
+/** Last millisecond of `dateOnly` in `timezone`, as an inclusive ISO bound. */
 export function endOfLocalDayIso(dateOnly: string, timezone: string): string {
   const [year, month, day] = dateOnly.split('-').map(Number);
-  const guess = new Date(Date.UTC(year, month - 1, day, 23, 59, 59));
+  const guess = new Date(Date.UTC(year, month - 1, day, 23, 59, 59, 999));
   return new Date(guess.getTime() - timezoneOffsetMs(guess, timezone)).toISOString();
 }
 
