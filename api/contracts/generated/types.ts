@@ -12133,6 +12133,8 @@ export interface operations {
                                 automations: string | null;
                                 /** Format: date-time */
                                 studioReleases: string | null;
+                                /** Format: date-time */
+                                studioReports: string | null;
                             };
                         } | null;
                         stockReconciliation?: null | {

@@ -2,21 +2,22 @@ import { prisma, resolveDatabaseUrl } from './db.js';
 
 export const WORKER_HEALTH_WINDOW_MS = 180_000;
 const HEARTBEAT_INTERVAL_MS = 10_000;
-type WorkerPoll = 'outbox' | 'imports' | 'automations' | 'studioReleases';
+type WorkerPoll = 'outbox' | 'imports' | 'automations' | 'studioReleases' | 'studioReports';
 export type WorkerPollProgress = Partial<Record<WorkerPoll, Date>>;
 
 /** A later write from a slower replica must not move the release's progress backwards. */
 export async function recordWorkerHealth(release: string, heartbeatAt: Date, progress: WorkerPollProgress): Promise<void> {
   await prisma.$executeRaw`
-    INSERT INTO "WorkerHealth" ("release", "heartbeatAt", "outboxAt", "importsAt", "automationsAt", "studioReleasesAt")
+    INSERT INTO "WorkerHealth" ("release", "heartbeatAt", "outboxAt", "importsAt", "automationsAt", "studioReleasesAt", "studioReportsAt")
     VALUES (${release}, ${heartbeatAt}, ${progress.outbox ?? null}, ${progress.imports ?? null},
-      ${progress.automations ?? null}, ${progress.studioReleases ?? null})
+      ${progress.automations ?? null}, ${progress.studioReleases ?? null}, ${progress.studioReports ?? null})
     ON CONFLICT ("release") DO UPDATE SET
       "heartbeatAt" = GREATEST("WorkerHealth"."heartbeatAt", EXCLUDED."heartbeatAt"),
       "outboxAt" = GREATEST("WorkerHealth"."outboxAt", EXCLUDED."outboxAt"),
       "importsAt" = GREATEST("WorkerHealth"."importsAt", EXCLUDED."importsAt"),
       "automationsAt" = GREATEST("WorkerHealth"."automationsAt", EXCLUDED."automationsAt"),
-      "studioReleasesAt" = GREATEST("WorkerHealth"."studioReleasesAt", EXCLUDED."studioReleasesAt")
+      "studioReleasesAt" = GREATEST("WorkerHealth"."studioReleasesAt", EXCLUDED."studioReleasesAt"),
+      "studioReportsAt" = GREATEST("WorkerHealth"."studioReportsAt", EXCLUDED."studioReportsAt")
   `;
 }
 
@@ -26,6 +27,7 @@ export async function readWorkerHealth(release: string, now = new Date()) {
   const lastSuccess = {
     outbox: row?.outboxAt ?? null, imports: row?.importsAt ?? null,
     automations: row?.automationsAt ?? null, studioReleases: row?.studioReleasesAt ?? null,
+    studioReports: row?.studioReportsAt ?? null,
   };
   const fresh = (value: Date | null) => value !== null && now.getTime() - value.getTime() <= WORKER_HEALTH_WINDOW_MS;
   const state = release === 'unknown' ? 'unidentified' : !row ? 'missing' : !fresh(heartbeatAt) ? 'stale'

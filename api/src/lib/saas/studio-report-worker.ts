@@ -24,11 +24,12 @@ function scheduledReports(payload: Prisma.JsonValue) {
   });
 }
 
-export async function enqueueStudioReportSchedules(now: Date): Promise<void> {
+export async function enqueueStudioReportSchedules(now: Date): Promise<boolean> {
   const versions = await prisma.controlPlaneConfig.findMany({
     where: PUBLISHED, distinct: ['companyId'], orderBy: [{ companyId: 'asc' }, ...VERSION_ORDER],
     select: { companyId: true, versionId: true, version: true, payload: true },
   });
+  let complete = true;
   for (const { companyId, versionId, version, payload } of versions) {
     try {
       const reports = scheduledReports(payload);
@@ -43,9 +44,11 @@ export async function enqueueStudioReportSchedules(now: Date): Promise<void> {
       });
       if (jobs.length) await prisma.studioReportRun.createMany({ data: jobs, skipDuplicates: true });
     } catch (error) {
+      complete = false;
       console.error('[studio-report-schedule] enqueue failed', { companyId, versionId, error });
     }
   }
+  return complete;
 }
 
 async function scheduledReportTenant(tx: Prisma.TransactionClient, companyId: string, locationId: string, source: string) {
@@ -119,7 +122,7 @@ export async function drainStudioReportRuns(now: Date): Promise<void> {
   }
 }
 
-export function startStudioReportWorker(intervalMs = 60_000): void {
+export function startStudioReportWorker(intervalMs = 60_000, onSuccess?: () => void): void {
   if (!resolveDatabaseUrl()) return;
   let running = false;
   async function tick() {
@@ -127,8 +130,9 @@ export function startStudioReportWorker(intervalMs = 60_000): void {
     running = true;
     try {
       const now = new Date();
-      await enqueueStudioReportSchedules(now);
+      const scanned = await enqueueStudioReportSchedules(now);
       await drainStudioReportRuns(now);
+      if (scanned) onSuccess?.();
     } catch (error) {
       console.error('[studio-report-schedule] worker tick failed', error);
     } finally {

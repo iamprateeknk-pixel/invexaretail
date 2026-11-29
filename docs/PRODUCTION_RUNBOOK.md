@@ -105,7 +105,7 @@ Studio enforcement, since it cannot enforce the published policies or reviewer l
    Require `GET /ready/worker` to return HTTP 200 for the same release before
    opening the rollout. It returns HTTP 503 until the dedicated worker has
    reported a recent heartbeat and completed its import, outbox, automation,
-   and Studio release polls. A stopped worker becomes stale after three minutes.
+   Studio release, and scheduled report polls. A stopped worker becomes stale after three minutes.
 5. Confirm the web app's `/assets/index-*.js` hash changed and
    `https://admin.invexaretail.com/health` answers `{"ok":true,"panel":"control-plane"}`.
 6. Watch `GET /ops/metrics` for 30 minutes: `outbox.slo.breached`,

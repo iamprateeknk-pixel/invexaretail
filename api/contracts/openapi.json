@@ -14976,12 +14976,13 @@
                         },
                         "lastSuccess": {
                           "type": "object",
-                          "required": ["outbox", "imports", "automations", "studioReleases"],
+                          "required": ["outbox", "imports", "automations", "studioReleases", "studioReports"],
                           "properties": {
                             "outbox": { "type": ["string", "null"], "format": "date-time" },
                             "imports": { "type": ["string", "null"], "format": "date-time" },
                             "automations": { "type": ["string", "null"], "format": "date-time" },
-                            "studioReleases": { "type": ["string", "null"], "format": "date-time" }
+                            "studioReleases": { "type": ["string", "null"], "format": "date-time" },
+                            "studioReports": { "type": ["string", "null"], "format": "date-time" }
                           }
                         }
                       }

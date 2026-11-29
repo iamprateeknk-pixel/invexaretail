@@ -55,7 +55,7 @@ async function main() {
   startExpirySweep();
   startStudioAutomationWorker(undefined, () => { progress.automations = new Date(); });
   startStudioReleaseWorker(undefined, () => { progress.studioReleases = new Date(); });
-  startStudioReportWorker();
+  startStudioReportWorker(undefined, () => { progress.studioReports = new Date(); });
   // Plan Area B WP4: nightly journal-vs-balance reconciliation, recorded per company.
   startReconciliationSchedule();
   // Release checklist (Operations): breaches of the ops SLOs are pushed to ALERT_WEBHOOK_URL (a no-op when unset).

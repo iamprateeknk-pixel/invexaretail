@@ -2242,6 +2242,7 @@ model WorkerHealth {
   importsAt         DateTime?
   automationsAt     DateTime?
   studioReleasesAt  DateTime?
+  studioReportsAt   DateTime?
 }
 
 model SessionHandoff {
