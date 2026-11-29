@@ -30,6 +30,16 @@ to produce and capture them.
 
 ## R10 — golden journeys
 
+On 2026-11-29, all eight assertions across the five journey specs passed in
+27.1 seconds on commit `3199c96`. The rehearsal used Chromium, the real API
+in staging mode, a local Vite workspace, and a freshly migrated PostgreSQL 17
+database with demo admin and picker accounts. A loopback HTTPS proxy served
+the API and workspace on one origin. The browser accepted the rehearsal's
+self-signed certificate through a temporary Playwright configuration. The
+staging marker and release preflight remained enabled. The transfer, count,
+and order checks each verified replay without duplicate posting. Hosted
+staging validation remains open.
+
 Run (from `web/`):
 
 ```sh
