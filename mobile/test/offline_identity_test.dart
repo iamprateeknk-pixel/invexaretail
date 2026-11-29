@@ -141,34 +141,76 @@ void main() {
   });
 
   group('exactly-once replay: one stable X-Mutation-Id across retries (P0-SYNC-003)', () {
-    test('the queued action keeps its mutation id from the first try through every retry and a restart', () async {
-      final store = MemoryStore();
+    test('a disk-backed action survives restart and conflict without changing its mutation id', () async {
+      final directory = Directory.systemTemp.createTempSync('invexa-replay-');
+      final file = File('${directory.path}${Platform.pathSeparator}queue.sqlite');
+      final stores = <DriftStore>[];
+      DriftStore openStore() {
+        final store = DriftStore.native(NativeDatabase.file(file));
+        stores.add(store);
+        return store;
+      }
+
+      void closeStore(DriftStore store) {
+        store.close();
+        stores.remove(store);
+      }
+
+      addTearDown(() {
+        for (final store in stores.reversed) {
+          store.close();
+        }
+        for (final path in [file.path, '${file.path}-wal', '${file.path}-shm', '${file.path}-journal']) {
+          final sqliteFile = File(path);
+          if (sqliteFile.existsSync()) sqliteFile.deleteSync();
+        }
+        directory.deleteSync();
+      });
       final seen = <String?>[];
       var online = false;
+      var serverConflict = true;
       http.Response handler(http.Request request) {
         if (request.method == 'POST') {
           seen.add(request.headers['X-Mutation-Id']);
           if (!online) throw const SocketException('offline');
+          if (serverConflict) return _json({'message': 'Bin temporarily blocked'}, 409);
           return _json({'ok': true}, 200);
         }
         return _json({'counts': [], 'dashboard': {}});
       }
 
-      final first = _controller(store, (request) async => handler(request), alice);
+      final firstStore = openStore();
+      final first = _controller(firstStore, (request) async => handler(request), alice);
       await first.runOrQueue(type: 'PUTAWAY', method: 'POST', path: '/api/v1/putaway-tasks/t1/confirm', body: {'scannedBinCode': 'B'});
       final original = seen.single;
       expect(original, isNotNull);
 
-      // the app is killed and restarted: a new controller reads the queue from the store
-      final second = _controller(store, (request) async => handler(request), alice);
+      first.dispose();
+      closeStore(firstStore);
+      final secondStore = openStore();
+      final second = _controller(secondStore, (request) async => handler(request), alice);
       await second.loadQueuesForTest();
       await second.flushQueue();
       expect(seen.length, 2);
       expect(seen.last, original, reason: 'the retry after a restart reuses the SAME idempotency key');
       online = true;
       await second.flushQueue(now: DateTime.now().add(const Duration(hours: 1)));
-      expect(seen.last, original);
-      expect(second.queuedActions, isEmpty, reason: 'removed only after confirmed success');
+      expect(second.queuedActions.single.status, 'conflict');
+      final localId = second.queuedActions.single.localId;
+
+      second.dispose();
+      closeStore(secondStore);
+      final thirdStore = openStore();
+      final third = _controller(thirdStore, (request) async => handler(request), alice);
+      await third.loadQueuesForTest();
+      expect(third.queuedActions.single.status, 'conflict');
+      await third.flushQueue();
+      expect(seen, hasLength(3), reason: 'a conflict must not replay automatically');
+      serverConflict = false;
+      await third.retryQueuedAction(localId);
+      expect(seen, [original, original, original, original]);
+      expect(await thirdStore.loadQueuedActions('co-a', 'alice'), isEmpty, reason: 'removed only after confirmed success');
+      third.dispose();
     });
 
     test('a pick or receive uses its own requestId as the mutation id', () async {
