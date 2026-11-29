@@ -226,7 +226,7 @@ jobs:
   compose_smoke:
     name: Self-hosted Compose routing smoke
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 32
     env:
       INVEXA_ENV: staging
       JWT_SECRET: invexa-compose-ci-only-abcdefghijklmnopqrstuvwxyz
@@ -235,6 +235,8 @@ jobs:
       VITE_WEB_APP_URL: https://workspace.example.test
       PUBLIC_CONTROL_URL: https://control.example.test
       ALLOWED_ORIGINS: https://workspace.example.test,https://control.example.test
+      ALERT_WEBHOOK_URL: http://invexa-alert-receiver:4319/alerts
+      ALERT_SWEEP_MINUTES: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -247,11 +249,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          trap 'docker logs --tail=50 invexa-handoff-replica 2>/dev/null || true; docker stop invexa-handoff-replica >/dev/null 2>&1 || true; docker compose logs --tail=50; docker compose down' EXIT
+          trap 'docker logs --tail=50 invexa-handoff-replica 2>/dev/null || true; docker stop invexa-handoff-replica invexa-alert-receiver >/dev/null 2>&1 || true; docker compose logs --tail=50; docker compose down' EXIT
           docker compose up -d --wait postgres
           docker compose build api worker web admin
           docker compose run --rm api sh -ec 'npm run db:migrate && npm run db:verify'
           DATABASE_URL=postgresql://retail:retail_password@127.0.0.1:5432/retail_inventory npm --prefix api run db:seed
+          docker compose run --rm --detach --no-deps --name invexa-alert-receiver \
+            --publish 127.0.0.1:4319:4319 --volume "$PWD/scripts/compose-alert-sink.mjs:/tmp/alert-sink.mjs:ro" \
+            --entrypoint node api /tmp/alert-sink.mjs
           docker compose up -d --no-build api web admin
           for attempt in {1..20}; do
             if curl --fail --silent --show-error http://127.0.0.1:5173/ready | jq -e '.ok and .persistence == "database"' >/dev/null; then
@@ -289,7 +294,7 @@ jobs:
             echo 'Staging sent CORS permission to a production origin' >&2
             exit 1
           fi
-          docker compose run --rm --detach --no-deps --name invexa-handoff-replica --publish 127.0.0.1:4101:4000 api
+          docker compose run --rm --detach --no-deps --name invexa-handoff-replica --publish 127.0.0.1:4101:4000 -e ALERT_WEBHOOK_URL= api
           for attempt in {1..20}; do
             if curl --fail --silent --show-error http://127.0.0.1:4101/ready | jq -e --arg release "${GITHUB_SHA:0:12}" '.ok and .release == $release' >/dev/null; then
               break
@@ -326,6 +331,32 @@ jobs:
             fi
             if [ "$attempt" -eq 30 ]; then exit 1; fi
             sleep 2
+          done
+
+          docker compose stop worker
+          aged=$(docker compose exec -T postgres psql -X -qAt -v ON_ERROR_STOP=1 \
+            -U retail -d retail_inventory -v release="${GITHUB_SHA:0:12}" <<'SQL'
+          UPDATE "WorkerHealth"
+          SET "heartbeatAt" = (now() AT TIME ZONE 'UTC') - interval '4 minutes'
+          WHERE "release" = :'release'
+          RETURNING "release";
+          SQL
+          )
+          test "$aged" = "${GITHUB_SHA:0:12}"
+          for attempt in {1..52}; do
+            if curl --fail --silent --show-error http://127.0.0.1:4319/state | jq -e '.fired and (.resolved | not)' >/dev/null; then
+              break
+            fi
+            if [ "$attempt" -eq 52 ]; then echo 'Missing worker heartbeat page' >&2; exit 1; fi
+            sleep 5
+          done
+          docker compose up -d --no-build worker
+          for attempt in {1..26}; do
+            if curl --fail --silent --show-error http://127.0.0.1:4319/state | jq -e '.fired and .resolved' >/dev/null; then
+              break
+            fi
+            if [ "$attempt" -eq 26 ]; then echo 'Missing worker heartbeat resolution' >&2; exit 1; fi
+            sleep 5
           done
 
   web:
