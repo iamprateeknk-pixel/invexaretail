@@ -50,8 +50,9 @@ async function pendingCount(f: Awaited<ReturnType<typeof fixture>>, physical: nu
   return record;
 }
 
-integration('an approved count variance posts one COUNT_VARIANCE journal row that matches the ledger; a second review cannot post again', async () => {
+integration('an approved PCS count posts one whole-unit variance and a second review cannot post again', async () => {
   const f = await fixture(10);
+  await prisma.item.update({ where: { id: f.item.id, companyId: f.companyId }, data: { unit: 'PCS' } });
   const count = await pendingCount(f, 7, 10);
   const other = await fixture(1);
   await assert.rejects(persistCountReview(count, other.companyId));
@@ -368,7 +369,7 @@ integration('a revoked offline count permit cannot create either a lot or pooled
   assert.equal(await prisma.countSubmissionReceipt.count({ where: { companyId: f.companyId } }), 0);
 });
 
-integration('an offline count survives intervening sales, then a blind recount posts once after independent review', async () => {
+integration('an offline KG count survives intervening sales, then a fractional blind recount posts once', async () => {
   const f = await fixture(10);
   const previousPersistenceFlag = process.env.CONTROL_PLANE_PERSIST_IN_TESTS;
   process.env.CONTROL_PLANE_PERSIST_IN_TESTS = '1';
@@ -385,7 +386,8 @@ integration('an offline count survives intervening sales, then a blind recount p
   const item = { id: f.item.id, code: f.item.code, name: f.item.name, status: 'ACTIVE' as const,
     countMethod: 'ITEM_WEIGHT' as const, decimalQuantity: true, lots: [{ id: f.lot.id, itemId: f.item.id, lotNo: f.lot.lotNo }] };
   items.push(item);
-  await prisma.item.update({ where: { id: f.item.id, companyId: f.companyId }, data: { countMethod: 'ITEM_WEIGHT' } });
+  await prisma.item.update({ where: { id: f.item.id, companyId: f.companyId },
+    data: { unit: 'KG', countMethod: 'ITEM_WEIGHT', decimalQuantity: true } });
   await prisma.user.update({ where: { id: f.userId, companyId: f.companyId }, data: { role: 'BRANCH_MANAGER' } });
   createEnhancedUser({ id: f.userId, companyId: f.companyId, email: `${f.userId}@test.invexa.local`,
     name: 'Counter', passwordHash: 'x', role: 'BRANCH_MANAGER', branchIds: [], locationIds: [f.loc.id], status: 'active' });
@@ -429,7 +431,7 @@ integration('an offline count survives intervening sales, then a blind recount p
     item.lots.push({ id: lot.id, itemId: f.item.id, lotNo: lot.lotNo });
     await prisma.stockLedger.create({ data: { companyId: f.companyId, itemId: f.item.id, locationId: f.loc.id, lotId: lot.id, onHand: 2 } });
     const requestId = randomUUID();
-    const pooled = { requestId, totalQuantity: 8, stockRevision: beforeNewLot.stockRevision };
+    const pooled = { requestId, totalQuantity: 8.375, stockRevision: beforeNewLot.stockRevision };
     assert.equal((await call('stock-counts/weight', pooled)).status, 409);
     assert.equal(await prisma.stockCount.count({ where: { companyId: f.companyId, requestId } }), 0);
     const runtime = await call('runtime/config');
@@ -456,6 +458,13 @@ integration('an offline count survives intervening sales, then a blind recount p
     assert.equal(missingRevision.status, 400);
     const accepted = await call('stock-counts/weight', command);
     assert.equal(accepted.status, 201, JSON.stringify(accepted.body));
+    const allocation = await prisma.stockCount.aggregate({
+      where: { companyId: f.companyId, requestId: command.requestId },
+      _sum: { physicalQty: true },
+      _count: true,
+    });
+    assert.equal(allocation._count, 2);
+    assert.equal(Number(allocation._sum.physicalQty), 8.375);
     await sellOne();
     await prisma.controlPlaneConfig.update({ where: { versionId_kind: { versionId, kind: 'published' } },
       data: { payload: { ...configuration, mobilePolicies: [{ ...policy, syncScope: ['stock'] }] } } });
@@ -498,7 +507,7 @@ integration('an offline count survives intervening sales, then a blind recount p
     const assigned = await commandAs(reviewerId, `count-assignments/${assignmentId}`, 'PATCH', { assignedToId: secondId });
     assert.equal(assigned.status, 200, await assigned.text());
 
-    const recountQuantity = beforeApproval - 1;
+    const recountQuantity = beforeApproval - 1.125;
     const submitted = await commandAs(secondId, 'stock-counts', 'POST', {
       itemId: f.item.id, locationId: f.loc.id, lotNo: f.lot.lotNo, physicalQuantity: recountQuantity, requestId: randomUUID(),
     });
@@ -514,7 +523,7 @@ integration('an offline count survives intervening sales, then a blind recount p
     assert.equal(approved.status, 200, await approved.text());
     assert.equal((await review(reviewerId, blind.id, 'APPROVED')).status, 409);
     const adjustments = await prisma.stockMovement.findMany({ where: { companyId: f.companyId, sourceDocument: { in: [count.id, blind.id] } } });
-    assert.deepEqual(adjustments.map((movement) => [movement.sourceDocument, Number(movement.qtyDelta)]), [[blind.id, -1]]);
+    assert.deepEqual(adjustments.map((movement) => [movement.sourceDocument, Number(movement.qtyDelta)]), [[blind.id, -1.125]]);
     assert.equal(Number((await prisma.stockLedger.findUniqueOrThrow({ where: ledgerKey })).onHand), recountQuantity);
   } finally {
     if (previousPersistenceFlag === undefined) delete process.env.CONTROL_PLANE_PERSIST_IN_TESTS;
