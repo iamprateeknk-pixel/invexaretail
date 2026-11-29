@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import express from 'express';
 import { prisma } from './db.js';
 import { persistConfirmedPickAllocations, persistCount, persistCountBatch, persistCountReview, persistTransfer } from './persistence.js';
-import { createOrderWithReservation } from './orders.js';
+import { createOrderWithReservation, fulfillOrder } from './orders.js';
 import { drainStudioAutomationRuns, listStudioAutomationRuns } from './saas/studio-automation-worker.js';
 import { queueStudioBusinessEvent } from './saas/studio-business-events.js';
 import { createCountRecord, items, type CountRecord } from './repository.js';
@@ -368,7 +368,7 @@ integration('a revoked offline count permit cannot create either a lot or pooled
   assert.equal(await prisma.countSubmissionReceipt.count({ where: { companyId: f.companyId } }), 0);
 });
 
-integration('assigned count revisions detect stock changes and preserve completed offline receipts', async () => {
+integration('assigned offline counts detect intervening sales and post an independent approval once', async () => {
   const f = await fixture(10);
   const previousPersistenceFlag = process.env.CONTROL_PLANE_PERSIST_IN_TESTS;
   process.env.CONTROL_PLANE_PERSIST_IN_TESTS = '1';
@@ -404,12 +404,20 @@ integration('assigned count revisions detect stock changes and preserve complete
   }).then(async (response) => ({ status: response.status, body: await response.json() }));
   const task = async () => (await call('mobile/work')).body.countTasks[0];
   const ledgerKey = { companyId_itemId_lotId_locationId: { companyId: f.companyId, itemId: f.item.id, lotId: f.lot.id, locationId: f.loc.id } };
+  const sellOne = async () => {
+    const sale = await createOrderWithReservation({
+      companyId: f.companyId, channel: 'web', externalReference: randomUUID(), createdById: f.userId,
+      fulfillmentLocationId: f.loc.id, lines: [{ itemId: f.item.id, quantity: 1 }],
+    });
+    await fulfillOrder(f.companyId, sale.id, f.userId);
+  };
   try {
     const original = await task();
     assert.match(original.stockRevision, /^[a-f0-9]{64}$/);
     assert.match(original.lots[0].stockRevision, /^[a-f0-9]{64}$/);
     assert.notEqual(original.stockRevision, original.lots[0].stockRevision);
-    await prisma.stockLedger.update({ where: ledgerKey, data: { onHand: 9, version: { increment: 1 } } });
+    await sellOne();
+    assert.equal(Number((await prisma.stockLedger.findUniqueOrThrow({ where: ledgerKey })).onHand), 9);
     const staleLot = { requestId: randomUUID(), physicalQuantity: 6, lotNo: f.lot.lotNo, stockRevision: original.lots[0].stockRevision };
     const stale = await call('stock-counts', staleLot);
     assert.equal(stale.status, 409);
@@ -448,7 +456,7 @@ integration('assigned count revisions detect stock changes and preserve complete
     assert.equal(missingRevision.status, 400);
     const accepted = await call('stock-counts/weight', command);
     assert.equal(accepted.status, 201, JSON.stringify(accepted.body));
-    await prisma.stockLedger.update({ where: ledgerKey, data: { onHand: 8, version: { increment: 1 } } });
+    await sellOne();
     await prisma.controlPlaneConfig.update({ where: { versionId_kind: { versionId, kind: 'published' } },
       data: { payload: { ...configuration, mobilePolicies: [{ ...policy, syncScope: ['stock'] }] } } });
     const revoked = await call('stock-counts/weight', { ...command, requestId: randomUUID() });
@@ -458,6 +466,29 @@ integration('assigned count revisions detect stock changes and preserve complete
     const replay = await call('stock-counts/weight', command);
     assert.equal(replay.status, 200);
     assert.deepEqual(replay.body.counts.map((row: { id: string }) => row.id), accepted.body.counts.map((row: { id: string }) => row.id));
+
+    const count = await prisma.stockCount.findFirstOrThrow({ where: { companyId: f.companyId, requestId: command.requestId, lotId: f.lot.id } });
+    const expectedDelta = Number(count.physicalQty) - Number(count.bookQty);
+    assert.notEqual(expectedDelta, 0);
+    const beforeApproval = Number((await prisma.stockLedger.findUniqueOrThrow({ where: ledgerKey })).onHand);
+    const reviewerId = randomUUID();
+    const reviewer = { id: reviewerId, companyId: f.companyId, email: `${reviewerId}@test.invexa.local`, name: 'Independent count reviewer', passwordHash: 'x', role: 'ADMIN' as const };
+    await prisma.user.create({ data: { ...reviewer, assignedLocations: JSON.stringify([f.loc.id]) } });
+    createEnhancedUser({ ...reviewer, branchIds: [], locationIds: [f.loc.id], status: 'active' });
+    const approve = (id: string) => fetch(`http://127.0.0.1:${address.port}/api/v1/stock-counts/${count.id}/review`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${generateJWT(id, f.companyId)}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'APPROVED', reviewReason: 'Validated after sale and offline replay.' }),
+    });
+    const selfReview = await approve(f.userId);
+    assert.equal(selfReview.status, 403);
+    assert.equal((await selfReview.json()).code, 'SELF_REVIEW');
+    const approved = await approve(reviewerId);
+    assert.equal(approved.status, 200, await approved.text());
+    assert.equal((await approve(reviewerId)).status, 409);
+    const adjustments = await prisma.stockMovement.findMany({ where: { companyId: f.companyId, sourceDocument: count.id } });
+    assert.deepEqual(adjustments.map((movement) => Number(movement.qtyDelta)), [expectedDelta]);
+    assert.equal(Number((await prisma.stockLedger.findUniqueOrThrow({ where: ledgerKey })).onHand), beforeApproval + expectedDelta);
   } finally {
     if (previousPersistenceFlag === undefined) delete process.env.CONTROL_PLANE_PERSIST_IN_TESTS;
     else process.env.CONTROL_PLANE_PERSIST_IN_TESTS = previousPersistenceFlag;
