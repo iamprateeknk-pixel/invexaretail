@@ -271,6 +271,8 @@ export const STUDIO_ROUTES: string[] = [
   'POST /workflows/simulate',
   'POST /rules',
   'POST /rules/evaluate',
+  'GET /reports/locations',
+  'GET /reports/runs',
   'POST /reports',
   'POST /automations',
   'GET /automations/runs',
