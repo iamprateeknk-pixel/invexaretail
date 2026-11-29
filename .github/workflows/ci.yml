@@ -91,8 +91,13 @@ jobs:
       - name: Typecheck the generated contract client compiles standalone (Week 8)
         run: npm run contract:typecheck
 
-      - name: Migration matrix - fresh database and upgrade from the previous release (Plan Area J)
-        run: node scripts/migration-matrix.mjs --admin-url postgresql://ci:ci@127.0.0.1:5432/postgres --behind 3
+      - name: Migration matrix - fresh database, upgrade, and backup restore
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          test -n "$POSTGRES_CONTAINER"
+          node scripts/migration-matrix.mjs --admin-url postgresql://ci:ci@127.0.0.1:5432/postgres \
+            --behind 3 --docker "$POSTGRES_CONTAINER" --docker-user ci
 
       - name: Seed Postgres for readiness smoke
         run: npm run db:seed
