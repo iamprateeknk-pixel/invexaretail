@@ -32,7 +32,7 @@ router.get('/imports/control-center', extractToken, requireAuth, enforcePermissi
 
   try {
     const window = dayWindow(date, timezone);
-    const activity = (await loadMovementActivity(window.from, window.to)).filter((row) => visible.has(row.locationId));
+    const activity = await loadMovementActivity(companyId, [...visible], window.from, window.to);
     const batchIds = activity.flatMap((row) => row.batchIds);
     const rejected = await loadRejectedRows(companyId, batchIds, locations);
     const report = buildControlCenter({

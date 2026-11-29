@@ -1,6 +1,7 @@
 // Week 11: the staged import lifecycle, exercised against real Postgres.
 // Skipped unless TEST_DATABASE_URL is set (see AGENTS.md "Required tests").
 import assert from 'node:assert/strict';
+import { loadMovementActivity, loadRejectedRows } from './import-control-center-service.js';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { prisma } from './db.js';
@@ -215,6 +216,17 @@ integration('a late sales bill posts once, exports invalid rows and reverses wit
   assert.ok(failures[0]?.message);
   const stockScope = { companyId: tenant.companyId, itemId, locationId: branchLocationId };
   assert.equal(Number((await prisma.stockLedger.findFirstOrThrow({ where: stockScope })).onHand), 9);
+  const activity = () => loadMovementActivity(tenant.companyId, [branchLocationId],
+    '2026-01-15T00:00:00.000Z', '2026-01-16T00:00:00.000Z');
+  assert.deepEqual(await activity(), [{
+    locationId: branchLocationId, sourceType: 'SALES', count: 1,
+    lastTransactionAt: '2026-01-15T00:00:00.000Z', batchIds: [batch.id],
+  }]);
+  assert.deepEqual(await loadMovementActivity(randomUUID(), [branchLocationId],
+    '2026-01-15T00:00:00.000Z', '2026-01-16T00:00:00.000Z'), []);
+  const rejected = await loadRejectedRows(tenant.companyId, [batch.id],
+    [{ id: branchLocationId, name: 'Test Branch', type: 'store' }]);
+  assert.deepEqual(rejected.byLocation.get(branchLocationId), { sales: 1, purchases: 0 });
 
   await reverseImportBatch(tenant, batch.id, 'reverse late bill');
   await assert.rejects(reverseImportBatch(tenant, batch.id, 'retry reversal'));
@@ -222,6 +234,7 @@ integration('a late sales bill posts once, exports invalid rows and reverses wit
   assert.deepEqual(movements.map(({ qtyDelta }) => Number(qtyDelta)).sort((a, b) => a - b), [-1, 1, 10]);
   assert.equal(Number((await prisma.stockLedger.findFirstOrThrow({ where: stockScope })).onHand), 10);
   assert.equal((await prisma.importRow.findUniqueOrThrow({ where: { id: row.id, companyId: tenant.companyId } })).status, 'REVERSED');
+  assert.deepEqual(await activity(), []);
   const checkpoint = await prisma.syncCheckpoint.findUniqueOrThrow({ where: { locationId_sourceType: { locationId: branchLocationId, sourceType: 'SALES' } } });
   assert.equal(checkpoint.syncedThroughAt.toISOString(), '2026-02-01T00:00:00.000Z');
 });
