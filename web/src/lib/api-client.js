@@ -74,13 +74,19 @@ export async function apiRequest(path, options = {}, attempt = 0) {
 
     if (!response.ok) {
       if (response.status === 401 && attempt === 0 && !isAuthSessionPath(path)) {
-        const nextToken = await refreshSessionAccessToken();
-        if (nextToken) {
+        const [authorizationKey, authorization] = Object.entries(requestHeaders)
+          .find(([key]) => key.toLowerCase() === 'authorization') ?? [];
+        const sessionToken = readPersistedSession()?.token;
+        // A late 401 must never resubmit a previous operator's request with the current session.
+        const nextToken = sessionToken && authorization === `Bearer ${sessionToken}`
+          ? await refreshSessionAccessToken()
+          : null;
+        if (nextToken && readPersistedSession()?.token === nextToken) {
           return apiRequest(path, {
             ...options,
             headers: {
               ...(options.headers ?? {}),
-              Authorization: `Bearer ${nextToken}`,
+              [authorizationKey]: `Bearer ${nextToken}`,
             },
           }, 1);
         }

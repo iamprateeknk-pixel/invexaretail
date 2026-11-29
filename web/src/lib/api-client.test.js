@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { refreshSessionAccessToken } from './api-client.js';
+import { apiRequest, refreshSessionAccessToken } from './api-client.js';
 import { clearPersistedSession, readPersistedSession, writePersistedSession } from './session.js';
 
-test('a delayed refresh cannot restore a signed-out account or replace a newer sign-in', async (t) => {
+test('session refresh and request retry stay with the account that started them', async (t) => {
   const previousFetch = globalThis.fetch;
   const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   const entries = new Map();
@@ -34,4 +34,32 @@ test('a delayed refresh cannot restore a signed-out account or replace a newer s
   globalThis.fetch = async () => Response.json({ token: 'refreshed', user: newer.user });
   assert.equal(await refreshSessionAccessToken(), 'refreshed');
   assert.deepEqual(readPersistedSession(), { ...newer, token: 'refreshed' });
+
+  writePersistedSession(original);
+  const calls = [];
+  let rejectOriginal;
+  globalThis.fetch = (url) => {
+    calls.push(url);
+    if (calls.length === 1) return new Promise((resolve) => { rejectOriginal = resolve; });
+    return Promise.resolve(Response.json({ token: 'newer-refresh', user: newer.user }));
+  };
+  const mutation = apiRequest('/api/v1/counts', { method: 'POST', headers: { Authorization: `Bearer ${original.token}` } });
+  writePersistedSession(newer);
+  rejectOriginal(Response.json({ error: 'Session expired' }, { status: 401 }));
+  await assert.rejects(mutation, { status: 401 });
+  assert.deepEqual(calls, ['/api/v1/counts']);
+
+  let submits = 0;
+  globalThis.fetch = async (url, options) => {
+    if (url.endsWith('/refresh-token')) return Response.json({ token: 'rotated', user: newer.user });
+    assert.equal(options.headers['X-Mutation-Id'], 'count-command');
+    submits += 1;
+    if (submits === 1) return Response.json({ error: 'Session expired' }, { status: 401 });
+    assert.equal(options.headers.Authorization, 'Bearer rotated');
+    return Response.json({ saved: true });
+  };
+  assert.deepEqual(await apiRequest('/api/v1/counts', {
+    method: 'POST', headers: { Authorization: `Bearer ${newer.token}`, 'X-Mutation-Id': 'count-command' },
+  }), { saved: true });
+  assert.equal(submits, 2);
 });
