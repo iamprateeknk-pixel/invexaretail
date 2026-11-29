@@ -2,12 +2,10 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test, { type TestContext } from 'node:test';
 import express from 'express';
-import { replaceAuditEvents } from '../lib/audit.js';
 import { prisma } from '../lib/db.js';
 import { listScheduledStudioReportRuns } from '../lib/repositories/studio-report-repository.js';
 import { createEnhancedUser } from '../lib/enterprise-repository.js';
 import { generateJWT } from '../lib/otp-auth.js';
-import { hydrateAuditFromDatabase } from '../lib/persistence.js';
 import { controlPlane, type ReportDefinition } from '../lib/saas/control-plane.js';
 import { enforcePlanEntitlements } from '../lib/saas/entitlements.js';
 import { enforceOperationalCompanyScope, registerLocationCompany } from '../lib/saas/tenant-scope.js';
@@ -349,9 +347,13 @@ integration('inventory, count and transfer reports use scoped database rows and 
     assert.deepEqual(movements.map(({ itemId, lotId, qtyDelta }) => [itemId, lotId, Number(qtyDelta)]),
       [[ownItem.id, ownLot.id, 1]]);
   }
-  // Prime the export's read cache through the same loader used at API startup.
-  replaceAuditEvents(await hydrateAuditFromDatabase());
-  t.after(() => replaceAuditEvents([]));
+  const systemAction = `SCOPE_FIXTURE_${randomUUID()}`;
+  await prisma.auditLog.createMany({
+    data: [owner, foreign].map(({ companyId }) => ({
+      actorId: 'SYSTEM', actorRole: 'SYSTEM', action: systemAction,
+      entityType: 'Fixture', entityId: companyId, metadata: { companyId },
+    })),
+  });
   for (const [tenant, other] of [[owner, foreign], [foreign, owner]] as const) {
     const csv = await fetchApi(tenant.admin.token, '/reports/audit-export?action=STOCK_MOVEMENT_POSTED');
     assert.equal(csv.status, 200);
@@ -360,6 +362,9 @@ integration('inventory, count and transfer reports use scoped database rows and 
     assert.equal(rows.length, 2);
     assert.ok(rows[1].includes(movementByCompany.get(tenant.companyId)!));
     assert.ok(!rows[1].includes(movementByCompany.get(other.companyId)!));
+    const system = await request(tenant.admin.token, `/reports/audit-export?format=json&action=${systemAction}`);
+    assert.equal(system.status, 200);
+    assert.deepEqual(system.body.events.map(({ entityId }: { entityId: string }) => entityId), [tenant.companyId]);
 
     const marker = randomUUID();
     await prisma.domainEventOutbox.create({

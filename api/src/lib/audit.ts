@@ -1,6 +1,9 @@
 import { Prisma } from '@prisma/client';
 import { replaceContents } from './array-utils.js';
 import { prisma, resolveDatabaseUrl } from './db.js';
+import type { AuditFilter } from './report-builders.js';
+import { canManageStudioTasks } from './saas/studio-task-access.js';
+import type { TenantContext } from './tenant-context.js';
 
 // Mirrors persistence.ts's databaseEnabled: the API serves either from
 // Postgres or (demo mode) from memory alone.
@@ -67,6 +70,33 @@ export function recordAudit(input: Omit<AuditEvent, 'id' | 'createdAt'>): AuditE
 
 export function listAuditEvents(): AuditEvent[] {
   return events.map((event) => ({ ...event, metadata: event.metadata ? { ...event.metadata } : undefined }));
+}
+
+export async function readAuditExport(ctx: TenantContext, filter: AuditFilter): Promise<AuditEvent[]> {
+  const rows = await prisma.$queryRaw<Array<Omit<AuditEvent, 'createdAt'> & { createdAt: Date }>>`
+    SELECT audit.id, audit."actorId", audit."actorRole", audit.action, audit."entityType",
+           audit."entityId", audit.metadata, audit."createdAt"
+    FROM "AuditLog" audit
+    WHERE (
+      EXISTS (SELECT 1 FROM "User" actor WHERE actor.id = audit."actorId" AND actor."companyId" = ${ctx.companyId})
+      OR (audit."actorId" IN ('system', 'connector', 'SYSTEM')
+          AND (audit.metadata->>'companyId' = ${ctx.companyId}
+               OR audit.metadata->>'studioTaskCompanyId' = ${ctx.companyId}))
+    )
+    AND (
+      NOT COALESCE(audit.metadata ? 'studioTaskCompanyId', false)
+      OR (${canManageStudioTasks(ctx.role)} AND audit.metadata->>'studioTaskCompanyId' = ${ctx.companyId})
+    )
+    ${filter.actorId ? Prisma.sql`AND audit."actorId" = ${filter.actorId}` : Prisma.empty}
+    ${filter.action ? Prisma.sql`AND starts_with(audit.action, ${filter.action})` : Prisma.empty}
+    ${filter.entityType ? Prisma.sql`AND audit."entityType" = ${filter.entityType}` : Prisma.empty}
+    ${filter.entityId ? Prisma.sql`AND audit."entityId" = ${filter.entityId}` : Prisma.empty}
+    ${filter.from ? Prisma.sql`AND audit."createdAt" >= ${new Date(filter.from)}` : Prisma.empty}
+    ${filter.to ? Prisma.sql`AND audit."createdAt" <= ${new Date(filter.to)}` : Prisma.empty}
+    ORDER BY audit."createdAt" DESC, audit.id DESC
+    LIMIT 50000
+  `;
+  return rows.map((row) => ({ ...row, metadata: row.metadata ?? undefined, createdAt: row.createdAt.toISOString() }));
 }
 
 /** Refreshes the read cache after the caller's transaction commits the audit row. */

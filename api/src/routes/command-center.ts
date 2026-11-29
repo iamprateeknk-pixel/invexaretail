@@ -6,7 +6,7 @@ import { Router, type Request, type Response } from 'express';
 import { extractToken, requireAuth } from './enterprise-auth.js';
 import { enforcePermissionOverrides } from '../lib/access-control.js';
 import { databaseProbe, prisma } from '../lib/db.js';
-import { listAuditEvents } from '../lib/audit.js';
+import { listAuditEvents, readAuditExport } from '../lib/audit.js';
 import { latestEventId, subscriberCount } from '../lib/event-bus.js';
 import { listUsersByCompany } from '../lib/enterprise-repository.js';
 import { companyOwnsLocation, DEFAULT_COMPANY_ID, DEFAULT_TENANT_ID } from '../lib/saas/tenant-scope.js';
@@ -163,15 +163,19 @@ router.get('/reports/count-accuracy', ...guard, async (req: Request, res: Respon
 });
 
 // Blueprint §30: "Full audit export by actor/action/entity/date."
-router.get('/reports/audit-export', ...guard, (req: Request, res: Response) => {
+router.get('/reports/audit-export', ...guard, async (req: Request, res: Response) => {
   if (!['ADMIN', 'ADMIN_USER', 'AUDITOR'].includes(req.user!.role)) return res.status(403).json({ message: 'The audit export requires Admin or Auditor access.' });
   const { companyId } = scope(req);
   const text = (key: string) => (typeof req.query[key] === 'string' && req.query[key] ? String(req.query[key]) : undefined);
   const range = rangeOf(req, res);
   if (!range) return;
-  const events = filterAudit(companyAudit(companyId, req.user!.role), {
+  const filter = {
     actorId: text('actorId'), action: text('action'), entityType: text('entityType'), entityId: text('entityId'), from: range.from, to: range.to,
-  }).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 50_000);
+  };
+  const events = databaseEnabled
+    ? await readAuditExport(tenantContextFor(req), filter)
+    : filterAudit(companyAudit(companyId, req.user!.role), filter)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 50_000);
   const names = new Map(listUsersByCompany(companyId).map((user) => [user.id, user.name]));
   if (req.query.format === 'json') return res.json({ count: events.length, events });
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
