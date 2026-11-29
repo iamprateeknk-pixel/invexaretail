@@ -54,13 +54,13 @@ Transfers, counts and fulfilled orders create staging records. Keep them as evid
 |---|---|---|
 | `01-login.spec.js` | login | Wrong password → 401; right password → token + company-scoped user; browser sign-in works; the stored session never contains a refresh credential |
 | `02-stock-check.spec.js` | stock check | `GET /stock/:locationId` rows satisfy `available = onHand − reserved`; the stocked item is findable via item search and its detail names the location |
-| `03-transfer.spec.js` | transfer from assignment to receipt | A warehouse picker completes and packs a one-unit transfer. The admin confirms, dispatches and receives it. Replaying the receipt leaves stock posted exactly once. |
+| `03-transfer.spec.js` | transfer from assignment to receipt | Two eligible pickers exercise the assignment fence and over-pick rejection. A short, damaged receipt and its replay reconcile source, transit, destination, and quarantine. |
 | `04-count.spec.js` | count submission and replay | At `E2E_COUNT_LOCATION`, the original count ID is returned on replay, changed quantity is rejected, and exactly one count is recorded. |
 | `05-order-fulfil.spec.js` | order fulfil and replay | At `E2E_ORDER_LOCATION`, reserve and fulfil one unit. Replaying the command and trying a new command leave exactly one unit deducted and the reservation released. |
 
 ## Transfer settings
 
-Set `E2E_PICKER_EMAIL` and `E2E_PICKER_PASSWORD` for a warehouse picker in the same staging company, assigned to `E2E_TRANSFER_SOURCE`. Set `E2E_TRANSFER_SOURCE` and `E2E_TRANSFER_DESTINATION` to distinct dedicated location IDs. The source needs a lot with at least two units on hand and one available. The transfer journey skips when these extra settings are absent.
+Set `E2E_PICKER_EMAIL`, `E2E_PICKER_PASSWORD`, `E2E_SECOND_PICKER_EMAIL`, and `E2E_SECOND_PICKER_PASSWORD` for two distinct warehouse pickers in the same staging company, both assigned to `E2E_TRANSFER_SOURCE`. Set `E2E_TRANSFER_SOURCE` and `E2E_TRANSFER_DESTINATION` to distinct dedicated location IDs. The source needs a lot with at least four available units and the fixture should have no active receipt checklist for that item. The transfer journey skips when these settings are absent.
 
 Set `E2E_COUNT_LOCATION` to the dedicated staging location for the count journey. It needs a stocked lot without a pending count by the test admin. The count is retained with its original receipt.
 

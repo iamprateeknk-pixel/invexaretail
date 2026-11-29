@@ -53,6 +53,12 @@ A follow-up run against `4e97587` passed all four sign-in checks locally.
 The new refresh check used the live HttpOnly cookie to renew a stale access
 token on reload and verified the browser retained the same user and company.
 
+The expanded transfer journey passed locally against `26a4f1d` with two
+eligible demo pickers. The assigned picker completed a three-unit transfer
+after the API rejected a competing pick and an over-pick. Receiving one good,
+one damaged and one short unit reconciled source, transit, sellable stock and
+quarantine. Replaying the receipt made no further change.
+
 Run (from `web/`):
 
 ```sh
