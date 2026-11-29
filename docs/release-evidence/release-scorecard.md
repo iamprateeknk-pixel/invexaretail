@@ -38,6 +38,23 @@ section 20 checklist now has evidence in the repository, and what remains is ver
 
 None approved. The two dependency-audit exceptions in `docs/security-gates.md` are *proposed* and need an owner and an expiry sign-off.
 
+## Enterprise 2.0 blueprint journey evidence
+
+This checkpoint reflects implementation branch `c7008d3`. The blueprint
+requires all ten journeys to pass against the hosted staging candidate. The
+local, CI, and component evidence below leaves that release gate open.
+
+- **G01 · Purchasing.** The [purchase-order suite](../../api/src/routes/catalog-procurement-purchase-orders.postgres.test.ts) verifies partial receipt, required QC, quarantine, putaway, reporting, audit, and journal agreement against PostgreSQL.
+- **G02 · Transfers.** The [staging-mode rehearsal](../staging-evidence-pack.md#r10--golden-journeys) rejected a competing picker and an over-pick and reconciled the short and damaged receipt across stock and transit.
+- **G03 · Stocktake.** The [canonical posting suite](../../api/src/lib/persistence-canonical-posting.postgres.test.ts) verifies offline replay across sales, self-review rejection, a blind recount by another worker, and exactly one approved adjustment. Native device replay and separate KG and PCS paths still need integrated staging evidence.
+- **G04 · Orders.** The [marketplace suite](../../api/src/routes/marketplace-webhook.postgres.test.ts) verifies webhook replay, one reservation, fulfilment, restock, refund decision, and stock convergence against PostgreSQL. It records the finance decision in Invexa.
+- **G05 · Tenant isolation.** The [tenant coverage matrix](../tenant-scope-coverage.md) and route suites establish scoped negatives. A single staged overlapping-identifier run across reads, writes, exports, policy, and SSE remains open.
+- **G06 · Control Studio.** The [Studio guide](../control-studio-guide.md) describes live capabilities. The combined publish, rollback, and in-flight version journey across all six features still needs staging evidence.
+- **G07 · Workspace recovery.** The [browser suite](../../web/e2e/role-journeys.spec.js) verifies recovery from a missing page asset, failed sign-in transport, and failed session refresh. The [local staging rehearsal](../staging-evidence-pack.md#r10--golden-journeys) verifies same-user refresh with a real cookie. The combined hosted failure matrix and draft retention check remain open.
+- **G08 · Native offline.** The [SQLite tests](../../mobile/test/drift_store_test.dart) prove persistence of queued commands and conflicts across reopen. The signed Android, iOS, and Windows device matrix remains open.
+- **G09 · Deployment and rollback.** [Hosted CI on `3199c96`](https://github.com/iamprateeknk-pixel/invexaretail/actions/runs/46235985363) passed fresh and upgrade migrations, final image verification, and self-hosted Compose recovery. Hosted staging restore, previous-image rollback, and reconciliation remain open on the release candidate.
+- **G10 · Imports.** The [PostgreSQL import suite](../../api/src/lib/import-commit-service.postgres.test.ts) reconciled 10,000 rows and verifies duplicates, invalid rows, late-bill posting, reversal, and unchanged checkpoint.
+
 ## Owner sign-off (to be completed by the human owner)
 
 All P0/P1 closed or rejected: **No** · Invariants proven: **No** · Five journeys pass on the release candidate: **No** · Backup/rollback/canary rehearsed: **No** · Mobile scope: **undecided** · Hosting path approved: **undecided** · Go decision: **No-go**.
