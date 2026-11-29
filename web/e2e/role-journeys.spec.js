@@ -17,6 +17,24 @@ const EXPECTED = {
 const rail = (page) => page.getByRole('navigation', { name: 'Primary navigation' });
 const primaryButtons = (page) => rail(page).locator('button:not(details button)');
 
+test.describe('workspace asset recovery', () => {
+  test.use({ serviceWorkers: 'block' });
+
+  test('a missing reports asset leaves navigation usable and offers a manual reload', async ({ page }) => {
+    await page.route(/\/assets\/ReportsPage-[^/]+\.js$/, (route) => route.fulfill({ status: 404 }), { times: 1 });
+    await signIn(page);
+    await rail(page).getByRole('button', { name: 'Reports', exact: true }).click();
+
+    await expect(page.getByText('Could not open this page')).toBeVisible();
+    await expect(rail(page)).toBeVisible();
+    await expect.poll(() => currentSection(page)).toBe('reports');
+
+    await page.getByRole('button', { name: 'Reload workspace' }).click();
+    await expect(page.getByRole('heading', { name: 'Reports', exact: true })).toBeVisible();
+    await expect.poll(() => currentSection(page)).toBe('reports');
+  });
+});
+
 test('sign-in keeps the form usable when the API is unreachable and recovers on retry', async ({ page }) => {
   await mockApi(page);
   await page.route('**/api/v1/auth/login', (route) => route.abort('connectionrefused'), { times: 1 });

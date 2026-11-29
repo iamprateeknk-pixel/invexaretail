@@ -43,14 +43,14 @@ export function EmptyState({ title = 'Nothing here yet', description, action, cl
   )
 }
 
-export function ErrorState({ title = 'Something went wrong', description, onRetry, className }) {
+export function ErrorState({ title = 'Something went wrong', description, onRetry, retryLabel = 'Try again', className }) {
   return (
     <StateCard
       icon={AlertTriangle}
       iconClassName="bg-destructive/10 text-destructive"
       title={title}
       description={description}
-      action={onRetry && <Button onClick={onRetry}>Try again</Button>}
+      action={onRetry && <Button onClick={onRetry}>{retryLabel}</Button>}
       className={className}
     />
   )
