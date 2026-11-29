@@ -46,8 +46,8 @@ API and worker (never commit values; set in the platform's secret store):
 | `RUN_SCHEDULERS` | API: `false` | Schedulers belong to the worker. |
 | `RECONCILE_INTERVAL_HOURS` | worker, default 24 | Nightly stock reconciliation. |
 | `DATABASE_REFRESH_INTERVAL_MS` | optional, default 30000 | Snapshot reconciliation interval (off the request path). |
-| `ALERT_WEBHOOK_URL` | strongly recommended | Where breaches are pushed (outbox POISON or stuck >15 min, stock mismatch, stuck offline commands). A Slack incoming webhook or any endpoint accepting JSON. Unset = nothing is sent. Runs in the worker. |
-| `ALERT_SWEEP_MINUTES` | optional, default 5 | How often the worker checks. A standing breach is announced once, repeated every 6 h, and reported as resolved when it clears. |
+| `ALERT_WEBHOOK_URL` | strongly recommended | Where breaches are pushed (outbox POISON or stuck >15 min, stock mismatch, stuck offline commands, stalled worker polls or a missing heartbeat). A Slack incoming webhook or any endpoint accepting JSON. Unset = nothing is sent. Runs in the API. |
+| `ALERT_SWEEP_MINUTES` | optional, default 5 | How often the API checks. A standing breach is announced once, repeated every 6 h, and reported as resolved when it clears. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | optional | Tracing; unset = off. |
 | `APP_VERSION` / `GITHUB_SHA` | set by CI | Reported by `/health` and `/meta`. |
 
@@ -63,7 +63,7 @@ admin HTTPS origin. Include the workspace and admin origins in `ALLOWED_ORIGINS`
 The API checks this configuration at boot. The staging admin issues the
 handoff code and the workspace redeems it once. Set
 `REQUIRE_STUDIO_RELEASE_REVIEW=true` to require independent review for publication.
-The worker accepts `ALERT_WEBHOOK_URL` from the environment when alerts are configured.
+The API accepts `ALERT_WEBHOOK_URL` from the environment when alerts are configured.
 CI exercises the Compose routing, sign-in and handoff with a temporary database
 and synthetic accounts.
 

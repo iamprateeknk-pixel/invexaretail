@@ -63,4 +63,15 @@ integration('the alert sweep warns on a stalled report poll and resolves it afte
   await recordWorkerHealth(release, now, { studioReports: now });
   await runAlertSweepOnce(transport);
   assert.deepEqual(calls[1]?.resolved, ['worker-poll:studioReports']);
+
+  const stoppedRelease = randomUUID();
+  process.env.APP_VERSION = stoppedRelease;
+  await recordWorkerHealth(stoppedRelease, new Date(now.getTime() - WORKER_HEALTH_WINDOW_MS - 1), {});
+  await runAlertSweepOnce(transport);
+  assert.deepEqual(calls[2]?.alerts.filter(({ key }) => key.startsWith('worker-')).map(({ key }) => key), ['worker-heartbeat']);
+  await recordWorkerHealth(stoppedRelease, now, {
+    outbox: now, imports: now, automations: now, studioReleases: now, studioReports: now,
+  });
+  await runAlertSweepOnce(transport);
+  assert.deepEqual(calls[3]?.resolved, ['worker-heartbeat']);
 });

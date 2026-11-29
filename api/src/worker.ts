@@ -9,7 +9,6 @@ import { startStudioAutomationWorker } from './lib/saas/studio-automation-worker
 import { startStudioReleaseWorker } from './lib/saas/studio-release-worker.js';
 import { startStudioReportWorker } from './lib/saas/studio-report-worker.js';
 import { startReconciliationSchedule } from './lib/reconciliation-schedule.js';
-import { startAlertSweep } from './lib/alerting.js';
 import { drainOutboxOnce, startOutboxWorker } from './lib/outbox-worker.js';
 import { deliverPersistedEvent } from './lib/event-bus.js';
 import { resolveDatabaseUrl } from './lib/db.js';
@@ -58,8 +57,6 @@ async function main() {
   startStudioReportWorker(undefined, () => { progress.studioReports = new Date(); });
   // Plan Area B WP4: nightly journal-vs-balance reconciliation, recorded per company.
   startReconciliationSchedule();
-  // Release checklist (Operations): breaches of the ops SLOs are pushed to ALERT_WEBHOOK_URL (a no-op when unset).
-  startAlertSweep();
   startWorkerHeartbeat(runtimeReleaseId(), progress);
   console.log('Invexa durable worker is running.');
 }

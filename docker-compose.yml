@@ -30,6 +30,8 @@ services:
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
       REQUIRE_STUDIO_RELEASE_REVIEW: ${REQUIRE_STUDIO_RELEASE_REVIEW:-false}
       ENABLE_STUDIO_AUTOMATION_TASKS: ${ENABLE_STUDIO_AUTOMATION_TASKS:-false}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      ALERT_SWEEP_MINUTES: ${ALERT_SWEEP_MINUTES:-5}
       # The image runs with NODE_ENV=production, which refuses placeholder secrets (Phase 7).
       # Export both before `docker compose up`, e.g. JWT_SECRET=$(openssl rand -base64 32).
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET to a long random string}
@@ -47,7 +49,7 @@ services:
       - "127.0.0.1:4000:4000"
 
   # Schedulers (staged import commits, outbox delivery + retention, expiry sweep,
-  # stock reconciliation, alerts) run here only - the API service does not run them.
+  # stock reconciliation) run here only. The API monitors this service.
   # Without this service, staged imports stay QUEUED_FOR_COMMIT and never post stock.
   worker:
     build: ./api
@@ -57,7 +59,6 @@ services:
       DATABASE_URL: ${DATABASE_URL:-postgresql://retail:retail_password@postgres:5432/retail_inventory}
       REQUIRE_DATABASE: "true"
       GITHUB_SHA: ${GITHUB_SHA:-}
-      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
       ENABLE_STUDIO_AUTOMATION_TASKS: ${ENABLE_STUDIO_AUTOMATION_TASKS:-false}
       INVEXA_ENV: ${INVEXA_ENV:-production}
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET to a long random string}

@@ -44,6 +44,7 @@ import { controlRouter, studioRouter, syncRouter } from './routes/control-plane.
 import { isAllowedOrigin, resolveAllowedOrigins } from './lib/cors-origins.js';
 import { buildPlatformMeta, runtimeReleaseId } from './lib/platform.js';
 import { readWorkerHealth } from './lib/worker-health.js';
+import { startAlertSweep, stopAlertSweep } from './lib/alerting.js';
 import { extractToken } from './routes/enterprise-auth.js';
 import { controlPlane } from './lib/saas/control-plane.js';
 import { DEFAULT_TENANT_ID, enforceOperationalCompanyScope } from './lib/saas/tenant-scope.js';
@@ -496,6 +497,7 @@ const startServer = () => {
     const { controlPlane } = await import('./lib/saas/control-plane.js');
     startControlPlaneRefresh(controlPlane);
     repositoryHydrationState = 'ready';
+    startAlertSweep();
     if (process.env.RUN_SCHEDULERS !== 'false') {
       const { startCampaignScheduler } = await import('./lib/campaign-scheduler.js');
       startCampaignScheduler();
@@ -516,6 +518,7 @@ const startServer = () => {
   const shutdown = (signal: string) => {
     console.log(`${signal} received; closing the API server.`);
     repositoryReconciler?.stop();
+    stopAlertSweep();
     server.close(async () => {
       try {
         const { stopControlPlaneRefresh } = await import('./lib/saas/control-plane-repository.js');

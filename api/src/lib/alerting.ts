@@ -33,6 +33,7 @@ export type AlertInputs = {
   /** Mutation receipts still IN_PROGRESS past the stale window, across all companies. */
   stuckReceipts?: number;
   stalledWorkerPolls?: WorkerPoll[];
+  workerHeartbeat?: 'missing' | 'stale';
 };
 
 /** Pure: which alerts are firing for a snapshot of the signals. */
@@ -54,6 +55,10 @@ export function collectAlerts(input: AlertInputs): Alert[] {
   for (const poll of input.stalledWorkerPolls ?? []) {
     alerts.push({ key: `worker-poll:${poll}`, severity: 'warn', title: 'Worker poll is stalled',
       detail: `No recent success for ${WORKER_POLL_NAMES[poll]}. See worker.stalledPolls in GET /ops/metrics.` });
+  }
+  if (input.workerHeartbeat) {
+    alerts.push({ key: 'worker-heartbeat', severity: 'page', title: 'Dedicated worker is not reporting',
+      detail: `Worker heartbeat is ${input.workerHeartbeat} for the API release. Check GET /ready/worker and the worker logs.` });
   }
   return alerts;
 }
@@ -110,11 +115,12 @@ async function gatherInputs(now = new Date()): Promise<AlertInputs> {
     if (row.mismatches > 0) mismatchCompanies.push({ companyId: id, mismatches: row.mismatches });
   }
   const stuckReceipts = await prisma.mutationReceipt.count({ where: { state: 'IN_PROGRESS', updatedAt: { lt: new Date(now.getTime() - STALE_IN_PROGRESS_MS) } } });
-  // Allow the worker to complete its initial polls before alerting.
+  // Give the API and its matching worker time to complete a rollout.
   const worker = process.uptime() * 1_000 >= WORKER_HEALTH_WINDOW_MS
     ? await readWorkerHealth(runtimeReleaseId(), now) : null;
-  const stalledWorkerPolls = worker?.state === 'degraded' || worker?.state === 'stale' ? worker.stalledPolls : [];
-  return { outbox, mismatchCompanies, stuckReceipts, stalledWorkerPolls };
+  const stalledWorkerPolls = worker?.state === 'degraded' ? worker.stalledPolls : [];
+  const workerHeartbeat = worker?.state === 'missing' || worker?.state === 'stale' ? worker.state : undefined;
+  return { outbox, mismatchCompanies, stuckReceipts, stalledWorkerPolls, workerHeartbeat };
 }
 
 let notifier: AlertNotifier | null = null;
@@ -129,9 +135,9 @@ export async function runAlertSweepOnce(transport?: AlertTransport): Promise<{ f
   return { firing: alerts.length, sent: result.sent.length, resolved: result.resolved.length };
 }
 
-/** Starts the sweep in the worker (every ALERT_SWEEP_MINUTES, default 5). A no-op unless ALERT_WEBHOOK_URL is set. */
+/** Runs in the API so a stopped worker can still be reported. */
 export function startAlertSweep(): void {
-  if (timer || !process.env.ALERT_WEBHOOK_URL?.trim()) return;
+  if (timer || !databaseEnabled || !process.env.ALERT_WEBHOOK_URL?.trim()) return;
   const minutes = Number(process.env.ALERT_SWEEP_MINUTES ?? 5);
   const run = () => { void withDistributedLock('alert-sweep', () => runAlertSweepOnce()).catch((error) => console.error('[alerts] sweep failed', error instanceof Error ? error.message : error)); };
   timer = setInterval(run, Math.max(1, Number.isFinite(minutes) ? minutes : 5) * 60_000);
@@ -139,8 +145,12 @@ export function startAlertSweep(): void {
   run();
 }
 
-export function resetAlertSweepForTests(): void {
+export function stopAlertSweep(): void {
   if (timer) clearInterval(timer);
   timer = null;
+}
+
+export function resetAlertSweepForTests(): void {
+  stopAlertSweep();
   notifier = null;
 }
