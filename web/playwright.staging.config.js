@@ -1,5 +1,7 @@
 import { defineConfig } from '@playwright/test';
 
+const summaryOnly = process.env.INVEXA_STAGING_SUMMARY_ONLY === 'true';
+
 // Staging golden journeys (audit R10): these specs run against a REAL
 // deployed API and web app — unlike playwright.config.js, whose specs mock
 // the API with page.route (see e2e/support.js). Nothing here starts a local
@@ -25,7 +27,7 @@ export default defineConfig({
   use: {
     baseURL: process.env.E2E_WEB_URL,
     serviceWorkers: 'block',
-    trace: 'retain-on-failure',
-    screenshot: 'only-on-failure',
+    trace: summaryOnly ? 'off' : 'retain-on-failure',
+    screenshot: summaryOnly ? 'off' : 'only-on-failure',
   },
 });

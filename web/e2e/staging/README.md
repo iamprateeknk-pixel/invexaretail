@@ -35,6 +35,14 @@ origins in both variables.
 Do not point these at production: the journeys write real records (a one-unit
 order is fulfilled; a count is recorded).
 
+For the hosted run, configure a GitHub Actions environment named `staging`.
+Store `E2E_API_URL`, `E2E_WEB_URL`, and the four fixture location variables as
+environment variables. Store the admin and both picker email/password pairs
+as environment secrets. Both HTTPS origins must serve `/meta` for the same
+staging release. Run **Verify hosted staging journeys** on the branch or tag
+whose exact commit is deployed. The workflow rejects skipped tests and retains
+only the commit, counts, duration, and exit status in its summary artifact.
+
 ## Fixture requirements (staging data)
 
 - A user with role **ADMIN** (orders and ad-hoc counts are admin-only;
