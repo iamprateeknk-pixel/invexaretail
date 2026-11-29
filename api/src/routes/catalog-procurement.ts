@@ -619,6 +619,7 @@ router.post('/purchase-orders/:id/receive', async (req, res) => {
   let outcome: { purchaseOrder: DecimalsAsNumbers<Awaited<ReturnType<typeof prisma.purchaseOrder.findUniqueOrThrow>>>; postedStock: Array<{ itemId: string; lotId: string; lotNo: string; quantity: number; quarantined: number; beforeBalance: number; afterBalance: number }> };
   try {
     outcome = await prisma.$transaction(async (tx) => {
+      const usesBins = await tx.bin.count({ where: { locationId: order.locationId, status: 'ACTIVE', location: { companyId: order.companyId } } }) > 0;
       const postedStock: Array<{ itemId: string; lotId: string; lotNo: string; quantity: number; quarantined: number; beforeBalance: number; afterBalance: number }> = [];
       for (const posting of postings) {
         await tx.purchaseOrderLine.update({ where: { id: posting.lineId }, data: { receivedQty: { increment: posting.arrivedQty } } });
@@ -653,7 +654,7 @@ router.post('/purchase-orders/:id/receive', async (req, res) => {
             reason: 'Purchase order receive', sourceDocument: order.number, sourceLineId: posting.lineId, correlationId: order.id,
           });
           afterBalance = posted.balance.onHand;
-          await stageReceiptPutaway(tx, {
+          if (usesBins) await stageReceiptPutaway(tx, {
             companyId: order.companyId, itemId: posting.itemId, lotId: lot.id, locationId: order.locationId,
             quantity: posting.goodQty, sourceDocument: order.id, sourceLineId: posting.lineId,
           });

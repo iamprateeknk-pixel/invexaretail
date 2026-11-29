@@ -112,7 +112,6 @@ async function suggestBin(companyId: string, locationId: string, itemId: string,
 
 export async function stageReceiptPutaway(tx: Prisma.TransactionClient, input: CreatePutawayTaskInput): Promise<void> {
   const { companyId, itemId, lotId, locationId, quantity, sourceDocument, sourceLineId } = input;
-  if (!await tx.bin.count({ where: { locationId, status: 'ACTIVE', location: { companyId } } })) return;
   const suggestedBinId = await suggestBin(companyId, locationId, itemId, quantity, tx);
   await applyBinStockDelta(tx, { companyId, itemId, lotId, locationId, binId: STAGING_BIN_ID, qtyDelta: quantity });
   const task = await tx.putawayTask.create({ data: { itemId, lotId, locationId, quantity, suggestedBinId, sourceDocument, sourceLineId } });

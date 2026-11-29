@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { prisma, queryRaw, executeRaw } from './db.js';
 import { databaseEnabled } from './persistence.js';
 import { postInventoryMovementInTransaction } from './inventory-posting-service.js';
+import { stageReceiptPutaway } from './putaway.js';
 import type { TenantContext } from './tenant-context.js';
 import { DomainError } from './errors.js';
 import { receiveRevision, transferReceiveChanged } from './receive-revision.js';
@@ -193,6 +194,11 @@ export async function persistTransferReceipt(input: {
           movementType: 'TRANSFER_IN', qtyDelta: line.receivedQty,
           idempotencyKey: `transfer-receive:${input.requestId}:${dbLine.id}`,
           reason: 'Transfer receipt', sourceDocument: input.transferId, sourceLineId: dbLine.id, correlationId: receiptId,
+        });
+        await stageReceiptPutaway(tx, {
+          companyId: input.tenant.companyId, itemId: dbLine.itemId, lotId: dbLine.lotId,
+          locationId: input.destinationLocationId, quantity: line.receivedQty,
+          sourceDocument: input.transferId, sourceLineId: dbLine.id,
         });
       }
       // Release the in-transit quantity the pick-confirm put on the source lot row (audit O-7): received,

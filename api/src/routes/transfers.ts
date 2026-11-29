@@ -858,7 +858,7 @@ router.post('/transfers/:transferId/receive', async (req: Request, res: Response
         // hand still needs to be physically put away into a bin. Open a
         // putaway task with a suggested bin rather than leaving newly
         // received stock sitting at the dock indefinitely.
-        if (line.receivedQty > 0) {
+        if (!persisted && line.receivedQty > 0) {
           void createPutawayTask({
             companyId: req.companyId ?? DEFAULT_COMPANY_ID,
             itemId: line.itemId, lotId: line.lotId || null, locationId: transfer.destinationLocationId,

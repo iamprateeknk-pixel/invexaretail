@@ -10,6 +10,7 @@ import express from 'express';
 import { prisma } from './db.js';
 import { findReceiptByRequestId, persistTransferReceipt } from './transfer-receipt.js';
 import { persistConfirmedPickAllocations } from './persistence.js';
+import { STAGING_BIN_ID } from './bin-stock.js';
 import type { TenantContext } from './tenant-context.js';
 import { createEnhancedUser } from './enterprise-repository.js';
 import { generateJWT, issueOfflinePermit, verifyJWT } from './otp-auth.js';
@@ -70,6 +71,13 @@ integration('transfer receipt posts a TRANSFER_IN journal row that matches the l
   assert.equal(Number(rows[0].qtyDelta), 7);
   assert.equal(rows[0].companyId, f.tenant.companyId);
   assert.equal(rows.reduce((sum, r) => sum + Number(r.qtyDelta), 0), Number(ledger[0].onHand), 'journal sum equals projection');
+  const tasks = await prisma.putawayTask.findMany({ where: { sourceDocument: f.transfer.id, locationId: f.dst.id } });
+  assert.equal(tasks.length, 1, 'receipt and replay leave one task');
+  assert.equal(Number(tasks[0].quantity), 7);
+  const staging = await prisma.binStock.findFirstOrThrow({ where: {
+    companyId: f.tenant.companyId, itemId: f.item.id, lotId: f.lot.id, locationId: f.dst.id, binId: STAGING_BIN_ID,
+  } });
+  assert.equal(Number(staging.onHand), 7, 'damaged and short stock never gets staged');
 });
 
 integration('a second partial receipt adds a second journal row and the journal still sums to on-hand', async () => {
