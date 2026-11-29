@@ -14,9 +14,7 @@ import { defineConfig } from '@playwright/test';
 //   E2E_EMAIL=<staging user email> E2E_PASSWORD=<staging user password> \
 //   npx playwright test -c playwright.staging.config.js
 //
-// See e2e/staging/README.md for fixture requirements and what each
-// journey proves. These specs have NOT been executed yet — the first
-// staging run is part of the R10 evidence, not a formality.
+// See e2e/staging/README.md for fixture requirements, coverage, and run status.
 export default defineConfig({
   testDir: './e2e/staging',
   globalSetup: './e2e/staging-preflight.js',

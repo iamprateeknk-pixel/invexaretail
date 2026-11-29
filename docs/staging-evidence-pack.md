@@ -30,6 +30,15 @@ to produce and capture them.
 
 ## R10 — golden journeys
 
+The five R10 specs cover parts of blueprint G02 (transfer), G03 (count),
+G04 (order fulfilment), and G07 (sign-in). The item and stock checks add
+read-side evidence. Full staging acceptance also requires the multi-picker
+and damaged/short receipt cases, blind offline count with late sale and
+approval, marketplace and return/refund replay, and login recovery under
+refresh, stale assets, outage, and partial hydration. Those cases remain
+open for the integrated staging run. The other blueprint journeys (G01,
+G05, G06, G08, G09, G10) have their own release checks outside this R10 pack.
+
 On 2026-11-29, all eight assertions across the five journey specs passed in
 27.1 seconds on commit `3199c96`. The rehearsal used Chromium, the real API
 in staging mode, a local Vite workspace, and a freshly migrated PostgreSQL 17

@@ -6,11 +6,9 @@ every API response (`page.route`) and prove what a person sees; these specs
 prove the deployed stack actually works end to end: real login, real stock
 reads, real transfer/count/order writes through the canonical posting paths.
 
-> **Status: written, NOT yet executed.** Nothing in this folder has been run
-> against a staging environment yet. The first run is itself part of the R10
-> evidence; expect to adjust selectors/fixtures once, from real failures,
-> rather than treating a first-run red as a surprise. See
-> `docs/staging-evidence-pack.md` for how this fits the wider evidence pack.
+> **Status:** All eight checks passed against a local staging-mode API and
+> PostgreSQL. The hosted staging run remains open. See
+> `docs/staging-evidence-pack.md` for the result and blueprint coverage.
 
 ## Run
 
