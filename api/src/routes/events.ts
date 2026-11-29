@@ -32,21 +32,22 @@ router.get('/events', extractToken, requireAuth, async (req: Request, res: Respo
   res.status(200).set({ 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
   res.flushHeaders();
   const locationIds = visibleLocationIds(user);
+  const scope = { companyId, locationIds };
   const write = (chunk: string) => { res.write(chunk); };
   const durable = databaseEnabled;
   let cursor = 0;
   write('retry: 3000\n\n');
-  write(`event: hello\ndata: ${JSON.stringify({ epoch: SERVER_EPOCH, latestEventId: durable ? await durableLatestEventId() : latestEventId(), serverTime: new Date().toISOString() })}\n\n`);
+  write(`event: hello\ndata: ${JSON.stringify({ epoch: SERVER_EPOCH, latestEventId: durable ? await durableLatestEventId(scope) : latestEventId(scope), serverTime: new Date().toISOString() })}\n\n`);
   const lastHeader = req.header('last-event-id') ?? (typeof req.query.cursor === 'string' ? req.query.cursor : '');
   const clientEpoch = typeof req.query.epoch === 'string' ? req.query.epoch : undefined;
-  if (lastHeader !== '' && Number.isFinite(Number(lastHeader))) {
+  if (lastHeader !== '' && Number.isSafeInteger(Number(lastHeader))) {
     cursor = Number(lastHeader);
     if (durable) {
       const rows = await durableEventsSince(cursor, { companyId, locationIds });
       rows.forEach((event) => { cursor = event.id; write(frame(event)); });
     } else {
       const replay = eventsSince(cursor, { companyId, locationIds }, clientEpoch);
-      if (replay.kind === 'reset') write(`event: reset\ndata: ${JSON.stringify({ epoch: SERVER_EPOCH, latestEventId: latestEventId() })}\n\n`);
+      if (replay.kind === 'reset') write(`event: reset\ndata: ${JSON.stringify({ epoch: SERVER_EPOCH, latestEventId: latestEventId(scope) })}\n\n`);
       else replay.events.forEach((event) => { cursor = event.id; write(frame(event)); });
     }
   }
