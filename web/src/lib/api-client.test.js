@@ -17,8 +17,8 @@ test('session refresh and request retry stay with the account that started them'
     else delete globalThis.localStorage;
   });
 
-  const original = { token: 'original', user: { id: 'operator-a' } };
-  const newer = { token: 'newer', user: { id: 'operator-b' } };
+  const original = { token: 'original', user: { id: 'operator-a', companyId: 'company-a' } };
+  const newer = { token: 'newer', user: { id: 'operator-b', companyId: 'company-b' } };
   for (const replacement of [null, newer]) {
     writePersistedSession(original);
     let finish;
@@ -34,6 +34,12 @@ test('session refresh and request retry stay with the account that started them'
   globalThis.fetch = async () => Response.json({ token: 'refreshed', user: newer.user });
   assert.equal(await refreshSessionAccessToken(), 'refreshed');
   assert.deepEqual(readPersistedSession(), { ...newer, token: 'refreshed' });
+
+  for (const user of [original.user, { ...newer.user, companyId: original.user.companyId }]) {
+    globalThis.fetch = async () => Response.json({ token: 'different-session', user });
+    assert.equal(await refreshSessionAccessToken(), null);
+    assert.deepEqual(readPersistedSession(), { ...newer, token: 'refreshed' });
+  }
 
   writePersistedSession(original);
   const calls = [];

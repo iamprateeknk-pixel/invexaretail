@@ -32,10 +32,12 @@ export async function refreshSessionAccessToken() {
     if (!response.ok) return null;
     const payload = await response.json().catch(() => ({}));
     if (!payload?.token || readPersistedSession()?.token !== session.token) return null;
+    // The refresh cookie is shared across tabs, even when the initiating tab has older session state.
+    if (!session.user?.id || payload.user?.id !== session.user.id || payload.user.companyId !== session.user.companyId) return null;
     writePersistedSession({
       ...session,
       token: payload.token,
-      user: payload.user ?? session.user,
+      user: payload.user,
     });
     return payload.token;
   })().finally(() => {
