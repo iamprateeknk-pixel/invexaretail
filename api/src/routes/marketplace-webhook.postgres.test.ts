@@ -7,15 +7,23 @@ import test from 'node:test';
 import { createHmac, randomUUID } from 'node:crypto';
 import express from 'express';
 import { prisma } from '../lib/db.js';
+import { createEnhancedUser } from '../lib/enterprise-repository.js';
+import { generateJWT } from '../lib/otp-auth.js';
 import marketplaceWebhookRouter from './marketplace-webhook.js';
+import operationsExtensionRouter from './operations-extension.js';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? test : test.skip;
 
-async function withServer(run: (post: (connectorId: string, body: unknown, secret: string, headers?: Record<string, string>) => Promise<{ status: number; body: any }>) => Promise<void>) {
+type ApiResult = { status: number; body: any };
+type PostWebhook = (connectorId: string, body: unknown, secret: string, headers?: Record<string, string>) => Promise<ApiResult>;
+type OrderCommand = (method: string, path: string, token: string, body?: unknown) => Promise<ApiResult>;
+
+async function withServer(run: (post: PostWebhook, command: OrderCommand) => Promise<void>) {
   const app = express();
   app.use(express.json());
   app.use('/api/v1', marketplaceWebhookRouter);
+  app.use('/api/v1', operationsExtensionRouter);
   const server = app.listen(0);
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('bind failed');
@@ -28,7 +36,15 @@ async function withServer(run: (post: (connectorId: string, body: unknown, secre
     });
     return { status: response.status, body: await response.json().catch(() => ({})) as any };
   };
-  try { await run(post); } finally {
+  const command: OrderCommand = async (method, path, token, body) => {
+    const response = await fetch(`http://127.0.0.1:${address.port}/api/v1${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: response.status, body: await response.json() as any };
+  };
+  try { await run(post, command); } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
@@ -48,20 +64,57 @@ async function makeCompany(stock = 10) {
 
 const order = (ref: string, sku: string) => ({ orderId: ref, items: [{ sku, quantity: 2 }] });
 
-integration('a replayed delivery is one order, one reservation, and the event log ties event to order', async () => {
+integration('a replayed delivery reserves once and reconciles through fulfilment, restock and refund', async () => {
   const a = await makeCompany(10);
   const ref = `FK-${randomUUID().slice(0, 8)}`;
-  await withServer(async (post) => {
+  const id = `mkt-admin-${randomUUID()}`;
+  const admin = { id, email: `${id}@example.test`, name: 'Marketplace test admin', role: 'ADMIN' as const, companyId: a.companyId, passwordHash: 'x' };
+  await prisma.user.create({ data: { ...admin, assignedLocations: JSON.stringify([a.loc.id]) } });
+  createEnhancedUser({ ...admin, branchIds: [], locationIds: [a.loc.id], status: 'active' });
+  const token = generateJWT(id, a.companyId);
+  const stockScope = { companyId: a.companyId, itemId: a.item.id, locationId: a.loc.id };
+  const loadLedger = () => prisma.stockLedger.findFirstOrThrow({ where: { ...stockScope, lotId: a.lot.id } });
+  await withServer(async (post, command) => {
     const first = await post(a.connector.id, order(ref, a.item.code), a.secret);
     assert.equal(first.status, 201, JSON.stringify(first.body));
     const replay = await post(a.connector.id, order(ref, a.item.code), a.secret);
     assert.equal(replay.status, 200);
     assert.equal(replay.body.duplicate, true);
     assert.equal(replay.body.order.id, first.body.order.id);
+    const orderId = first.body.order.id;
+    assert.equal(Number((await loadLedger()).reserved), 2);
+
+    const fulfilled = await command('POST', `/orders/${orderId}/fulfill`, token);
+    assert.equal(fulfilled.status, 200, JSON.stringify(fulfilled.body));
+    const afterFulfilment = await loadLedger();
+    assert.equal(Number(afterFulfilment.onHand), 8);
+    assert.equal(Number(afterFulfilment.reserved), 0);
+    const line = await prisma.orderLine.findFirstOrThrow({ where: { orderId, itemId: a.item.id } });
+
+    const returned = await command('POST', `/orders/${orderId}/returns`, token, { lines: [{ orderLineId: line.id, quantity: 2 }] });
+    assert.equal(returned.status, 201, JSON.stringify(returned.body));
+    const { id: returnId, lines } = returned.body.returnRequest;
+    for (const action of ['APPROVE', 'RECEIVE']) {
+      const result = await command('PATCH', `/returns/${returnId}/status`, token, { action });
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+    }
+    const restockPath = `/returns/${returnId}/lines/${lines[0].id}/disposition`;
+    const restocked = await command('POST', restockPath, token, { disposition: 'RESTOCK' });
+    assert.equal(restocked.status, 200, JSON.stringify(restocked.body));
+    const restockReplay = await command('POST', restockPath, token, { disposition: 'RESTOCK' });
+    assert.equal(restockReplay.status, 409);
+    const refund = await command('PATCH', `/returns/${returnId}/refund`, token, { status: 'REFUNDED' });
+    assert.equal(refund.status, 200, JSON.stringify(refund.body));
+    assert.equal(refund.body.returnRequest.refundStatus, 'REFUNDED');
+
+    const finalStock = await prisma.stockLedger.aggregate({ where: stockScope, _sum: { onHand: true, reserved: true, quarantine: true } });
+    assert.equal(Number(finalStock._sum.onHand), 10);
+    assert.equal(Number(finalStock._sum.reserved), 0);
+    assert.equal(Number(finalStock._sum.quarantine), 0);
+    const movements = await prisma.stockMovement.findMany({ where: stockScope });
+    assert.deepEqual(movements.map(({ qtyDelta }) => Number(qtyDelta)).sort((a, b) => a - b), [-2, 2]);
   });
   assert.equal(await prisma.order.count({ where: { externalReference: ref, companyId: a.companyId } }), 1);
-  const ledger = await prisma.stockLedger.findFirstOrThrow({ where: { itemId: a.item.id } });
-  assert.equal(Number(ledger.reserved), 2, 'reserved exactly once');
   const events = await prisma.channelWebhookEvent.findMany({ where: { connectorId: a.connector.id } });
   assert.equal(events.length, 1);
   assert.equal(events[0].state, 'PROCESSED');
