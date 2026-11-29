@@ -30,7 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
-      INVEXA_KEYSTORE_BASE64: ${{ secrets.INVEXA_KEYSTORE_BASE64 }}
+      INVEXA_KEYSTORE_BASE64: ${{ github.event_name != 'pull_request' && secrets.INVEXA_KEYSTORE_BASE64 || '' }}
     steps:
       - name: Checkout source
         uses: actions/checkout@v7
@@ -86,9 +86,9 @@ jobs:
       - name: Build release AAB and APK
         working-directory: mobile
         env:
-          INVEXA_KEYSTORE_PASSWORD: ${{ secrets.INVEXA_KEYSTORE_PASSWORD }}
-          INVEXA_KEY_ALIAS: ${{ secrets.INVEXA_KEY_ALIAS }}
-          INVEXA_KEY_PASSWORD: ${{ secrets.INVEXA_KEY_PASSWORD }}
+          INVEXA_KEYSTORE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.INVEXA_KEYSTORE_PASSWORD || '' }}
+          INVEXA_KEY_ALIAS: ${{ github.event_name != 'pull_request' && secrets.INVEXA_KEY_ALIAS || '' }}
+          INVEXA_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.INVEXA_KEY_PASSWORD || '' }}
         run: |
           flutter build appbundle --release --build-name=$BUILD_NAME --build-number=$BUILD_NUMBER
           flutter build apk --release --build-name=$BUILD_NAME --build-number=$BUILD_NUMBER

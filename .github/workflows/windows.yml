@@ -9,6 +9,11 @@ name: Build Invexa Retail Windows release
 
 on:
   workflow_dispatch:
+    inputs:
+      require_signing:
+        description: Require signed Windows packages
+        type: boolean
+        default: true
   pull_request:
     branches: [main]
     paths:
@@ -34,9 +39,17 @@ jobs:
       run:
         shell: pwsh
     env:
-      WINDOWS_CERTIFICATE_PFX_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_PFX_BASE64 }}
-      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+      WINDOWS_CERTIFICATE_PFX_BASE64: ${{ github.event_name != 'pull_request' && secrets.WINDOWS_CERTIFICATE_PFX_BASE64 || '' }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.WINDOWS_CERTIFICATE_PASSWORD || '' }}
+      REQUIRE_SIGNING: ${{ github.event_name == 'workflow_dispatch' && inputs.require_signing }}
     steps:
+      - name: Check Windows signing configuration
+        run: |
+          $hasCertificate = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_PFX_BASE64)
+          $hasPassword = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_PASSWORD)
+          if (($hasCertificate -ne $hasPassword) -or ($env:REQUIRE_SIGNING -eq 'true' -and !$hasCertificate)) {
+            throw 'Configure both Windows signing secrets documented in mobile/SETUP.md.'
+          }
       - name: Checkout source
         uses: actions/checkout@v7
       - name: Set up Node for release metadata

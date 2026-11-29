@@ -5,7 +5,7 @@ name: Build Invexa Retail iOS release
 #
 # - All four signing secrets set (main/manual runs): a signed, App Store /
 #   TestFlight-ready IPA.
-# - No signing secrets (and on every pull request): an UNSIGNED IPA artifact. It
+# - No signing secrets (and on every pull request): an UNSIGNED IPA artifact when allowed. It
 #   cannot be installed as-is; re-sign it with a free Apple ID in Sideloadly or
 #   AltStore (7-day validity, up to 3 devices) - see mobile/SETUP.md, "iOS without
 #   an Apple Developer account".
@@ -20,6 +20,11 @@ name: Build Invexa Retail iOS release
 
 on:
   workflow_dispatch:
+    inputs:
+      require_signing:
+        description: Require an installable signed IPA
+        type: boolean
+        default: true
   pull_request:
     branches: [main]
     paths:
@@ -42,10 +47,11 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 60
     env:
-      IOS_CERTIFICATE_P12_BASE64: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 }}
-      IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
-      IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
-      IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+      IOS_CERTIFICATE_P12_BASE64: ${{ github.event_name != 'pull_request' && secrets.IOS_CERTIFICATE_P12_BASE64 || '' }}
+      IOS_CERTIFICATE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.IOS_CERTIFICATE_PASSWORD || '' }}
+      IOS_PROVISIONING_PROFILE_BASE64: ${{ github.event_name != 'pull_request' && secrets.IOS_PROVISIONING_PROFILE_BASE64 || '' }}
+      IOS_TEAM_ID: ${{ github.event_name != 'pull_request' && secrets.IOS_TEAM_ID || '' }}
+      REQUIRE_SIGNING: ${{ github.event_name == 'workflow_dispatch' && inputs.require_signing }}
     steps:
       - name: Checkout source
         uses: actions/checkout@v7
@@ -83,6 +89,10 @@ jobs:
           done
           if [ "$set_count" -ne 0 ] && [ "$set_count" -ne 4 ]; then
             echo "Only $set_count of the 4 iOS signing secrets are set; set all four (mobile/SETUP.md) or none." >&2
+            exit 1
+          fi
+          if [ "$REQUIRE_SIGNING" = "true" ] && [ "$set_count" -ne 4 ]; then
+            echo "Signed IPA requested. Configure all four iOS signing secrets documented in mobile/SETUP.md." >&2
             exit 1
           fi
           if [ "$set_count" -eq 4 ] && [ "${{ github.event_name }}" != "pull_request" ]; then

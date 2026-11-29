@@ -28,13 +28,15 @@ variables → Actions), then run the "Build Invexa Retail iOS release" workflow:
 | `IOS_PROVISIONING_PROFILE_BASE64` | App Store provisioning profile for `com.invexaretail.invexaretailMobile`, base64 |
 | `IOS_TEAM_ID` | 10-character Team ID from developer.apple.com → Membership |
 
-The resulting `.ipa` artifact uploads to TestFlight/App Store Connect with
-Transporter. Without these secrets, `main` builds fail on purpose rather than
-publish an IPA nobody can install; pull requests still build unsigned.
+Upload the signed `.ipa` artifact to TestFlight/App Store Connect with
+Transporter. Manual runs require signing by default and fail if the four
+secrets are absent. Pull requests always build unsigned. A `main` run with
+none of the four secrets produces an explicitly unsigned artifact.
 
 ## iOS without an Apple Developer account
 
-Without the four signing secrets, the iOS workflow still builds: it uploads an
+For an unsigned manual build, clear **Require an installable signed IPA** in
+the workflow inputs. Without the four signing secrets the workflow uploads an
 **unsigned** `InvexaRetail-iOS-<version>-unsigned.ipa` artifact (Actions → the
 "Build Invexa Retail iOS release" run → Artifacts). iOS will not install an
 unsigned app, so re-sign it with a free Apple ID:
@@ -59,7 +61,9 @@ full-screen (it is a PWA: `web/public/manifest.webmanifest` + service worker).
 Panel use the Microsoft Edge WebView2 Runtime, preinstalled on Windows 11 and
 current Windows 10; on a PC without it the app shows a message asking to install it. CI needs no secrets. Optional code
 signing (removes the SmartScreen "Unknown publisher" warning): set
-`WINDOWS_CERTIFICATE_PFX_BASE64` and `WINDOWS_CERTIFICATE_PASSWORD`.
+`WINDOWS_CERTIFICATE_PFX_BASE64` and `WINDOWS_CERTIFICATE_PASSWORD`. Manual
+runs require signing by default. Clear **Require signed Windows packages**
+for an unsigned packaging rehearsal. Pull requests always package unsigned.
 
 A Windows staging build uses the configured staging workspace origin for
 sign-in. Set `INVEXA_CONTROL_PANEL_URL` to the staging Control Panel HTTPS
