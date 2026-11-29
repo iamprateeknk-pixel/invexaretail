@@ -129,6 +129,10 @@ The API and worker must report the selected release as ready. Use a separate
 run from the browser journeys so the probes do not compete for connection
 and request limits. The workflow uploads the reconnect summary.
 
+Pull-request CI also runs a smaller probe through the disposable Compose
+stack's Nginx proxy. It checks three subscribers and one poller over 30
+seconds and uploads the result as `compose-reconnect-<sha>`.
+
 Server facts the harness is built around (`src/routes/events.ts`): heartbeat
 every 25 s, `retry: 3000`, streams capped at **5 per user** and 2000 total,
 reconnect via `Last-Event-ID` replays missed events from the durable log (or
