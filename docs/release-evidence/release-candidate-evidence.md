@@ -127,6 +127,12 @@ To reproduce, build both API checkouts with `npm run build`. In the candidate `a
 
 Managed staging backup and restore, deployed API and worker image rollback, and the physical-device receiving journey remain release gates.
 
+CI also runs the API rehearsal with two Docker images and a dedicated
+`invexa_rollback_ci` database. It builds the candidate image and the pinned
+permit-aware fallback, migrates and seeds the disposable database once, then
+swaps images without changing the schema. This exercises the API image path
+before any staged rollout.
+
 ### Open-risk list
 
 | Risk | Owner | Date | Note |

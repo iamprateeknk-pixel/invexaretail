@@ -120,6 +120,28 @@ jobs:
       - name: Test the migration matrix and dependency audit gate helpers (Plan Area J)
         run: node --test scripts/migration-matrix.test.mjs scripts/offline-rollback-rehearsal.test.mjs ../scripts/audit-gate.test.mjs
 
+      - name: Check out the permit-aware rollback fixture
+        uses: actions/checkout@v7
+        with:
+          ref: f863b6efd36cc3fef73ed3f70a3a0ffe6fa71907
+          path: rollback-fixture
+          persist-credentials: false
+
+      - name: Rehearse API image rollback and roll-forward against disposable PostgreSQL
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/invexa_rollback_ci
+          JWT_SECRET: invexa-ci-only-secret-1234567890-abcdefghijklmnopqrstuvwxyz
+          SEED_PASSWORD: InvexaCiOnly123
+          CANDIDATE_API_IMAGE: invexa-api:ci
+          ROLLBACK_API_IMAGE: invexa-api:ci-rollback-fixture
+        run: |
+          docker build --tag "$ROLLBACK_API_IMAGE" ../rollback-fixture/api
+          docker exec "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U ci -d postgres -c 'CREATE DATABASE invexa_rollback_ci'
+          docker run --rm --network host --env DATABASE_URL "$CANDIDATE_API_IMAGE" sh -ec 'npm run db:migrate && npm run db:verify'
+          npm run db:seed
+          node scripts/offline-rollback-rehearsal.mjs
+
       - name: Start API from the final image and verify health endpoints
         env:
           DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/invexa_ci

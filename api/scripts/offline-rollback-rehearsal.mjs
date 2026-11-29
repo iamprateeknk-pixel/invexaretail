@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import net from 'node:net';
@@ -33,11 +33,15 @@ async function freePort() {
   return port;
 }
 
-async function withApi(directory, env, scenario) {
+async function withApi(target, env, scenario) {
   const port = await freePort();
   const origin = `http://127.0.0.1:${port}`;
-  const child = spawn(process.execPath, ['dist/index.js'], {
-    cwd: directory, env: { ...env, PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+  const container = target.image ? `invexa-rollback-${randomUUID()}` : null;
+  const dockerEnv = ['NODE_ENV', 'REQUIRE_DATABASE', 'RUN_SCHEDULERS', 'DATABASE_URL', 'SEED_PASSWORD', 'JWT_SECRET', 'PORT'];
+  const child = spawn(target.image ? 'docker' : process.execPath, target.image
+    ? ['run', '--rm', '--name', container, '--network', 'host', ...dockerEnv.flatMap((name) => ['--env', name]), '--', target.image]
+    : ['dist/index.js'], {
+    cwd: target.directory, env: { ...env, PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
   });
   let diagnostics = '';
   for (const stream of [child.stdout, child.stderr]) {
@@ -56,8 +60,11 @@ async function withApi(directory, env, scenario) {
       if (ready?.ok) return await scenario(origin);
       await delay(250);
     }
-    throw new Error(`Built API failed readiness in ${directory}.\n${diagnostics}`);
+    throw new Error(`Built API failed readiness for ${target.image ?? target.directory}.\n${diagnostics}`);
   } finally {
+    if (container && child.exitCode === null && child.pid !== undefined) {
+      spawnSync('docker', ['rm', '--force', container], { timeout: 10_000, stdio: 'ignore', env });
+    }
     if (child.exitCode === null && child.pid !== undefined) child.kill();
     await exited;
   }
@@ -120,10 +127,21 @@ function legacyReceipt(command) {
 async function main() {
   const connectionString = disposableDatabaseUrl(process.env.DATABASE_URL);
   const password = process.env.SEED_PASSWORD;
-  assert.ok(password && process.env.JWT_SECRET && process.env.ROLLBACK_API_DIR, 'Set the fixture password, JWT secret and rollback API build directory.');
-  const candidate = fileURLToPath(new URL('../', import.meta.url));
-  const rollback = resolve(process.env.ROLLBACK_API_DIR);
-  assert.notEqual(resolve(candidate), rollback, 'Use a separately built rollback checkout.');
+  assert.ok(password && process.env.JWT_SECRET, 'Set the fixture password and JWT secret.');
+  const { CANDIDATE_API_IMAGE, ROLLBACK_API_IMAGE, ROLLBACK_API_DIR } = process.env;
+  let candidate;
+  let rollback;
+  if (CANDIDATE_API_IMAGE || ROLLBACK_API_IMAGE) {
+    assert.ok(CANDIDATE_API_IMAGE && ROLLBACK_API_IMAGE, 'Set both API image references.');
+    assert.notEqual(CANDIDATE_API_IMAGE, ROLLBACK_API_IMAGE, 'Use distinct candidate and rollback API images.');
+    candidate = { image: CANDIDATE_API_IMAGE };
+    rollback = { image: ROLLBACK_API_IMAGE };
+  } else {
+    assert.ok(ROLLBACK_API_DIR, 'Set the rollback API build directory.');
+    candidate = { directory: fileURLToPath(new URL('../', import.meta.url)) };
+    rollback = { directory: resolve(ROLLBACK_API_DIR) };
+    assert.notEqual(resolve(candidate.directory), rollback.directory, 'Use a separately built rollback checkout.');
+  }
   const env = {
     PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP,
     NODE_ENV: 'production', REQUIRE_DATABASE: 'true', RUN_SCHEDULERS: 'false',
