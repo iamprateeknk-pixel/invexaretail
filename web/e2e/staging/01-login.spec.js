@@ -48,3 +48,26 @@ test('browser: a wrong password keeps the person on the login form', async ({ pa
   await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Account menu' })).toHaveCount(0);
 });
+
+test('browser: a stale access token refreshes the same user and company on reload', async ({ page }) => {
+  await signInViaUi(page);
+  const expired = 'header.' + Buffer.from(JSON.stringify({ exp: 1, tokenType: 'access' })).toString('base64url') + '.sig';
+  const identity = await page.evaluate((expiredToken) => {
+    const key = 'invexaretail_session';
+    const session = JSON.parse(localStorage.getItem(key));
+    localStorage.setItem(key, JSON.stringify({ ...session, token: expiredToken }));
+    return { id: session.user.id, companyId: session.user.companyId };
+  }, expired);
+  expect(identity.id).toBeTruthy();
+  expect(identity.companyId).toBeTruthy();
+
+  const refresh = page.waitForResponse((response) => response.url() === `${process.env.E2E_API_URL}/api/v1/auth/refresh-token`);
+  await page.reload();
+  expect((await refresh).status()).toBe(200);
+  await expect(page.getByRole('button', { name: 'Account menu' })).toBeVisible();
+  await expect.poll(() => page.evaluate(({ expected, expiredToken }) => {
+    const session = JSON.parse(localStorage.getItem('invexaretail_session'));
+    return Boolean(session?.token && session.token !== expiredToken && session.user?.id === expected.id &&
+      session.user.companyId === expected.companyId && session.refreshToken === undefined);
+  }, { expected: identity, expiredToken: expired })).toBe(true);
+});

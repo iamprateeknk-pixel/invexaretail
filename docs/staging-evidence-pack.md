@@ -49,6 +49,10 @@ staging marker and release preflight remained enabled. The transfer, count,
 and order checks each verified replay without duplicate posting. Hosted
 staging validation remains open.
 
+A follow-up run against `4e97587` passed all four sign-in checks locally.
+The new refresh check used the live HttpOnly cookie to renew a stale access
+token on reload and verified the browser retained the same user and company.
+
 Run (from `web/`):
 
 ```sh
