@@ -298,6 +298,35 @@ jobs:
             sleep 2
           done
           node scripts/compose-sign-in-smoke.mjs http://127.0.0.1:5173 http://127.0.0.1:4101
+          # Age just the report poll on this disposable CI database. A fresh
+          # process heartbeat and fresh progress from the other pools must
+          # not hide a stalled report worker.
+          docker compose stop worker
+          aged=$(docker compose exec -T postgres psql -X -qAt -v ON_ERROR_STOP=1 \
+            -U retail -d retail_inventory -v release="${GITHUB_SHA:0:12}" <<'SQL'
+          UPDATE "WorkerHealth"
+          SET "heartbeatAt" = now() AT TIME ZONE 'UTC',
+              "outboxAt" = now() AT TIME ZONE 'UTC',
+              "importsAt" = now() AT TIME ZONE 'UTC',
+              "automationsAt" = now() AT TIME ZONE 'UTC',
+              "studioReleasesAt" = now() AT TIME ZONE 'UTC',
+              "studioReportsAt" = (now() AT TIME ZONE 'UTC') - interval '4 minutes'
+          WHERE "release" = :'release'
+          RETURNING "release";
+          SQL
+          )
+          test "$aged" = "${GITHUB_SHA:0:12}"
+          status=$(curl --silent --show-error --output /tmp/invexa-worker.json --write-out '%{http_code}' http://127.0.0.1:5173/ready/worker)
+          test "$status" = 503
+          jq -e --arg release "${GITHUB_SHA:0:12}" '.ok == false and .state == "degraded" and .release == $release' /tmp/invexa-worker.json
+          docker compose up -d --no-build worker
+          for attempt in {1..30}; do
+            if curl --fail --silent --show-error http://127.0.0.1:5173/ready/worker | jq -e --arg release "${GITHUB_SHA:0:12}" '.ok and .state == "ready" and .release == $release' >/dev/null; then
+              break
+            fi
+            if [ "$attempt" -eq 30 ]; then exit 1; fi
+            sleep 2
+          done
 
   web:
     name: Web lint and production build
