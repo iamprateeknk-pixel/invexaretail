@@ -151,18 +151,33 @@ function timezoneOffsetMs(instant: Date, timezone: string): number {
   return asUtc - Math.floor(instant.getTime() / 1000) * 1000;
 }
 
-/** 00:00:00 local time on `dateOnly` in `timezone`, as an ISO instant. */
+/** First instant of `dateOnly` in `timezone`. */
 export function startOfLocalDayIso(dateOnly: string, timezone: string): string {
   const [year, month, day] = dateOnly.split('-').map(Number);
-  const guess = new Date(Date.UTC(year, month - 1, day, 0, 0, 0));
-  return new Date(guess.getTime() - timezoneOffsetMs(guess, timezone)).toISOString();
+  const midnight = Date.UTC(year, month - 1, day);
+  const dayMs = 86_400_000;
+  const candidates = [midnight - dayMs, midnight + dayMs]
+    .map((time) => midnight - timezoneOffsetMs(new Date(time), timezone))
+    .sort((a, b) => a - b);
+  const localTime = (time: number) => time + timezoneOffsetMs(new Date(time), timezone);
+  const exact = candidates.find((time) => localTime(time) === midnight);
+  if (exact !== undefined) return new Date(exact).toISOString();
+
+  // If a clock jumps over midnight, the candidates bracket the transition.
+  let [before, after] = candidates;
+  while (after - before > 1) {
+    const midpoint = Math.floor((before + after) / 2);
+    if (localTime(midpoint) < midnight) before = midpoint;
+    else after = midpoint;
+  }
+  return new Date(after).toISOString();
 }
 
 /** Last millisecond of `dateOnly` in `timezone`, as an inclusive ISO bound. */
 export function endOfLocalDayIso(dateOnly: string, timezone: string): string {
   const [year, month, day] = dateOnly.split('-').map(Number);
-  const guess = new Date(Date.UTC(year, month - 1, day, 23, 59, 59, 999));
-  return new Date(guess.getTime() - timezoneOffsetMs(guess, timezone)).toISOString();
+  const nextDate = new Date(Date.UTC(year, month - 1, day + 1)).toISOString().slice(0, 10);
+  return new Date(Date.parse(startOfLocalDayIso(nextDate, timezone)) - 1).toISOString();
 }
 
 // ---- prioritisation -------------------------------------------------------

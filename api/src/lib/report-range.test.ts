@@ -23,6 +23,21 @@ test('an instant late on the last day is inside an inclusive `to` (the old strin
   assert.ok('2026-09-25T18:30:00.000Z' > to!, 'first instant of the next local day is outside');
 });
 
+test('date-only bounds follow the offset at each local midnight when the clock changes', () => {
+  const timezone = 'Australia/Sydney';
+  assert.deepEqual(resolveReportRange({ from: '2026-10-04', to: '2026-10-04', timezone }), {
+    timezone, from: '2026-10-03T14:00:00.000Z', to: '2026-10-04T12:59:59.999Z',
+  });
+  assert.deepEqual(resolveReportRange({ from: '2026-04-05', to: '2026-04-05', timezone }), {
+    timezone, from: '2026-04-04T13:00:00.000Z', to: '2026-04-05T13:59:59.999Z',
+  });
+});
+
+test('a day that skips midnight starts at the first valid local instant', () => {
+  assert.equal(resolveReportRange({ from: '2018-11-04', timezone: 'America/Sao_Paulo' }).from,
+    '2018-11-04T03:00:00.000Z');
+});
+
 test('ISO timestamps pass through normalised; missing bounds stay open', () => {
   assert.deepEqual(resolveReportRange({ from: '2026-09-25T10:00:00+05:30' }), { timezone: 'Asia/Kolkata', from: '2026-09-25T04:30:00.000Z', to: undefined });
   assert.deepEqual(resolveReportRange({}), { timezone: 'Asia/Kolkata', from: undefined, to: undefined });
