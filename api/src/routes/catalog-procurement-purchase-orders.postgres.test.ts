@@ -14,7 +14,9 @@ import { createEnhancedUser } from '../lib/enterprise-repository.js';
 import { drainStudioAutomationRuns } from '../lib/saas/studio-automation-worker.js';
 import { STAGING_BIN_ID } from '../lib/bin-stock.js';
 import catalogProcurementRouter from './catalog-procurement.js';
+import itemsRouter from './items.js';
 import operationsExtensionRouter from './operations-extension.js';
+import reportsRouter from './reports.js';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? test : test.skip;
@@ -24,6 +26,7 @@ type Api = (method: string, path: string, token: string, body?: unknown) => Prom
 async function withServer(run: (call: Api) => Promise<void>): Promise<void> {
   const app = express();
   app.use(express.json());
+  app.use('/api/v1', itemsRouter, reportsRouter);
   // catalogProcurementRouter applies its own extractToken/requireAuth
   // internally - no external auth middleware needed.
   app.use('/api/v1', catalogProcurementRouter);
@@ -192,8 +195,28 @@ integration('a partial PO receipt journals sellable stock once and quarantines Q
     assert.equal(Number((await prisma.binStock.findFirstOrThrow({ where: { ...binScope, binId: STAGING_BIN_ID } })).onHand), 8);
     const confirmed = await call('POST', `/putaway-tasks/${task.id}/confirm`, a.token, { scannedBinCode: bin.code, requireScan: true });
     assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+    assert.equal(await prisma.auditLog.count({ where: { entityId: task.id, action: 'PUTAWAY_CONFIRMED' } }), 1);
     assert.equal(Number((await prisma.binStock.findFirstOrThrow({ where: { ...binScope, binId: bin.id } })).onHand), 8);
     assert.equal(Number((await prisma.binStock.findFirstOrThrow({ where: { ...binScope, binId: STAGING_BIN_ID } })).onHand), 0);
+
+    const detail = await call('GET', `/items/${item.id}/stock-detail`, a.token);
+    assert.equal(detail.status, 200, JSON.stringify(detail.body));
+    assert.deepEqual(detail.body.branches.map(({ locationId, onHand, available, quarantine }: {
+      locationId: string; onHand: number; available: number; quarantine: number;
+    }) => ({ locationId, onHand, available, quarantine })), [
+      { locationId: a.locationId, onHand: 8, available: 8, quarantine: 6 },
+    ]);
+    assert.deepEqual(detail.body.movements.map(({ movementType, qtyDelta, sourceDocument }: {
+      movementType: string; qtyDelta: number; sourceDocument: string;
+    }) => ({ movementType, qtyDelta, sourceDocument })), [
+      { movementType: 'PURCHASE_RECEIPT', qtyDelta: 8, sourceDocument: po.number },
+    ]);
+    assert.equal(detail.body.reconciliation.length, 2);
+    assert.ok(detail.body.reconciliation.every(({ explained, delta }: { explained: boolean; delta: number }) => explained && delta === 0));
+
+    const report = await call('GET', `/reports/inventory-health?locationId=${a.locationId}`, a.token);
+    assert.equal(report.status, 200, JSON.stringify(report.body));
+    assert.equal(report.body.items.find((row: { itemId: string }) => row.itemId === item.id)?.onHand, 8);
   });
   const stockScope = { companyId: a.companyId, itemId: item.id, locationId: a.locationId };
   const ledger = await prisma.stockLedger.findMany({ where: stockScope, include: { lot: true }, orderBy: { lot: { lotNo: 'asc' } } });
@@ -205,6 +228,7 @@ integration('a partial PO receipt journals sellable stock once and quarantines Q
   assert.equal(Number(movements[0].qtyDelta), 8);
   assert.equal(Number(movements[0].afterBalance), 8);
   assert.equal(movements[0].companyId, a.companyId);
+  assert.equal(await prisma.auditLog.count({ where: { entityId: movements[0].id, action: 'STOCK_MOVEMENT_POSTED' } }), 1);
   assert.equal(movements.reduce((sum, m) => sum + Number(m.qtyDelta), 0), Number(ledger[0].onHand), 'journal sum equals the projection');
 });
 
