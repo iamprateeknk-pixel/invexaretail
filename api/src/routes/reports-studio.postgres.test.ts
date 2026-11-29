@@ -244,23 +244,31 @@ integration('inventory, count and transfer reports use scoped database rows and 
   process.env.CONTROL_PLANE_PERSIST_IN_TESTS = '1';
   const owner = await fixture();
   const foreign = await fixture();
-  t.after(async () => { await prisma.controlPlaneConfig.deleteMany({ where: { companyId: owner.companyId } }); });
+  t.after(async () => { await prisma.controlPlaneConfig.deleteMany({ where: { companyId: { in: [owner.companyId, foreign.companyId] } } }); });
   const assigned = await owner.user('BRANCH_MANAGER', [owner.locationId]);
   const store = await owner.user('STORE_USER', [owner.locationId]);
+  const stockReport: ReportDefinition = {
+    key: 'stock', name: 'Staple stock', entity: 'inventory',
+    columns: ['item_code', 'physical', 'available', 'quarantine'], filters: { category: 'Staples' },
+  };
   await config(owner.companyId, [
-    { key: 'stock', name: 'Staple stock', entity: 'inventory', columns: ['item_code', 'physical', 'available', 'quarantine'], filters: { category: 'Staples' } },
+    stockReport,
     { key: 'counts', name: 'Approved counts', entity: 'counts', columns: ['item_code', 'variance', 'status'], filters: { status: 'Approved' } },
     { key: 'transfers', name: 'Open transfers', entity: 'transfers', columns: ['transfer_no', 'from', 'to', 'items'], filters: { status: 'REQUESTED' } },
   ], 2, 'published');
+  await config(foreign.companyId, [{ ...stockReport, name: 'Foreign stock', columns: ['item_code', 'physical'] }], 2, 'published');
   const item = await prisma.item.create({ data: { companyId: owner.companyId, code: 'RICE', name: 'Rice', category: 'Staples' } });
+  const foreignItem = await prisma.item.create({ data: { companyId: foreign.companyId, code: 'RICE', name: 'Foreign rice', category: 'Staples' } });
   const archive = await prisma.item.create({ data: { companyId: owner.companyId, code: 'OLD', name: 'Old rice', category: 'Staples', status: 'ARCHIVED' } });
   const lot = await prisma.lot.create({ data: { itemId: item.id, lotNo: 'A' } });
+  const foreignLot = await prisma.lot.create({ data: { itemId: foreignItem.id, lotNo: 'A' } });
   const lotB = await prisma.lot.create({ data: { itemId: item.id, lotNo: 'B' } });
   const archivedLot = await prisma.lot.create({ data: { itemId: archive.id, lotNo: 'OLD' } });
   await prisma.stockLedger.createMany({ data: [
     { companyId: owner.companyId, itemId: item.id, lotId: lot.id, locationId: owner.locationId, onHand: 10, reserved: 2, quarantine: 3 },
     { companyId: owner.companyId, itemId: archive.id, lotId: archivedLot.id, locationId: owner.locationId, onHand: 5 },
     { companyId: owner.companyId, itemId: item.id, lotId: lot.id, locationId: owner.secondLocationId, onHand: 99 },
+    { companyId: foreign.companyId, itemId: foreignItem.id, lotId: foreignLot.id, locationId: foreign.locationId, onHand: 77 },
   ] });
   await prisma.stockCount.createMany({ data: [
     { companyId: owner.companyId, itemId: item.id, lotId: lot.id, locationId: owner.locationId,
@@ -290,6 +298,10 @@ integration('inventory, count and transfer reports use scoped database rows and 
   assert.equal((await run(owner.admin.token, 'stock', owner.locationId, 'stock')).body.total, 2, 'admins can still see archived stock');
   assert.equal((await run(assigned.token, 'stock', owner.secondLocationId, 'stock')).status, 403);
   assert.equal((await run(foreign.admin.token, 'stock', owner.locationId, 'stock')).status, 404);
+  assert.equal((await run(owner.admin.token, 'stock', foreign.locationId, 'stock')).status, 404);
+  const foreignStock = await run(foreign.admin.token, 'stock', foreign.locationId, 'stock');
+  assert.equal(foreignStock.status, 200, JSON.stringify(foreignStock.body));
+  assert.deepEqual(foreignStock.body.rows, [{ 'Item code & name': 'RICE · Foreign rice', 'Total physical': 77 }]);
   assert.equal((await run(store.token, 'counts', owner.locationId, 'counts')).status, 403, 'blind counts stay blind');
 
   const counts = await run(assigned.token, 'counts', owner.locationId, 'counts');
