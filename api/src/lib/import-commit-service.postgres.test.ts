@@ -174,7 +174,7 @@ integration('a wrong branch name, missing lot number and malformed quantity are 
   assert.deepEqual(codes, ['BRANCH_NOT_FOUND', 'INVALID_QUANTITY', 'MISSING_LOT_NO']);
 });
 
-integration('a row dated before the location sync checkpoint still posts, is flagged LATE_MOVEMENT, and never regresses the checkpoint', async () => {
+integration('a late sales bill posts once, exports invalid rows and reverses without moving the checkpoint', async () => {
   const { tenant, branchLocationId, itemId } = await makeFixture();
   const openingRows = [salesRow(itemId, 'LOT-LATE', 10, 'Test Branch', '2025-12-01T00:00:00.000Z')];
   const openingBatch = await createImportBatch(tenant, {
@@ -188,22 +188,42 @@ integration('a row dated before the location sync checkpoint still posts, is fla
   await prisma.syncCheckpoint.create({
     data: { locationId: branchLocationId, sourceType: 'SALES', syncedThroughAt: new Date('2026-02-01T00:00:00.000Z'), lastImportBatchId: 'seed' },
   });
-  const rows = [salesRow(itemId, 'LOT-LATE', 1, 'Test Branch', '2026-01-15T00:00:00.000Z')];
-  const batch = await createImportBatch(tenant, {
-    type: 'SALES', fileName: 'late.json', sourceFormat: 'json',
+  const rows = [
+    salesRow(itemId, 'LOT-LATE', 1, 'Test Branch', '2026-01-15T00:00:00.000Z'),
+    salesRow(itemId, 'LOT-LATE', 'malformed', 'Test Branch', '2026-01-15T00:00:00.000Z'),
+  ];
+  const input = {
+    type: 'SALES' as const, fileName: 'late.json', sourceFormat: 'json',
     fileChecksum: computeFileChecksum(JSON.stringify(rows)), rows, importedById: tenant.userId,
-  });
+  };
+  const batch = await createImportBatch(tenant, input);
+  await assert.rejects(createImportBatch(tenant, { ...input, fileName: 'duplicate.json' }),
+    (error: unknown) => error instanceof DuplicateFileError && error.existingBatchId === batch.id);
   await validateImportBatch(tenant, batch.id);
   await queueImportBatchForCommit(tenant, batch.id);
   await commitImportBatchToCompletion(tenant, batch.id);
 
-  const row = await prisma.importRow.findFirstOrThrow({ where: { importBatchId: batch.id } });
+  const row = await prisma.importRow.findFirstOrThrow({ where: { importBatchId: batch.id, companyId: tenant.companyId, rowNumber: 1 } });
   assert.equal(row.status, 'COMMITTED');
   const warnings = row.warnings as Array<{ code: string }> | null;
   assert.ok(warnings?.some((w) => w.code === 'LATE_MOVEMENT'));
 
+  const failures = await exportFailedRows(tenant, batch.id);
+  assert.deepEqual(failures.map(({ rowNumber, field, code }) => ({ rowNumber, field, code })), [
+    { rowNumber: 2, field: 'quantity', code: 'INVALID_QUANTITY' },
+  ]);
+  assert.ok(failures[0]?.message);
+  const stockScope = { companyId: tenant.companyId, itemId, locationId: branchLocationId };
+  assert.equal(Number((await prisma.stockLedger.findFirstOrThrow({ where: stockScope })).onHand), 9);
+
+  await reverseImportBatch(tenant, batch.id, 'reverse late bill');
+  await assert.rejects(reverseImportBatch(tenant, batch.id, 'retry reversal'));
+  const movements = await prisma.stockMovement.findMany({ where: stockScope });
+  assert.deepEqual(movements.map(({ qtyDelta }) => Number(qtyDelta)).sort((a, b) => a - b), [-1, 1, 10]);
+  assert.equal(Number((await prisma.stockLedger.findFirstOrThrow({ where: stockScope })).onHand), 10);
+  assert.equal((await prisma.importRow.findUniqueOrThrow({ where: { id: row.id, companyId: tenant.companyId } })).status, 'REVERSED');
   const checkpoint = await prisma.syncCheckpoint.findUniqueOrThrow({ where: { locationId_sourceType: { locationId: branchLocationId, sourceType: 'SALES' } } });
-  assert.equal(checkpoint.syncedThroughAt.toISOString(), new Date('2026-02-01T00:00:00.000Z').toISOString(), 'a late row must never move the checkpoint backward');
+  assert.equal(checkpoint.syncedThroughAt.toISOString(), '2026-02-01T00:00:00.000Z');
 });
 
 integration('a mid-commit oversell fails only that row (partial failure); the rest of the chunk still commits', async () => {
