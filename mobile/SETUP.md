@@ -86,6 +86,29 @@ requirements as production packages. Install them on dedicated test devices
 and keep them in internal distribution. Select a package with a
 `production` build target for public release.
 
+## Signed staging device acceptance
+
+Run the same candidate on Android, iOS, and Windows using dedicated test
+devices and staging accounts. Record the device model, OS version, package
+hash, app build, and API release alongside each result.
+
+1. Verify the package signature, install the app, and sign in. Check that the
+   native and embedded workspace surfaces use the same staging account.
+2. Create a permitted count or warehouse command while offline. Force-close
+   the app, reopen it offline, and confirm the queued command and cached data
+   remain available. Upgrade from the previous supported build and recheck
+   the queue before reconnecting.
+3. Reconnect and verify the queue drains. Compare the request ID with the
+   server receipt and stock journal. Retrying the same request should recover
+   the receipt without another stock movement.
+4. Repeat with a stale revision and with a policy revoked after capture.
+   Confirm Sync Center exposes the rejection and that stock stays unchanged.
+5. On Android and iOS, test camera permission denial and recovery. On Windows,
+   test manual entry with the keyboard and the workspace in WebView2.
+
+Record each case as passed, failed, or pending in the release evidence.
+Keep test credentials and customer data out of screenshots and logs.
+
 # Release artifact verification
 
 Android, iOS, and Windows artifact archives include `release-manifest.json`.
