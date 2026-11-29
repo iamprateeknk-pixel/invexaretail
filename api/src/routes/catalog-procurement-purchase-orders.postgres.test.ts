@@ -145,9 +145,12 @@ integration('POST /purchase-orders/:id/receive: another company\'s purchase orde
 // canonical posting service *inside the receipt transaction*. Before, the
 // StockMovement journal row was written after commit and its failure was
 // swallowed, so the journal could silently disagree with the ledger.
-integration('POST /purchase-orders/:id/receive posts a journal row atomically with the ledger, once per requestId', async () => {
+integration('a partial PO receipt journals sellable stock once and quarantines QC failures', async () => {
   const a = await makeFixture();
   const item = await prisma.item.create({ data: { code: `CANON-${randomUUID().slice(0, 8)}`, name: 'Canonical Rice', companyId: a.companyId } });
+  await prisma.qcChecklistTemplate.create({
+    data: { label: 'Receiving', checks: [{ key: 'packaging', label: 'Packaging intact' }], createdById: a.userId },
+  });
   const po = await prisma.purchaseOrder.create({
     data: { number: `PO-${randomUUID().slice(0, 8)}`, supplierId: a.supplierId, locationId: a.locationId, createdById: a.userId, companyId: a.companyId, status: 'APPROVED',
       lines: { create: [{ itemId: item.id, quantity: 20, unitCost: 5 }] } },
@@ -156,18 +159,31 @@ integration('POST /purchase-orders/:id/receive posts a journal row atomically wi
   const requestId = randomUUID();
   await withServer(async (call) => {
     const body = { requestId, lines: [{ lineId: po.lines[0].id, receivedQty: 8, damagedQty: 2, excessQty: 0, lotNo: 'CANON-LOT' }] };
-    const first = await call('POST', `/purchase-orders/${po.id}/receive`, a.token, body);
+    const path = `/purchase-orders/${po.id}/receive`;
+    const missingQc = await call('POST', path, a.token, body);
+    assert.equal(missingQc.status, 400, JSON.stringify(missingQc.body));
+    assert.equal(missingQc.body.code, 'QC_REQUIRED');
+    assert.equal(await prisma.stockLedger.count({ where: { companyId: a.companyId, itemId: item.id } }), 0);
+    const passed = { ...body, qcInspections: [{ itemId: item.id, lineId: po.lines[0].id, results: { packaging: 'PASS' } }] };
+    const first = await call('POST', path, a.token, passed);
     assert.equal(first.status, 200, JSON.stringify(first.body));
     assert.equal(first.body.duplicate, false);
-    const retry = await call('POST', `/purchase-orders/${po.id}/receive`, a.token, body);
+    assert.equal(first.body.purchaseOrder.status, 'PARTIALLY_RECEIVED');
+    const retry = await call('POST', path, a.token, passed);
     assert.equal(retry.body.duplicate, true);
+    const failed = await call('POST', path, a.token, {
+      requestId: randomUUID(),
+      lines: [{ lineId: po.lines[0].id, receivedQty: 4, damagedQty: 0, excessQty: 0, lotNo: 'QC-FAILED' }],
+      qcInspections: [{ itemId: item.id, lineId: po.lines[0].id, results: { packaging: 'FAIL' } }],
+    });
+    assert.equal(failed.status, 200, JSON.stringify(failed.body));
   });
-  const ledger = await prisma.stockLedger.findMany({ where: { itemId: item.id, locationId: a.locationId } });
-  assert.equal(ledger.length, 1);
-  assert.equal(Number(ledger[0].onHand), 8, 'sellable quantity only');
-  assert.equal(Number(ledger[0].quarantine), 2, 'damaged quantity is quarantined, not sellable');
-  assert.equal(ledger[0].companyId, a.companyId);
-  const movements = await prisma.stockMovement.findMany({ where: { itemId: item.id, locationId: a.locationId } });
+  const stockScope = { companyId: a.companyId, itemId: item.id, locationId: a.locationId };
+  const ledger = await prisma.stockLedger.findMany({ where: stockScope, include: { lot: true }, orderBy: { lot: { lotNo: 'asc' } } });
+  assert.deepEqual(ledger.map((row) => [row.lot.lotNo, Number(row.onHand), Number(row.quarantine)]), [
+    ['CANON-LOT', 8, 2], ['QC-FAILED', 0, 4],
+  ]);
+  const movements = await prisma.stockMovement.findMany({ where: stockScope });
   assert.equal(movements.length, 1, 'exactly one journal row despite the retried request');
   assert.equal(Number(movements[0].qtyDelta), 8);
   assert.equal(Number(movements[0].afterBalance), 8);
