@@ -2,15 +2,18 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test, { type TestContext } from 'node:test';
 import express from 'express';
+import { replaceAuditEvents } from '../lib/audit.js';
 import { prisma } from '../lib/db.js';
 import { listScheduledStudioReportRuns } from '../lib/repositories/studio-report-repository.js';
 import { createEnhancedUser } from '../lib/enterprise-repository.js';
 import { generateJWT } from '../lib/otp-auth.js';
+import { hydrateAuditFromDatabase } from '../lib/persistence.js';
 import { controlPlane, type ReportDefinition } from '../lib/saas/control-plane.js';
 import { enforcePlanEntitlements } from '../lib/saas/entitlements.js';
 import { enforceOperationalCompanyScope, registerLocationCompany } from '../lib/saas/tenant-scope.js';
 import { drainStudioReportRuns, enqueueStudioReportSchedules } from '../lib/saas/studio-report-worker.js';
 import { extractToken } from './enterprise-auth.js';
+import commandCenterRouter from './command-center.js';
 import eventsRouter from './events.js';
 import itemsRouter from './items.js';
 import reportsRouter from './reports.js';
@@ -52,7 +55,7 @@ async function reportApi(t: TestContext) {
   const app = express();
   app.use(express.json());
   app.use('/api/v1', extractToken, enforceOperationalCompanyScope, enforcePlanEntitlements);
-  app.use('/api/v1', itemsRouter, reportsRouter, eventsRouter);
+  app.use('/api/v1', itemsRouter, reportsRouter, eventsRouter, commandCenterRouter);
   const server = app.listen(0, '127.0.0.1');
   await new Promise<void>((resolve) => server.once('listening', resolve));
   t.after(() => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }));
@@ -318,6 +321,7 @@ integration('inventory, count and transfer reports use scoped database rows and 
   assert.equal(foreignStock.status, 200, JSON.stringify(foreignStock.body));
   assert.deepEqual(foreignStock.body.rows, [{ 'Item code & name': 'RICE · Foreign rice', 'Total physical': 77 }]);
   const cursor = (await prisma.domainEventOutbox.findFirst({ orderBy: { id: 'desc' }, select: { id: true } }))?.id ?? 0n;
+  const movementByCompany = new Map<string, string>();
   for (const [tenant, ownItem, ownLot, otherItem] of [
     [owner, item, lot, foreignItem],
     [foreign, foreignItem, foreignLot, item],
@@ -337,6 +341,7 @@ integration('inventory, count and transfer reports use scoped database rows and 
     assert.equal((await request(token, `/items/${otherItem.id}/adjust`, adjustment)).status, 404);
     const posted = await request(token, `/items/${ownItem.id}/adjust`, adjustment);
     assert.equal(posted.status, 201, JSON.stringify(posted.body));
+    movementByCompany.set(tenant.companyId, posted.body.movement.id);
     const movements = await prisma.stockMovement.findMany({
       where: { companyId: tenant.companyId, locationId: tenant.locationId },
       select: { itemId: true, lotId: true, qtyDelta: true },
@@ -344,7 +349,18 @@ integration('inventory, count and transfer reports use scoped database rows and 
     assert.deepEqual(movements.map(({ itemId, lotId, qtyDelta }) => [itemId, lotId, Number(qtyDelta)]),
       [[ownItem.id, ownLot.id, 1]]);
   }
+  // Prime the export's read cache through the same loader used at API startup.
+  replaceAuditEvents(await hydrateAuditFromDatabase());
+  t.after(() => replaceAuditEvents([]));
   for (const [tenant, other] of [[owner, foreign], [foreign, owner]] as const) {
+    const csv = await fetchApi(tenant.admin.token, '/reports/audit-export?action=STOCK_MOVEMENT_POSTED');
+    assert.equal(csv.status, 200);
+    assert.match(csv.headers.get('content-type') ?? '', /^text\/csv/);
+    const rows = (await csv.text()).trim().split(/\r?\n/);
+    assert.equal(rows.length, 2);
+    assert.ok(rows[1].includes(movementByCompany.get(tenant.companyId)!));
+    assert.ok(!rows[1].includes(movementByCompany.get(other.companyId)!));
+
     const marker = randomUUID();
     await prisma.domainEventOutbox.create({
       data: { companyId: tenant.companyId, topic: 'permission.changed', requestId: marker },
