@@ -1,5 +1,6 @@
 import { expect, request, test } from '@playwright/test';
 import { PASSWORD, apiLogin, guardStaging, openStagingWorkspace, signInViaUi } from './staging-support.js';
+import { measureWorkspaceStartup } from '../workspace-startup.js';
 
 // Golden journey 1 — login (audit R10).
 // Proves, against the REAL staging stack (no mocks):
@@ -37,6 +38,13 @@ test('browser: a person can sign in with the staging credentials', async ({ page
   });
   expect(stored, 'a session is stored after sign-in').toBeTruthy();
   expect(stored.refreshToken).toBeUndefined();
+});
+
+test('browser: authenticated startup renders the command center', async ({ page }, testInfo) => {
+  await signInViaUi(page);
+  const elapsed = await measureWorkspaceStartup(page);
+  testInfo.annotations.push({ type: 'authenticated-startup-ms', description: String(elapsed) });
+  if (process.env.E2E_ENFORCE_STARTUP_BUDGET === 'true') expect(elapsed).toBeLessThanOrEqual(2500);
 });
 
 test('browser: a wrong password keeps the person on the login form', async ({ page }) => {

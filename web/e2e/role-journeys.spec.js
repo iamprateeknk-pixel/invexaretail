@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { currentSection, mockApi, signIn, submitSignIn, token } from './support.js';
+import { measureWorkspaceStartup } from './workspace-startup.js';
 
 // Plan Phase 6 exit ("role journeys pass"): each role signs in, lands on the page that answers "what do I
 // do now?", sees a short primary rail (5-8 destinations, the rest under More) and can move around by
@@ -16,6 +17,13 @@ const EXPECTED = {
 
 const rail = (page) => page.getByRole('navigation', { name: 'Primary navigation' });
 const primaryButtons = (page) => rail(page).locator('button:not(details button)');
+
+test('authenticated startup reaches a loaded command center', async ({ page }, testInfo) => {
+  await signIn(page);
+  const elapsed = await measureWorkspaceStartup(page);
+  expect(elapsed).toBeGreaterThan(0);
+  testInfo.annotations.push({ type: 'authenticated-startup-ms', description: String(elapsed) });
+});
 
 test('background refresh keeps the workspace open through a lost connection and recovers', async ({ page }) => {
   const errors = [];

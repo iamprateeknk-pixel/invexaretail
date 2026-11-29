@@ -41,8 +41,13 @@ environment variables. Store the admin and both picker email/password pairs
 as environment secrets. Both HTTPS origins must serve `/meta` for the same
 staging release. Run **Verify hosted staging journeys** on the branch or tag
 whose exact commit is deployed. Before sign-in, the workflow checks that
-the database-backed API and its worker are ready for the same release. It rejects skipped tests and retains
-only the commit, counts, duration, and exit status in its summary artifact.
+the database-backed API and its worker are ready for the same release. It
+rejects skipped tests and retains counts, duration, and an authenticated
+startup measurement in its summary artifact. The startup clock runs from
+reload navigation to rendered Command Center data. Set the staging variable
+`E2E_ENFORCE_STARTUP_BUDGET=true` once the agreed connection profile is in use
+to fail the journey above 2,500 ms. The measurement covers a signed-in
+reload with browser request interception enabled.
 
 ## Fixture requirements (staging data)
 

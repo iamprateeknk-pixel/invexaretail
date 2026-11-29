@@ -50,6 +50,7 @@ jobs:
           E2E_TRANSFER_DESTINATION: ${{ vars.E2E_TRANSFER_DESTINATION }}
           E2E_COUNT_LOCATION: ${{ vars.E2E_COUNT_LOCATION }}
           E2E_ORDER_LOCATION: ${{ vars.E2E_ORDER_LOCATION }}
+          E2E_ENFORCE_STARTUP_BUDGET: ${{ vars.E2E_ENFORCE_STARTUP_BUDGET }}
           INVEXA_STAGING_SUMMARY_ONLY: 'true'
         run: |
           set -euo pipefail
@@ -77,8 +78,15 @@ jobs:
           node --input-type=module <<'JS'
           import { readFileSync, writeFileSync } from 'node:fs';
           import { join } from 'node:path';
-          let stats;
-          try { stats = JSON.parse(readFileSync(join(process.env.RUNNER_TEMP, 'staging-results.json'), 'utf8')).stats; } catch {}
+          let report;
+          try { report = JSON.parse(readFileSync(join(process.env.RUNNER_TEMP, 'staging-results.json'), 'utf8')); } catch {}
+          const stats = report?.stats;
+          const annotations = (suites) => suites.flatMap((suite) => [
+            ...(suite.specs ?? []).flatMap((spec) => spec.tests.flatMap((test) => test.annotations ?? [])),
+            ...annotations(suite.suites ?? []),
+          ]);
+          const startup = Number(annotations(report?.suites ?? [])
+            .find((annotation) => annotation.type === 'authenticated-startup-ms')?.description);
           const summary = {
             release: process.env.GITHUB_SHA,
             passed: stats?.expected ?? 0,
@@ -86,11 +94,14 @@ jobs:
             skipped: stats?.skipped ?? 0,
             flaky: stats?.flaky ?? 0,
             durationMs: stats?.duration ?? null,
+            authenticatedStartupMs: Number.isSafeInteger(startup) && startup > 0 ? startup : null,
+            startupBudgetEnforced: process.env.E2E_ENFORCE_STARTUP_BUDGET === 'true',
             exitCode: Number(process.env.STAGING_RUN_EXIT),
           };
           writeFileSync(join(process.env.RUNNER_TEMP, 'staging-summary.json'), JSON.stringify(summary, null, 2) + '\n');
           console.log(summary);
-          if (summary.exitCode !== 0 || !summary.passed || summary.failed || summary.skipped || summary.flaky) {
+          if (summary.exitCode !== 0 || !summary.passed || summary.failed || summary.skipped || summary.flaky
+            || summary.authenticatedStartupMs === null) {
             console.error('Staging journeys did not pass in full. Inspect the staging configuration or reproduce locally with dedicated test accounts.');
             process.exitCode = 1;
           }
