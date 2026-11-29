@@ -168,7 +168,7 @@ DATABASE_URL=postgresql://.../invexa_restore npx prisma migrate diff --from-conf
 |---|---|---|---|
 | API 5xx / latency | `/ops/metrics` `api`, platform | 5xx > 1 % for 5 min | Check the release in `/meta`; roll back if it started with a deploy. |
 | Outbox lag / poison | `/ops/metrics` `outbox.slo` | oldest pending > 15 min, or any POISON | Is the worker up? Inspect POISON rows; do not delete. |
-| Worker progress | `/ready/worker` and `/ops/metrics` `worker` | HTTP 503, or a critical worker poll has no recent success | Confirm the worker and API report the same release. Check the worker logs for the stalled poll. |
+| Worker progress | `/ready/worker` and `/ops/metrics` `worker` | HTTP 503, or a critical worker poll has no recent success | Confirm the worker and API report the same release. In authenticated `/ops/metrics`, use `worker.stalledPolls` to find the affected poll and `worker.lastSuccess` to see when it last completed. |
 | Snapshot freshness | `/ops/metrics` `reconciliation` | `stale: true` | Database reachable? Restart the API; the last good snapshot keeps serving. |
 | Stock reconciliation | `GET /ops/reconciliation` | `mismatches > 0` | See 6.1. |
 | Auth | audit log (`TWO_FACTOR_*`, `ACCOUNT_LOCKED` 429s) | spike of locks or refresh-reuse | Treat as credential stuffing; consider tightening the rate limit. |

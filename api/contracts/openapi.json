@@ -14974,6 +14974,15 @@
                           "type": ["string", "null"],
                           "format": "date-time"
                         },
+                        "stalledPolls": {
+                          "type": "array",
+                          "description": "Critical polls without a recent success for this release.",
+                          "uniqueItems": true,
+                          "items": {
+                            "type": "string",
+                            "enum": ["outbox", "imports", "automations", "studioReleases", "studioReports"]
+                          }
+                        },
                         "lastSuccess": {
                           "type": "object",
                           "required": ["outbox", "imports", "automations", "studioReleases", "studioReports"],

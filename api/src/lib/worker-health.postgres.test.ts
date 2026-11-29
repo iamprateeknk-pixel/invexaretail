@@ -26,10 +26,12 @@ integration('worker readiness requires fresh progress for the requested release'
   assert.equal((await readWorkerHealth(release, later)).state, 'degraded');
   await recordWorkerHealth(release, later, { outbox: later, automations: later, studioReleases: later });
   assert.equal((await readWorkerHealth(release, later)).state, 'degraded');
+  assert.deepEqual((await readWorkerHealth(release, later)).stalledPolls, ['studioReports']);
   await recordWorkerHealth(release, later, { studioReports: later });
   await recordWorkerHealth(release, now, { outbox: now, imports: now });
   const refreshed = await readWorkerHealth(release, later);
   assert.equal(refreshed.state, 'ready');
+  assert.deepEqual(refreshed.stalledPolls, []);
   assert.equal(refreshed.lastSuccess.outbox?.toISOString(), later.toISOString());
   assert.equal(refreshed.lastSuccess.studioReports?.toISOString(), later.toISOString());
   assert.equal(refreshed.heartbeatAt?.toISOString(), later.toISOString());

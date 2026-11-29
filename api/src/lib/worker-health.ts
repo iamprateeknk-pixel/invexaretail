@@ -30,9 +30,10 @@ export async function readWorkerHealth(release: string, now = new Date()) {
     studioReports: row?.studioReportsAt ?? null,
   };
   const fresh = (value: Date | null) => value !== null && now.getTime() - value.getTime() <= WORKER_HEALTH_WINDOW_MS;
+  const stalledPolls = (Object.keys(lastSuccess) as WorkerPoll[]).filter((poll) => !fresh(lastSuccess[poll]));
   const state = release === 'unknown' ? 'unidentified' : !row ? 'missing' : !fresh(heartbeatAt) ? 'stale'
-    : Object.values(lastSuccess).every(fresh) ? 'ready' : 'degraded';
-  return { state, heartbeatAt, lastSuccess } as const;
+    : stalledPolls.length ? 'degraded' : 'ready';
+  return { state, heartbeatAt, lastSuccess, stalledPolls } as const;
 }
 
 export function startWorkerHeartbeat(release: string, progress: WorkerPollProgress): void {

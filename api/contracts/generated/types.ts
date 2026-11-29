@@ -12124,6 +12124,8 @@ export interface operations {
                             state: "ready" | "degraded" | "stale" | "missing" | "unidentified" | "unavailable";
                             /** Format: date-time */
                             heartbeatAt?: string | null;
+                            /** @description Critical polls without a recent success for this release. */
+                            stalledPolls?: ("outbox" | "imports" | "automations" | "studioReleases" | "studioReports")[];
                             lastSuccess?: {
                                 /** Format: date-time */
                                 outbox: string | null;
