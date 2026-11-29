@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
+import { checkApprovalGate, decideApprovalRequest } from '../approval-rules.js';
 import { prisma } from '../db.js';
 import { createEnhancedUser } from '../enterprise-repository.js';
 import { ControlPlane } from './control-plane.js';
@@ -346,12 +347,39 @@ integration('a rejected Studio release leaves its draft intact and rollback crea
   const report = { key: 'grouped-count-status', name: 'Counts by status', entity: 'counts', columns: ['status'],
     filters: { counted: 7 }, groupBy: 'status', view: 'bar' as const };
   first.upsertReport(a, report);
+  first.upsertWorkflow(a, {
+    key: 'purchase.review', name: 'Release purchase review', version: 1, enforce: true,
+    graph: { nodes: [
+      { id: 'start', type: 'trigger', config: { event: 'purchase_order.created' } },
+      { id: 'limit', type: 'condition', config: { field: 'value', op: 'lte', amount: 100 } },
+      { id: 'review', type: 'approval', config: { role: 'ADMIN' } },
+    ] },
+  });
+  const requester = randomUUID();
+  const reviewer = randomUUID();
+  for (const id of [requester, reviewer]) {
+    await prisma.user.create({ data: {
+      id, companyId: company.id, email: `${id}@test.invexa.local`,
+      name: id, passwordHash: 'fixture', role: 'ADMIN', assignedLocations: '[]',
+    } });
+  }
+  const purchase = {
+    companyId: company.id, requestedById: requester, triggerType: 'PO_APPROVE',
+    entityType: 'PurchaseOrder', entityId: randomUUID(), value: 101, intent: ['purchase revision'],
+  };
   const reportsFor = async (role: string) => (await readStudioRuntime(second, company.id, role)).reports;
   assert.ok(!(await reportsFor('ADMIN')).some(({ key }) => key === report.key));
   second.setStockColumnLayout(b, [{ key: 'item_code', label: 'Unreleased label' }]);
   const unreleased = structuredClone(second.drafts.get(company.id));
   const winner = await commitStudioRelease(first, a, { draftRevision: studioDraftRevision(first.drafts.get(company.id))! });
   assert.deepEqual((await reportsFor('ADMIN')).find(({ key }) => key === report.key), report);
+  const pending = await checkApprovalGate(purchase);
+  assert.ok(pending.blocked);
+  const snapshot = await prisma.approvalRequest.findUniqueOrThrow({ where: { id: pending.requestId } });
+  assert.equal(snapshot.status, 'PENDING');
+  const policy = snapshot.workflowPolicy as { configVersion: number; versionId: string } | null;
+  assert.equal(policy?.configVersion, winner.version);
+  assert.equal(policy?.versionId, winner.id);
   await assert.rejects(commitStudioRelease(second, b, { draftRevision: studioDraftRevision(unreleased)! }), { code: 'STUDIO_CONFIG_CONFLICT' });
   assert.deepEqual(second.drafts.get(company.id), unreleased);
   assert.equal(second.published.get(company.id)?.id, original.id);
@@ -365,6 +393,12 @@ integration('a rejected Studio release leaves its draft intact and rollback crea
   assert.equal(restored.version, winner.version + 1);
   assert.deepEqual(restored.page, original.page);
   assert.ok(!(await reportsFor('ADMIN')).some(({ key }) => key === report.key));
+  assert.equal((await checkApprovalGate({ ...purchase, entityId: randomUUID() })).blocked, false);
+  await decideApprovalRequest(snapshot.id, reviewer, 'ADMIN', 'APPROVED', null, company.id);
+  const decided = await prisma.approvalRequest.findUniqueOrThrow({ where: { id: snapshot.id } });
+  assert.equal(decided.status, 'APPROVED');
+  assert.equal(decided.decidedById, reviewer);
+  assert.deepEqual(decided.workflowPolicy, snapshot.workflowPolicy);
   const rows = await prisma.controlPlaneConfig.findMany({ where: { companyId: company.id } });
   assert.deepEqual(rows.filter((row) => row.kind === 'published').map((row) => row.versionId), [restored.id]);
   assert.deepEqual(new Set(rows.filter((row) => row.kind === 'history').map((row) => row.versionId)), new Set([original.id, winner.id, restored.id]));
