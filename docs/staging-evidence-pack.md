@@ -122,6 +122,13 @@ npm run load:sse -- --subscribers 10 --pollers 5 --duration 60 --out summary.jso
 The load probe checks the staging marker and exact release before sending
 credentials. Requests reject redirects.
 
+For a hosted run, choose **reconnect** in **Verify hosted staging journeys**.
+The job uses the staging admin and first picker accounts already configured
+for the browser journeys. Both accounts must belong to the fixture company.
+The API and worker must report the selected release as ready. Use a separate
+run from the browser journeys so the probes do not compete for connection
+and request limits. The workflow uploads the reconnect summary.
+
 Server facts the harness is built around (`src/routes/events.ts`): heartbeat
 every 25 s, `retry: 3000`, streams capped at **5 per user** and 2000 total,
 reconnect via `Last-Event-ID` replays missed events from the durable log (or

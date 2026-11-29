@@ -2,6 +2,12 @@ name: Verify hosted staging journeys
 
 on:
   workflow_dispatch:
+    inputs:
+      suite:
+        description: Staging verification to run
+        type: choice
+        default: journeys
+        options: [journeys, reconnect]
 
 permissions:
   contents: read
@@ -12,6 +18,7 @@ concurrency:
 
 jobs:
   staging:
+    if: inputs.suite == 'journeys'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: staging
@@ -94,5 +101,48 @@ jobs:
         with:
           name: staging-journeys-${{ github.sha }}
           path: ${{ runner.temp }}/staging-summary.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  reconnect:
+    if: inputs.suite == 'reconnect'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: staging
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Verify live event delivery and durable replay
+        env:
+          API_URL: ${{ vars.E2E_API_URL }}
+          LOAD_EMAIL: ${{ secrets.E2E_EMAIL }}
+          LOAD_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+          LOAD_SECOND_EMAIL: ${{ secrets.E2E_PICKER_EMAIL }}
+          LOAD_SECOND_PASSWORD: ${{ secrets.E2E_PICKER_PASSWORD }}
+        run: |
+          set -euo pipefail
+          export E2E_EXPECTED_RELEASE="${GITHUB_SHA:0:12}"
+          node --input-type=module <<'JS'
+          import { verifyStagingReadiness, verifyStagingTarget } from './web/e2e/staging-preflight.js';
+          const { API_URL, E2E_EXPECTED_RELEASE } = process.env;
+          if (URL.parse(API_URL)?.protocol !== 'https:') throw new Error('Configure E2E_API_URL as a staging HTTPS origin.');
+          for (const name of ['LOAD_EMAIL', 'LOAD_PASSWORD', 'LOAD_SECOND_EMAIL', 'LOAD_SECOND_PASSWORD']) {
+            if (!process.env[name]?.trim()) throw new Error('Both staging test accounts must be configured.');
+          }
+          await verifyStagingTarget(API_URL, E2E_EXPECTED_RELEASE);
+          await verifyStagingReadiness(API_URL, E2E_EXPECTED_RELEASE);
+          JS
+          node api/scripts/sse-reconnect-harness.mjs --subscribers 10 --pollers 5 --duration 60 \
+            --out "$RUNNER_TEMP/staging-reconnect.json"
+      - name: Upload the reconnect summary
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: staging-reconnect-${{ github.sha }}
+          path: ${{ runner.temp }}/staging-reconnect.json
           if-no-files-found: ignore
           retention-days: 30

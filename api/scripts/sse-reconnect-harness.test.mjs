@@ -72,6 +72,14 @@ test('parseUsers reads LOAD_USERS pairs and the single-user fallback', () => {
     { email: 'b@x', password: 'p:2' },
   ]);
   assert.deepEqual(parseUsers({ LOAD_EMAIL: 'a@x', LOAD_PASSWORD: 'pw' }), [{ email: 'a@x', password: 'pw' }]);
+  assert.deepEqual(parseUsers({
+    LOAD_EMAIL: 'admin@example.test', LOAD_PASSWORD: 'first,password:1',
+    LOAD_SECOND_EMAIL: 'picker@example.test', LOAD_SECOND_PASSWORD: 'second,password:2',
+  }), [
+    { email: 'admin@example.test', password: 'first,password:1' },
+    { email: 'picker@example.test', password: 'second,password:2' },
+  ]);
+  assert.throws(() => parseUsers({ LOAD_EMAIL: 'a@x', LOAD_PASSWORD: 'pw', LOAD_SECOND_EMAIL: 'b@x' }), /second staging account/i);
   assert.deepEqual(parseUsers({}), []);
 });
 

@@ -63,6 +63,13 @@ export function parseUsers(env = process.env) {
   }
   const email = env.LOAD_EMAIL || 'admin@retail.local';
   const password = env.LOAD_PASSWORD || env.SEED_PASSWORD || '';
+  if (env.LOAD_SECOND_EMAIL || env.LOAD_SECOND_PASSWORD) {
+    if (!password || !env.LOAD_SECOND_EMAIL || !env.LOAD_SECOND_PASSWORD
+      || email.toLowerCase() === env.LOAD_SECOND_EMAIL.toLowerCase()) {
+      throw new Error('Configure a distinct second staging account with both email and password.');
+    }
+    return [{ email, password }, { email: env.LOAD_SECOND_EMAIL, password: env.LOAD_SECOND_PASSWORD }];
+  }
   return password ? [{ email, password }] : [];
 }
 
