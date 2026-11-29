@@ -10,6 +10,11 @@ name: Build Invexa Retail Windows release
 on:
   workflow_dispatch:
     inputs:
+      build_target:
+        description: API and workspace target
+        type: choice
+        default: production
+        options: [production, staging]
       require_signing:
         description: Require signed Windows packages
         type: boolean
@@ -39,6 +44,8 @@ jobs:
       run:
         shell: pwsh
     env:
+      INVEXA_BUILD_TARGET: ${{ inputs.build_target || 'production' }}
+      STAGING_ARTIFACT_SUFFIX: ${{ inputs.build_target == 'staging' && '-staging' || '' }}
       WINDOWS_CERTIFICATE_PFX_BASE64: ${{ github.event_name != 'pull_request' && secrets.WINDOWS_CERTIFICATE_PFX_BASE64 || '' }}
       WINDOWS_CERTIFICATE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.WINDOWS_CERTIFICATE_PASSWORD || '' }}
       REQUIRE_SIGNING: ${{ github.event_name == 'workflow_dispatch' && inputs.require_signing }}
@@ -73,12 +80,19 @@ jobs:
       - name: Install dependencies from the committed lockfile
         working-directory: mobile
         run: flutter pub get --enforce-lockfile
+      - name: Validate and write build target
+        working-directory: mobile
+        env:
+          INVEXA_STAGING_API_ORIGIN: ${{ vars.INVEXA_STAGING_API_ORIGIN }}
+          INVEXA_STAGING_WEB_ORIGIN: ${{ vars.INVEXA_STAGING_WEB_ORIGIN }}
+          INVEXA_STAGING_CONTROL_ORIGIN: ${{ vars.INVEXA_STAGING_CONTROL_ORIGIN }}
+        run: dart run scripts/write-build-defines.dart "$env:RUNNER_TEMP/invexa-build-defines.json"
       - name: Test
         working-directory: mobile
         run: flutter test
       - name: Build release
         working-directory: mobile
-        run: flutter build windows --release --build-name=$env:BUILD_NAME --build-number=$env:BUILD_NUMBER
+        run: flutter build windows --release --build-name=$env:BUILD_NAME --build-number=$env:BUILD_NUMBER --dart-define-from-file="$env:RUNNER_TEMP/invexa-build-defines.json"
       - name: Sign executable (when a certificate is configured)
         if: env.WINDOWS_CERTIFICATE_PFX_BASE64 != ''
         run: |
@@ -127,7 +141,7 @@ jobs:
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: InvexaRetail-Windows-${{ env.BUILD_NAME }}
+          name: InvexaRetail-Windows-${{ env.BUILD_NAME }}${{ env.STAGING_ARTIFACT_SUFFIX }}
           path: dist/*
           if-no-files-found: error
           retention-days: 30

@@ -21,6 +21,11 @@ name: Build Invexa Retail iOS release
 on:
   workflow_dispatch:
     inputs:
+      build_target:
+        description: API and workspace target
+        type: choice
+        default: production
+        options: [production, staging]
       require_signing:
         description: Require an installable signed IPA
         type: boolean
@@ -47,6 +52,8 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 60
     env:
+      INVEXA_BUILD_TARGET: ${{ inputs.build_target || 'production' }}
+      STAGING_ARTIFACT_SUFFIX: ${{ inputs.build_target == 'staging' && '-staging' || '' }}
       IOS_CERTIFICATE_P12_BASE64: ${{ github.event_name != 'pull_request' && secrets.IOS_CERTIFICATE_P12_BASE64 || '' }}
       IOS_CERTIFICATE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.IOS_CERTIFICATE_PASSWORD || '' }}
       IOS_PROVISIONING_PROFILE_BASE64: ${{ github.event_name != 'pull_request' && secrets.IOS_PROVISIONING_PROFILE_BASE64 || '' }}
@@ -78,6 +85,13 @@ jobs:
       - name: Install dependencies from the committed lockfile
         working-directory: mobile
         run: flutter pub get --enforce-lockfile
+      - name: Validate and write build target
+        working-directory: mobile
+        env:
+          INVEXA_STAGING_API_ORIGIN: ${{ vars.INVEXA_STAGING_API_ORIGIN }}
+          INVEXA_STAGING_WEB_ORIGIN: ${{ vars.INVEXA_STAGING_WEB_ORIGIN }}
+          INVEXA_STAGING_CONTROL_ORIGIN: ${{ vars.INVEXA_STAGING_CONTROL_ORIGIN }}
+        run: dart run scripts/write-build-defines.dart "$RUNNER_TEMP/invexa-build-defines.json"
       - name: Test
         working-directory: mobile
         run: flutter test
@@ -104,7 +118,7 @@ jobs:
         if: env.INVEXA_IOS_SIGN != 'true'
         working-directory: mobile
         run: |
-          flutter build ios --release --no-codesign --build-name=$BUILD_NAME --build-number=$BUILD_NUMBER
+          flutter build ios --release --no-codesign --build-name=$BUILD_NAME --build-number=$BUILD_NUMBER --dart-define-from-file="$RUNNER_TEMP/invexa-build-defines.json"
           rm -rf build/unsigned-ipa && mkdir -p build/unsigned-ipa/Payload
           cp -R build/ios/iphoneos/Runner.app build/unsigned-ipa/Payload/
           (cd build/unsigned-ipa && zip -qry "InvexaRetail-iOS-$BUILD_NAME-unsigned.ipa" Payload)
@@ -118,7 +132,7 @@ jobs:
         if: env.INVEXA_IOS_SIGN != 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: InvexaRetail-iOS-${{ env.BUILD_NAME }}-unsigned
+          name: InvexaRetail-iOS-${{ env.BUILD_NAME }}-unsigned${{ env.STAGING_ARTIFACT_SUFFIX }}
           path: |
             mobile/build/unsigned-ipa/*.ipa
             mobile/build/unsigned-ipa/release-manifest.json
@@ -172,6 +186,7 @@ jobs:
         run: |
           flutter build ipa --release \
             --build-name=$BUILD_NAME --build-number=$BUILD_NUMBER \
+            --dart-define-from-file="$RUNNER_TEMP/invexa-build-defines.json" \
             --export-options-plist="$RUNNER_TEMP/ExportOptions.plist"
       - name: Record signed artifact checksums
         if: env.INVEXA_IOS_SIGN == 'true'
@@ -182,7 +197,7 @@ jobs:
         if: env.INVEXA_IOS_SIGN == 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: InvexaRetail-iOS-${{ env.BUILD_NAME }}
+          name: InvexaRetail-iOS-${{ env.BUILD_NAME }}${{ env.STAGING_ARTIFACT_SUFFIX }}
           path: |
             mobile/build/ios/ipa/*.ipa
             mobile/build/ios/ipa/release-manifest.json

@@ -37,6 +37,13 @@ test('verifies the selected release and every downloaded artifact', async (t) =>
   const manifest = await buildReleaseManifest('android', 'release', [binary], env);
   const expected = { commit, platform: 'android', signingMode: 'release' };
   await verifyReleaseManifest(manifest, expected, [binary]);
+  const stagingManifest = await buildReleaseManifest('android', 'release', [binary], {
+    ...env, INVEXA_BUILD_TARGET: 'staging',
+  });
+  assert.equal(manifest.buildTarget, 'production');
+  assert.equal(stagingManifest.buildTarget, 'staging');
+  await verifyReleaseManifest(stagingManifest, { ...expected, buildTarget: 'staging' }, [binary]);
+  await assert.rejects(verifyReleaseManifest(stagingManifest, expected, [binary]), /build target/);
   await assert.rejects(verifyReleaseManifest(manifest, { ...expected, commit: 'b'.repeat(40) }, [binary]), /commit/);
   await assert.rejects(verifyReleaseManifest(manifest, { ...expected, signingMode: 'unsigned' }, [binary]), /signing mode/);
   await assert.rejects(verifyReleaseManifest(manifest, expected, []), /archive files/);

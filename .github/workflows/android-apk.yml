@@ -7,6 +7,12 @@ name: Build Invexa Retail Android release
 
 on:
   workflow_dispatch:
+    inputs:
+      build_target:
+        description: API and workspace target
+        type: choice
+        default: production
+        options: [production, staging]
   pull_request:
     branches: [main]
     paths:
@@ -30,6 +36,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
+      INVEXA_BUILD_TARGET: ${{ inputs.build_target || 'production' }}
+      STAGING_ARTIFACT_SUFFIX: ${{ inputs.build_target == 'staging' && '-staging' || '' }}
       INVEXA_KEYSTORE_BASE64: ${{ github.event_name != 'pull_request' && secrets.INVEXA_KEYSTORE_BASE64 || '' }}
     steps:
       - name: Checkout source
@@ -62,6 +70,13 @@ jobs:
       - name: Install dependencies from the committed lockfile
         working-directory: mobile
         run: flutter pub get --enforce-lockfile
+      - name: Validate and write build target
+        working-directory: mobile
+        env:
+          INVEXA_STAGING_API_ORIGIN: ${{ vars.INVEXA_STAGING_API_ORIGIN }}
+          INVEXA_STAGING_WEB_ORIGIN: ${{ vars.INVEXA_STAGING_WEB_ORIGIN }}
+          INVEXA_STAGING_CONTROL_ORIGIN: ${{ vars.INVEXA_STAGING_CONTROL_ORIGIN }}
+        run: dart run scripts/write-build-defines.dart "$RUNNER_TEMP/invexa-build-defines.json"
       - name: Analyze
         working-directory: mobile
         run: flutter analyze --no-fatal-infos
@@ -90,8 +105,8 @@ jobs:
           INVEXA_KEY_ALIAS: ${{ github.event_name != 'pull_request' && secrets.INVEXA_KEY_ALIAS || '' }}
           INVEXA_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.INVEXA_KEY_PASSWORD || '' }}
         run: |
-          flutter build appbundle --release --build-name=$BUILD_NAME --build-number=$BUILD_NUMBER
-          flutter build apk --release --build-name=$BUILD_NAME --build-number=$BUILD_NUMBER
+          flutter build appbundle --release --build-name=$BUILD_NAME --build-number=$BUILD_NUMBER --dart-define-from-file="$RUNNER_TEMP/invexa-build-defines.json"
+          flutter build apk --release --build-name=$BUILD_NAME --build-number=$BUILD_NUMBER --dart-define-from-file="$RUNNER_TEMP/invexa-build-defines.json"
       - name: Verify built Android packages
         run: |
           set -euo pipefail
@@ -151,7 +166,7 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
         with:
-          name: InvexaRetail-Android-${{ env.BUILD_NAME }}
+          name: InvexaRetail-Android-${{ env.BUILD_NAME }}${{ env.STAGING_ARTIFACT_SUFFIX }}
           path: |
             mobile/build/app/outputs/bundle/release/app-release.aab
             mobile/build/app/outputs/flutter-apk/app-release.apk

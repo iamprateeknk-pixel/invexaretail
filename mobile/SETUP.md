@@ -70,6 +70,22 @@ sign-in. Set `INVEXA_CONTROL_PANEL_URL` to the staging Control Panel HTTPS
 origin to enable that surface in the build. It stays unavailable when that
 define is omitted.
 
+## Staging packages in GitHub Actions
+
+Set the Actions variables `INVEXA_STAGING_API_ORIGIN` and
+`INVEXA_STAGING_WEB_ORIGIN` to the staging HTTPS origins. Set
+`INVEXA_STAGING_CONTROL_ORIGIN` if the staging Control Panel should be
+available. Run the platform's workflow manually on the candidate branch and
+choose **staging** under **API and workspace target**. The build validates the
+origins before packaging. It rejects missing required origins and known
+production hosts. The Actions artifact name ends in `-staging`, and its
+manifest records `buildTarget` as `staging`.
+
+Staging packages use the same platform application identifiers and signing
+requirements as production packages. Install them on dedicated test devices
+and keep them in internal distribution. Select a package with a
+`production` build target for public release.
+
 # Release artifact verification
 
 Android, iOS, and Windows artifact archives include `release-manifest.json`.
@@ -77,7 +93,7 @@ Extract the archive and pass the manifest, full commit from the chosen workflow
 run, platform, signing mode, and all listed files to the verifier.
 
 ```text
-node mobile/scripts/verify-release.mjs <manifest.json> <full-commit> <platform> <release-or-unsigned> <artifact> [other-artifacts]
+node mobile/scripts/verify-release.mjs <manifest.json> <full-commit> <platform> <release-or-unsigned> [--staging] <artifact> [other-artifacts]
 ```
 
 The verifier compares every file's size and SHA-256 hash and fails if an artifact

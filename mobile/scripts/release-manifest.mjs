@@ -15,6 +15,10 @@ export async function describeReleaseArtifact(path) {
 
 export async function buildReleaseManifest(platform, signingMode, paths, env = process.env) {
   const { BUILD_NAME, BUILD_NUMBER, GITHUB_SHA, FLUTTER_VERSION } = env;
+  const buildTarget = env.INVEXA_BUILD_TARGET ?? 'production';
+  if (!['production', 'staging'].includes(buildTarget)) {
+    throw new Error('Choose production or staging for the release build target.');
+  }
   if (!['android', 'ios', 'windows'].includes(platform) || !['release', 'unsigned'].includes(signingMode)) {
     throw new Error('Choose a release platform and signing mode.');
   }
@@ -32,7 +36,7 @@ export async function buildReleaseManifest(platform, signingMode, paths, env = p
     artifacts.push(await describeReleaseArtifact(path));
   }
   return { schemaVersion: 1, platform, version: `${BUILD_NAME}+${BUILD_NUMBER}`, commit: GITHUB_SHA,
-    flutterVersion: FLUTTER_VERSION, signingMode, artifacts };
+    flutterVersion: FLUTTER_VERSION, signingMode, buildTarget, artifacts };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

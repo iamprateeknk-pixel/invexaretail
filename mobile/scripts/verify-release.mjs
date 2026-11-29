@@ -3,7 +3,7 @@ import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describeReleaseArtifact } from './release-manifest.mjs';
 
-export async function verifyReleaseManifest(manifest, { commit, platform, signingMode }, archiveFiles) {
+export async function verifyReleaseManifest(manifest, { commit, platform, signingMode, buildTarget = 'production' }, archiveFiles) {
   if (!/^[a-f0-9]{40}$/.test(commit ?? '') || manifest?.commit !== commit) {
     throw new Error('The manifest must match the full Git commit from the chosen workflow run.');
   }
@@ -12,6 +12,9 @@ export async function verifyReleaseManifest(manifest, { commit, platform, signin
   }
   if (!['release', 'unsigned'].includes(signingMode) || manifest.signingMode !== signingMode) {
     throw new Error('The manifest signing mode does not match.');
+  }
+  if (!['production', 'staging'].includes(buildTarget) || (manifest.buildTarget ?? 'production') !== buildTarget) {
+    throw new Error('The manifest build target does not match.');
   }
   if (manifest.schemaVersion !== 1 || !/^\d+\.\d+\.\d+\+\d+$/.test(manifest.version ?? '')
       || !Array.isArray(manifest.artifacts) || !manifest.artifacts.length) {
@@ -47,7 +50,9 @@ export async function verifyReleaseManifest(manifest, { commit, platform, signin
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [path, commit, platform, signingMode, ...archiveFiles] = process.argv.slice(2);
+  const buildTarget = archiveFiles[0] === '--staging' ? 'staging' : 'production';
+  if (buildTarget === 'staging') archiveFiles.shift();
   const manifest = JSON.parse(await readFile(path, 'utf8'));
-  await verifyReleaseManifest(manifest, { commit, platform, signingMode }, archiveFiles);
+  await verifyReleaseManifest(manifest, { commit, platform, signingMode, buildTarget }, archiveFiles);
   console.log(`Verified ${archiveFiles.length} ${platform} artifacts for ${manifest.version} at ${commit}.`);
 }
