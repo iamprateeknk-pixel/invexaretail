@@ -17,6 +17,30 @@ const EXPECTED = {
 const rail = (page) => page.getByRole('navigation', { name: 'Primary navigation' });
 const primaryButtons = (page) => rail(page).locator('button:not(details button)');
 
+test('sign-in keeps the form usable when the API is unreachable and recovers on retry', async ({ page }) => {
+  await mockApi(page);
+  await page.route('**/api/v1/auth/login', (route) => route.abort('connectionrefused'), { times: 1 });
+  await page.goto('/');
+
+  const email = page.getByLabel('Email');
+  const password = page.getByLabel('Password');
+  const submit = page.getByRole('button', { name: 'Sign in', exact: true });
+  const account = page.getByRole('button', { name: 'Account menu' });
+  await email.fill('user@example.com');
+  await password.fill('password');
+  await submit.click();
+
+  await expect(page.getByRole('alert')).toContainText('Cannot reach the Invexa API');
+  await expect(email).toHaveValue('user@example.com');
+  await expect(password).toHaveValue('password');
+  await expect(submit).toBeEnabled();
+  await expect(account).toHaveCount(0);
+
+  await submit.click();
+  await expect(account).toBeVisible();
+  await expect.poll(() => currentSection(page)).toBe('command-center');
+});
+
 for (const [role, expected] of Object.entries(EXPECTED)) {
   test(`${role}: lands on the right page, short primary rail, everything else under More`, async ({ page }) => {
     await signIn(page, role);
