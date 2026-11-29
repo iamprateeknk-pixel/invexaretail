@@ -405,6 +405,16 @@ integration('a rejected Studio release leaves its draft intact and rollback crea
 
   const restoredSecond = await commitStudioRelease(first, a, { rollbackVersion: winner.version, targetVersionId: winner.id,
     expectedActiveVersionId: restored.id, reason: 'Return to the second release' });
+  const retried = await checkApprovalGate(purchase);
+  assert.ok(retried.blocked);
+  assert.notEqual(retried.requestId, snapshot.id, 'A decision for a previous release cannot authorize the retried command');
+  const retriedRequest = await prisma.approvalRequest.findUniqueOrThrow({ where: { id: retried.requestId } });
+  const retriedPolicy = retriedRequest.workflowPolicy as { configVersion: number; versionId: string } | null;
+  assert.equal(retriedPolicy?.versionId, restoredSecond.id);
+  assert.equal(retriedPolicy?.configVersion, restoredSecond.version);
+  assert.deepEqual(await checkApprovalGate(purchase), retried, 'A retry within the same release reuses the pending request');
+  await decideApprovalRequest(retried.requestId, reviewer, 'ADMIN', 'APPROVED', null, company.id);
+  assert.equal((await checkApprovalGate(purchase)).blocked, false);
   const history = await readStudioVersions(second, company.id);
   assert.equal(history.active?.id, restoredSecond.id);
   assert.deepEqual(history.active?.page, winner.page);

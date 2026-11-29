@@ -77,7 +77,14 @@ the same way as Import columns: edit in place, **Add**, the bin icon to remove, 
 | Reports | Dataset, columns, calculated columns, exact filters, grouping and schedules | Run a published report on demand in the Reports workspace. Company administrators can also open and export the latest scheduled result. |
 | Automations | When something happens / on a schedule, then do something | Published, enabled rules can send an in-app notification to company admins. They can also create an Exception Inbox task when task delivery is enabled. |
 | Mobile app | Per role: screens, what is kept offline, how long it may stay offline | Not yet - the phone app shows its standard screens |
-| Approvals | For transfers / adjustments / ...: approve automatically up to Rs X, above that a branch manager or admin. **Try an amount** checks it. | Not yet - live approvals use the main app's approval rules |
+| Approvals | For supported operations, send amounts above a threshold to a branch manager or administrator. **Try an amount** previews the policy. | Published workflows apply at the approval gate. A stricter company approval rule can still require review. |
+
+Pending approvals keep the workflow version under which they were created.
+Reviewers can still decide those requests after publication or rollback.
+When an operation is submitted again, the server evaluates the current
+policy. If the current version requires approval, the operation needs a
+decision for that version. Repeating the same command within that version
+reuses its request. Previous decisions remain in approval history.
 
 Each of these screens shows a yellow note while the app does not act on it yet, so nobody expects an effect.
 
