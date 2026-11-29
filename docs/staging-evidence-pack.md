@@ -132,6 +132,12 @@ and request limits. The workflow uploads the reconnect summary.
 Pull-request CI also runs a smaller probe through the disposable Compose
 stack's Nginx proxy. It checks three subscribers and one poller over 30
 seconds and uploads the result as `compose-reconnect-<sha>`.
+The first hosted run delivered and replayed the correlated event on all
+three streams, with no resets, stream errors, or failed polls across 15
+requests. The p95 timings were 526 ms for live delivery, 18 ms for reconnect
+hello, and 29 ms for polling. The short smoke ran through Nginx and recorded
+zero heartbeats. The 60-second staging probe covers that longer window.
+[Hosted Compose job and artifact](https://github.com/iamprateeknk-pixel/invexaretail/actions/runs/46294512489/job/141445481069)
 
 Server facts the harness is built around (`src/routes/events.ts`): heartbeat
 every 25 s, `retry: 3000`, streams capped at **5 per user** and 2000 total,
