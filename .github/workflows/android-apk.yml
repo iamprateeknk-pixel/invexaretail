@@ -188,6 +188,10 @@ jobs:
           assert len(header) == 16 and header != b'SQLite format 3\x00', 'Android offline store did not have an encrypted header'
           PY
           echo 'Android emulator verified the encrypted offline store.'
+          jobs="$RUNNER_TEMP/android-scheduled-jobs"
+          "$adb" -s "$serial" shell dumpsys jobscheduler > "$jobs"
+          grep -Fq "$package/androidx.work.impl.background.systemjob.SystemJobService" "$jobs"
+          echo 'Android emulator verified that WorkManager registered offline sync.'
           echo 'Android emulator installed and ran Invexa Retail for eight seconds.'
       - name: Verify Android release signatures
         if: github.event_name != 'pull_request'

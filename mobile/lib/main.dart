@@ -3,8 +3,10 @@ import 'package:flutter/services.dart';
 
 import 'app.dart';
 import 'config/env.dart';
+import 'config/platform_caps.dart';
 import 'config/theme.dart';
 import 'services/api_client.dart';
+import 'services/background_queue.dart';
 import 'services/drift_store.dart';
 import 'services/secure_store.dart';
 import 'state/session_controller.dart';
@@ -59,9 +61,14 @@ Future<void> main() async {
     ));
     return;
   }
+  final scheduledSync = PlatformCaps.hasScheduledQueueSync ? initializeBackgroundQueue() : null;
   final controller = SessionController(
     api: InvexaApi(baseUrl: apiBase),
     store: store,
+    scheduleQueue: scheduledSync == null ? null : () async {
+      await scheduledSync;
+      await scheduleBackgroundQueue();
+    },
   );
   runApp(InvexaRetailApp(controller: controller));
   await controller.restore();

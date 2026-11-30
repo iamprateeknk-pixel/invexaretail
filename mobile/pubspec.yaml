@@ -23,6 +23,7 @@ dependencies:
   printing: ^5.15.1
   url_launcher: 6.3.3
   webview_windows: ^0.4.0
+  workmanager: 0.10.10
 
 dev_dependencies:
   flutter_test:

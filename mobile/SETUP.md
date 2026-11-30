@@ -134,6 +134,12 @@ rolling it out. Treat this as a forward-only app upgrade. An older build may
 reset a store it cannot read, so keep the installed candidate and use a forward
 fix if offline storage needs recovery after rollout.
 
+Android schedules network-constrained sync with WorkManager. The worker uses
+the saved access session and the original command IDs for eligible offline
+commands. If the session has expired or the first queued item needs the
+foreground workflow, open the app to continue. Android chooses when to run
+scheduled work. Verify background replay and sign-out on a signed test build.
+
 # Release artifact verification
 
 Android, iOS, and Windows artifact archives include `release-manifest.json`.

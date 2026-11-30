@@ -14,6 +14,8 @@ class PlatformCaps {
   /// A camera barcode scanner (mobile_scanner) is available.
   static bool get hasCameraScanner => _isPhoneOs;
 
+  static bool get hasScheduledQueueSync => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
   /// The full workspace can be embedded in-app (webview_flutter).
   static bool get hasEmbeddedWebView => _isPhoneOs;
 

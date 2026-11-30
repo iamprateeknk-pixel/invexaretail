@@ -23,6 +23,7 @@ class SessionController extends ChangeNotifier {
   SessionController({
     required this.api,
     required this.store,
+    this.scheduleQueue,
   }) {
     api.onTokensUpdated = persistTokens;
     api.cachePut = (scope, path, body) => store.putReadModel(scope, path, body);
@@ -54,6 +55,7 @@ class SessionController extends ChangeNotifier {
 
   final InvexaApi api;
   final LocalStore store;
+  final Future<void> Function()? scheduleQueue;
 
   bool restoring = true;
   bool busy = false;
@@ -373,8 +375,16 @@ class SessionController extends ChangeNotifier {
     _offlineCommandVersion = null;
     api.cacheScope = null;
     api.offlinePolicy = null;
+    final revoke = api.logout();
+    var sessionCleared = false;
     try {
-      await api.logout();
+      await store.clearSession();
+      sessionCleared = true;
+    } catch (error) {
+      debugPrint('Could not clear the saved session: ${error.runtimeType}');
+    }
+    try {
+      await revoke;
     } catch (_) {}
     api.servedFromCacheAt = null;
     if (scope != null) {
@@ -399,7 +409,7 @@ class SessionController extends ChangeNotifier {
     selectedLocationId = null;
     mobileNavigation = null;
     offlineReadsUnavailable = false;
-    await store.clearSession();
+    if (!sessionCleared) await store.clearSession();
     if (notify) notifyListeners();
   }
 
@@ -434,6 +444,7 @@ class SessionController extends ChangeNotifier {
   }
 
   Future<void> _reconnectSync() async {
+    if (scheduleQueue != null && _queueReplay == null) await _loadQueues();
     await _refreshMobilePolicy();
     if (!isSignedIn) return;
     if (api.offlinePolicy != null || api.servedFromCacheAt != null) {
@@ -1030,6 +1041,8 @@ class SessionController extends ChangeNotifier {
   }
 
   void _scheduleNewQueuedWork() {
+    final schedule = scheduleQueue;
+    if (schedule != null) unawaited(schedule());
     if (_queueRetry?.isActive == true) return;
     _scheduleQueueRetry(DateTime.now().add(retryDelay(attempts: 1)));
   }
