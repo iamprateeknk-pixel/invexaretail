@@ -148,7 +148,7 @@ jobs:
           test -x "$sdkmanager"
           avdmanager="$(dirname "$sdkmanager")/avdmanager"
           test -x "$avdmanager"
-          image='system-images;android-35;google_apis;x86_64'
+          image='system-images;android-35;default;x86_64'
           adb="$sdk/platform-tools/adb"
           serial=emulator-5556
           package=com.invexaretail.invexaretail_mobile
@@ -176,6 +176,18 @@ jobs:
           "$adb" -s "$serial" shell am start -W -n "$package/.MainActivity" | tr -d '\r' | grep -Fx 'Status: ok'
           sleep 8
           "$adb" -s "$serial" shell pidof "$package"
+          # The disposable AOSP emulator allows reading the release app's test database.
+          "$adb" -s "$serial" root
+          timeout 30 "$adb" -s "$serial" wait-for-device
+          header="$RUNNER_TEMP/android-offline-store-header"
+          "$adb" -s "$serial" exec-out head -c 16 "/data/user/0/$package/files/invexa_drift.sqlite" > "$header"
+          python3 - "$header" <<'PY'
+          from pathlib import Path
+          from sys import argv
+          header = Path(argv[1]).read_bytes()
+          assert len(header) == 16 and header != b'SQLite format 3\x00', 'Android offline store did not have an encrypted header'
+          PY
+          echo 'Android emulator verified the encrypted offline store.'
           echo 'Android emulator installed and ran Invexa Retail for eight seconds.'
       - name: Verify Android release signatures
         if: github.event_name != 'pull_request'
