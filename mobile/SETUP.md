@@ -138,7 +138,9 @@ Android schedules network-constrained sync with WorkManager. The worker uses
 the saved access session and the original command IDs for eligible offline
 commands. If the session has expired or the first queued item needs the
 foreground workflow, open the app to continue. Android chooses when to run
-scheduled work. Verify background replay and sign-out on a signed test build.
+scheduled work. The hosted Android emulator verified scheduler registration
+after installing the APK. Verify background replay and sign-out on a signed
+test build. [Android WorkManager registration](https://github.com/iamprateeknk-pixel/invexaretail/actions/runs/46445897611/job/141943102378)
 
 iOS requests an OS-managed background processing task when eligible work is
 saved. It uses a device-only Keychain entry containing the access token. The
