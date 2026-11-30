@@ -70,7 +70,7 @@ Transfers, counts and fulfilled orders create staging records. Keep them as evid
 | `02-stock-check.spec.js` | stock check | `GET /stock/:locationId` rows satisfy `available = onHand − reserved`; the stocked item is findable via item search and its detail names the location |
 | `03-transfer.spec.js` | transfer from assignment to receipt | Two eligible pickers exercise the assignment fence and over-pick rejection. A short, damaged receipt and its replay reconcile source, transit, destination, and quarantine. |
 | `04-count.spec.js` | count submission and replay | At `E2E_COUNT_LOCATION`, the original count ID is returned on replay, changed quantity is rejected, and exactly one count is recorded. |
-| `05-order-fulfil.spec.js` | order fulfilment, return and refund | At `E2E_ORDER_LOCATION`, fulfilment deducts one unit, the return restores it once, and concurrent finance requests record one refund decision. The browser check opens Channel orders. |
+| `05-order-fulfil.spec.js` | signed marketplace delivery, fulfilment, return and refund | Replaying a signed delivery keeps one order and one reservation. Fulfilment deducts one unit, the return restores it once, and concurrent finance requests record one refund decision. The browser check opens Channel orders. |
 | `06-late-import.spec.js` | late import and reversal | At `E2E_IMPORT_LOCATION`, the same rows are deduplicated, one late sale posts, the invalid row is exported, and reversal restores stock without moving the sales checkpoint. |
 | `07-purchase-receipt.spec.js` | purchase receipt and putaway | At `E2E_PURCHASE_LOCATION`, required quality checks gate receipt, replay posts only once, and stock, quarantine, putaway, report, journal, and audit agree. |
 | `08-tenant-isolation.spec.js` | two companies sharing a SKU | Both companies find and adjust their own fixture. Foreign item detail and adjustments return 404, and each audit export contains only its own adjustment. |
@@ -82,7 +82,7 @@ Set `E2E_PICKER_EMAIL`, `E2E_PICKER_PASSWORD`, `E2E_SECOND_PICKER_EMAIL`, and `E
 
 Set `E2E_COUNT_LOCATION` to the dedicated staging location for the count journey. It needs a stocked lot without a pending count by the test admin. The count is retained with its original receipt.
 
-Set `E2E_ORDER_LOCATION` to a dedicated staging order fixture with a lot that has at least two available units. The order, return, and refund decision are retained. If the company requires a quality check, the test records a passing inspection on the fixture return before restocking.
+Set `E2E_MARKETPLACE_CONNECTOR_ID` to an active, dedicated Flipkart connector owned by the staging test company. Set its signing key in the staging environment secret `E2E_MARKETPLACE_SECRET`. Set `E2E_MARKETPLACE_SKU` to a dedicated item with at least two available units in a lot at `E2E_ORDER_LOCATION`. Stock this SKU only at that location so the connector consistently routes the order there. The order, return, and refund decision are retained. If the company requires a quality check, the test records a passing inspection on the fixture return before restocking.
 
 Set `E2E_IMPORT_LOCATION` to a dedicated staging store with an existing sales
 checkpoint and a lot with at least two available units. Keep the batch, row

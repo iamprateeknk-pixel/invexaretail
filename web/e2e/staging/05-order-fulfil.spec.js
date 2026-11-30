@@ -1,29 +1,29 @@
-import { randomUUID } from 'node:crypto';
-import { expect, test } from '@playwright/test';
-import { apiContext, apiLogin, guardStaging, signInViaUi } from './staging-support.js';
-
-// Golden journey 5 — order create → fulfil (audit R10).
-// Channel orders are admin-only (POST /api/v1/orders, requireAdmin). The
-// order is placed against the stocked location for one unit of the
-// stocked item, then fulfilled through the canonical posting path.
-// Read totals across lots because the allocation policy chooses the lot.
+import { createHmac, randomUUID } from 'node:crypto';
+import { expect, request, test } from '@playwright/test';
+import { API_URL, apiContext, apiLogin, guardStaging, signInViaUi } from './staging-support.js';
 
 guardStaging(test);
 
-test('reserve, fulfil, restock and refund a one-unit order without duplicate posting', async () => {
+test('replay a signed marketplace order and reconcile fulfilment, restock and refund', async () => {
   const locationId = process.env.E2E_ORDER_LOCATION;
-  test.skip(!locationId, 'Set E2E_ORDER_LOCATION to a dedicated staging order fixture.');
+  const { E2E_MARKETPLACE_CONNECTOR_ID: connectorId, E2E_MARKETPLACE_SECRET: secret, E2E_MARKETPLACE_SKU: sku } = process.env;
+  test.skip(!(locationId && connectorId && secret && sku), 'Configure the dedicated staging marketplace connector and stock fixture.');
   const { token, user } = await apiLogin();
   expect(user.role, 'staging user must be ADMIN to create channel orders').toBe('ADMIN');
   const api = await apiContext(token);
+  const publicApi = await request.newContext({ baseURL: API_URL, maxRedirects: 0 });
   try {
     const readStock = async () => {
       const response = await api.get(`/api/v1/stock/${encodeURIComponent(locationId)}`);
       expect(response.status()).toBe(200);
       return (await response.json()).items;
     };
+    const search = await api.get(`/api/v1/items/search?q=${encodeURIComponent(sku)}`);
+    expect(search.status()).toBe(200);
+    const matches = (await search.json()).items.filter((item) => item.code === sku);
+    expect(matches).toHaveLength(1);
     const initial = await readStock();
-    const stocked = initial.find((row) => Number(row.bookQuantity) >= 2 && Number(row.availableQuantity) >= 2);
+    const stocked = initial.find((row) => row.itemId === matches[0].id && Number(row.availableQuantity) >= 2);
     expect(stocked, 'The dedicated order location needs a lot with at least two available units').toBeTruthy();
     const milliUnits = (quantity) => Math.round(Number(quantity) * 1_000);
     const oneUnit = milliUnits(1);
@@ -33,19 +33,23 @@ test('reserve, fulfil, restock and refund a one-unit order without duplicate pos
     }), { onHand: 0, reserved: 0 });
     const before = totals(initial);
 
-    const create = await api.post('/api/v1/orders', {
-      data: {
-        channel: 'E2E-STAGING',
-        fulfillmentLocationId: locationId,
-        lines: [{ itemId: stocked.itemId, quantity: 1 }],
-      },
+    const eventId = `staging-${randomUUID()}`;
+    const data = JSON.stringify({ orderId: eventId, items: [{ sku, quantity: 1 }] });
+    const signature = createHmac('sha256', secret).update(data).digest('hex');
+    const delivery = () => publicApi.post(`/api/v1/webhooks/marketplaces/${encodeURIComponent(connectorId)}`, {
+      data, headers: { 'Content-Type': 'application/json', 'X-Invexa-Event-Id': eventId, 'X-Invexa-Signature': `sha256=${signature}` },
     });
+    const create = await delivery();
     const createBody = await create.json().catch(() => ({}));
     expect(create.status(), 'Create a new order').toBe(201);
     const order = createBody.order;
     expect(order?.id, 'order create returns an order id').toBeTruthy();
     expect(order.status).toBe('RESERVED');
+    expect(order.fulfillmentLocationId).toBe(locationId);
     test.info().annotations.push({ type: 'order-id', description: order.id });
+    const duplicated = await delivery();
+    expect(duplicated.status()).toBe(200);
+    expect(await duplicated.json()).toMatchObject({ duplicate: true, order: { id: order.id } });
     expect(totals(await readStock())).toEqual({ ...before, reserved: before.reserved + oneUnit });
 
     const path = `/api/v1/orders/${encodeURIComponent(order.id)}/fulfill`;
@@ -117,7 +121,7 @@ test('reserve, fulfil, restock and refund a one-unit order without duplicate pos
     ]);
 
   } finally {
-    await api.dispose();
+    await Promise.all([api.dispose(), publicApi.dispose()]);
   }
 });
 
