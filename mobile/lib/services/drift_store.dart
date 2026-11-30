@@ -110,6 +110,14 @@ class DriftStore implements LocalStore {
   }
 
   @override
+  Future<void> updateQueuedOperation(QueuedOperation item, String companyId, String userId) async {
+    if (item.userId != userId || (item is QueuedAction && item.companyId != companyId)) {
+      throw StateError('Queue payload does not match its owner');
+    }
+    _db.updateQueuedOperation(item is QueuedCount ? 'COUNT' : 'ACTION', companyId, userId, item.localId, jsonEncode(item.toJson()));
+  }
+
+  @override
   Future<void> removeQueuedOperation(String localId, {required bool isCount, required String companyId, required String userId}) async {
     _db.removeQueuedOperation(isCount ? 'COUNT' : 'ACTION', companyId, userId, localId);
   }

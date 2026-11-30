@@ -162,8 +162,6 @@ class SessionController extends ChangeNotifier {
   @visibleForTesting
   Future<void> loadQueuesForTest() => _loadQueues();
 
-  Future<void> _saveCounts() => store.saveQueuedCounts(queuedCounts, companyId, _userId);
-  Future<void> _saveActions() => store.saveQueuedActions(queuedActions, companyId, _userId);
   Future<String> _device() async => _deviceId ??= await store.deviceId();
 
   LocationRecord? get selectedLocation {
@@ -985,9 +983,9 @@ class SessionController extends ChangeNotifier {
         item.lastError = null;
         item.lastErrorCode = null;
         item.nextAttemptAt = null;
+        await store.updateQueuedOperation(item, companyId, _userId);
       }
     }
-    await _saveCounts();
     notifyListeners();
     await flushQueue();
   }
@@ -1000,9 +998,9 @@ class SessionController extends ChangeNotifier {
         item.lastError = null;
         item.lastErrorCode = null;
         item.nextAttemptAt = null;
+        await store.updateQueuedOperation(item, companyId, _userId);
       }
     }
-    await _saveActions();
     notifyListeners();
     await flushQueue();
   }
@@ -1072,8 +1070,7 @@ class SessionController extends ChangeNotifier {
       QueuedAction() => queuedActions.contains(item),
     };
 
-    Future<void> persist(QueuedOperation item) =>
-        item is QueuedCount ? _saveCounts() : _saveActions();
+    Future<void> persist(QueuedOperation item) => store.updateQueuedOperation(item, company, me);
 
     bool permitTransportUnavailable(QueuedOperation item) => switch (item) {
       QueuedCount() => item.offlineCountPermit != null && (!_verifiedPermitTransport || !_countPermitsRequired),

@@ -451,6 +451,14 @@ class NativeDatabase {
     );
   }
 
+  void updateQueuedOperation(String type, String companyId, String actorId, String localId, String payload) {
+    final owner = type == 'COUNT' ? 'company_id' : _payloadCompany;
+    _db.execute(
+      'UPDATE sync_commands SET payload_json = ? WHERE type = ? AND ($owner) = ? AND ($_payloadActor) = ? AND entity_id = ?',
+      [payload, type, companyId, actorId, localId],
+    );
+  }
+
   void _replaceQueue(String type, String entityType, String? companyId, List<String> payloads, {String? actorId}) {
     _transaction(() {
       if (actorId != null) {

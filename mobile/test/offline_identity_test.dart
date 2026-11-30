@@ -73,7 +73,11 @@ void main() {
 
       final staleView = await store.loadQueuedActions('co-a', 'alice');
       await second.appendQueuedOperation(_action('new'), 'co-a', 'alice');
+      staleView.single.status = 'conflict';
+      await store.updateQueuedOperation(staleView.single, 'co-a', 'alice');
+      expect((await second.loadQueuedActions('co-a', 'alice')).map((row) => row.status), ['conflict', 'pending']);
       await store.removeQueuedOperation(staleView.single.localId, isCount: false, companyId: 'co-a', userId: 'alice');
+      await second.updateQueuedOperation(staleView.single, 'co-a', 'alice');
       expect((await second.loadQueuedActions('co-a', 'alice')).single.localId, 'new');
       expect((await store.loadQueuedCounts('co-a', 'alice')).single.userId, 'alice');
       expect((await store.loadQueuedCounts('co-a', 'bob')).single.userId, 'bob');

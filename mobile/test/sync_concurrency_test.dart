@@ -68,6 +68,7 @@ void main() {
         if (request.method == 'POST') posts++;
         return _json({'error': 'temporary'}, 503);
       })..queuedCounts = [_count('c-1')];
+      await store.saveQueuedCounts(controller.queuedCounts, 'co-a', 'alice');
       controller.setQueueForeground(true);
       addTearDown(() => controller.setQueueForeground(false));
       await controller.flushQueue(now: DateTime.now().subtract(const Duration(minutes: 1)));

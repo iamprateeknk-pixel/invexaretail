@@ -46,6 +46,7 @@ abstract class LocalStore {
   Future<List<QueuedAction>> loadQueuedActions(String companyId, String userId);
   Future<void> saveQueuedActions(List<QueuedAction> items, String companyId, String userId);
   Future<void> appendQueuedOperation(QueuedOperation item, String companyId, String userId);
+  Future<void> updateQueuedOperation(QueuedOperation item, String companyId, String userId);
   Future<void> removeQueuedOperation(String localId, {required bool isCount, required String companyId, required String userId});
 
   /// Stamps identity-less (pre-binding) queued work with [companyId]/[userId] and removes
@@ -147,6 +148,20 @@ class MemoryStore implements LocalStore {
         (countsByIdentity[key] ??= []).add(QueuedCount.fromJson(item.toJson()));
       case QueuedAction():
         (actionsByIdentity[key] ??= []).add(QueuedAction.fromJson(item.toJson()));
+    }
+  }
+
+  @override
+  Future<void> updateQueuedOperation(QueuedOperation item, String companyId, String userId) async {
+    switch (item) {
+      case QueuedCount():
+        final queue = countsByIdentity[_key(companyId, userId)];
+        final index = queue?.indexWhere((row) => row.localId == item.localId) ?? -1;
+        if (index >= 0) queue![index] = QueuedCount.fromJson(item.toJson());
+      case QueuedAction():
+        final queue = actionsByIdentity[_key(companyId, userId)];
+        final index = queue?.indexWhere((row) => row.localId == item.localId) ?? -1;
+        if (index >= 0) queue![index] = QueuedAction.fromJson(item.toJson());
     }
   }
 

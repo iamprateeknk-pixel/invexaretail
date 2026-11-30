@@ -88,6 +88,8 @@ class SecureLocalStore implements LocalStore {
   @override
   Future<void> appendQueuedOperation(QueuedOperation item, String companyId, String userId) => delegate.appendQueuedOperation(item, companyId, userId);
   @override
+  Future<void> updateQueuedOperation(QueuedOperation item, String companyId, String userId) => delegate.updateQueuedOperation(item, companyId, userId);
+  @override
   Future<void> removeQueuedOperation(String localId, {required bool isCount, required String companyId, required String userId}) =>
       delegate.removeQueuedOperation(localId, isCount: isCount, companyId: companyId, userId: userId);
   @override
