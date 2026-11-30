@@ -125,7 +125,10 @@ yet to sync. The legacy JSON upgrade keeps the original on an import failure
 and resumes an interrupted replacement on the next launch.
 
 The app encrypts the offline SQLite store on first launch using a key held in
-platform secure storage. Verify the upgrade with queued work present before
+platform secure storage. Hosted CI verified that the installed Android APK
+and Windows development build created encrypted database files. [Android run](https://github.com/iamprateeknk-pixel/invexaretail/actions/runs/46365674512/job/141670689738) · [Windows run](https://github.com/iamprateeknk-pixel/invexaretail/actions/runs/46365674597/job/141670690612)
+
+Verify the upgrade with queued work present before
 rolling it out. Treat this as a forward-only app upgrade. An older build may
 reset a store it cannot read, so keep the installed candidate and use a forward
 fix if offline storage needs recovery after rollout.
