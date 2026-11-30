@@ -27,7 +27,7 @@ on:
         default: production
         options: [production, staging]
       require_signing:
-        description: Require an installable signed IPA
+        description: Require signing for a manual production build (staging always requires signing)
         type: boolean
         default: true
   pull_request:
@@ -60,7 +60,7 @@ jobs:
       IOS_CERTIFICATE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.IOS_CERTIFICATE_PASSWORD || '' }}
       IOS_PROVISIONING_PROFILE_BASE64: ${{ github.event_name != 'pull_request' && secrets.IOS_PROVISIONING_PROFILE_BASE64 || '' }}
       IOS_TEAM_ID: ${{ github.event_name != 'pull_request' && secrets.IOS_TEAM_ID || '' }}
-      REQUIRE_SIGNING: ${{ github.event_name == 'workflow_dispatch' && inputs.require_signing }}
+      REQUIRE_SIGNING: ${{ github.event_name == 'workflow_dispatch' && (inputs.build_target == 'staging' || inputs.require_signing) }}
     steps:
       - name: Checkout source
         uses: actions/checkout@v7

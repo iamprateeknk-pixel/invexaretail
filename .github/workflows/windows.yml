@@ -16,7 +16,7 @@ on:
         default: production
         options: [production, staging]
       require_signing:
-        description: Require signed Windows packages
+        description: Require signing for a manual production build (staging always requires signing)
         type: boolean
         default: true
   pull_request:
@@ -48,7 +48,7 @@ jobs:
       STAGING_ARTIFACT_SUFFIX: ${{ inputs.build_target == 'staging' && '-staging' || '' }}
       WINDOWS_CERTIFICATE_PFX_BASE64: ${{ github.event_name != 'pull_request' && secrets.WINDOWS_CERTIFICATE_PFX_BASE64 || '' }}
       WINDOWS_CERTIFICATE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.WINDOWS_CERTIFICATE_PASSWORD || '' }}
-      REQUIRE_SIGNING: ${{ github.event_name == 'workflow_dispatch' && inputs.require_signing }}
+      REQUIRE_SIGNING: ${{ github.event_name == 'workflow_dispatch' && (inputs.build_target == 'staging' || inputs.require_signing) }}
     steps:
       - name: Check Windows signing configuration
         run: |

@@ -81,9 +81,10 @@ origins before packaging. It rejects missing required origins and known
 production hosts. The Actions artifact name ends in `-staging`, and its
 manifest records `buildTarget` as `staging`.
 
-Staging packages use the same platform application identifiers and signing
-requirements as production packages. Install them on dedicated test devices
-and keep them in internal distribution. Select a package with a
+Staging packages use the same platform application identifiers as production
+packages. All three manual staging builds require signing credentials.
+Install them on dedicated test devices and keep them in internal distribution.
+Select a package with a
 `production` build target for public release.
 
 ## Signed staging device acceptance
