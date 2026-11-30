@@ -27,15 +27,64 @@ QueuedCount _count(String id) => QueuedCount(
       createdAt: '2026-11-27T00:00:00Z',
     );
 
-SessionController _controller(LocalStore store, Future<http.Response> Function(http.Request) handler) {
-  final controller = SessionController(api: InvexaApi(baseUrl: 'http://api.test', httpClient: MockClient(handler)), store: store)
+SessionController _controller(LocalStore store, Future<http.Response> Function(http.Request) handler, {bool scheduled = false}) {
+  final controller = SessionController(
+    api: InvexaApi(baseUrl: 'http://api.test', httpClient: MockClient(handler)),
+    store: store,
+    scheduleQueue: scheduled ? () async {} : null,
+  )
     ..restoring = false
     ..user = alice;
   controller.api.token = 'jwt';
   return controller;
 }
 
+class _PausedQueueRead extends MemoryStore {
+  final started = Completer<void>();
+  final resume = Completer<void>();
+
+  @override
+  Future<List<QueuedCount>> loadQueuedCounts(String companyId, String userId) async {
+    final rows = await super.loadQueuedCounts(companyId, userId);
+    if (!started.isCompleted) {
+      started.complete();
+      await resume.future;
+    }
+    return rows;
+  }
+}
+
 void main() {
+  test('foreground skips work removed by the previous background replay', () async {
+    final store = MemoryStore();
+    final item = _count('already-sent');
+    await store.saveQueuedCounts([item], 'co-a', 'alice');
+    final controller = _controller(store, (_) async {
+      fail('The foreground must not send a command already removed from the queue');
+    }, scheduled: true)..queuedCounts = [item];
+    await store.removeQueuedOperation(item.localId, isCount: true, companyId: 'co-a', userId: 'alice');
+
+    await controller.flushQueue();
+    expect(controller.queuedCounts, isEmpty);
+  });
+
+  test('a queue reload cannot overwrite an operation captured while reading', () async {
+    final store = _PausedQueueRead();
+    final item = _count('existing');
+    await store.saveQueuedCounts([item], 'co-a', 'alice');
+    final controller = _controller(store, (_) async {
+      fail('Replay must defer after the queue changes during its reload');
+    }, scheduled: true)..queuedCounts = [item];
+    final replay = controller.flushQueue();
+    await store.started.future;
+    await controller.enqueueCount(itemId: 'new-item', locationId: 'loc-1', physicalQuantity: 2);
+    store.resume.complete();
+    await replay;
+
+    expect(controller.queuedCounts.map((row) => row.itemId), ['item-existing', 'new-item']);
+    expect((await store.loadQueuedCounts('co-a', 'alice')).map((row) => row.itemId), ['item-existing', 'new-item']);
+  });
+
   test('foreground replay retries after backoff without sending the next count out of order', () async {
     final sent = <String>[];
     final completed = Completer<void>();

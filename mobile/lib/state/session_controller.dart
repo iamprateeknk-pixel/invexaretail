@@ -80,6 +80,7 @@ class SessionController extends ChangeNotifier {
   ({int generation, Future<void> completion})? _queueReplay;
   Timer? _queueRetry;
   bool _queueForeground = false;
+  int _queueVersion = 0;
   List<Map<String, dynamic>> putawayTasks = [];
   String? selectedLocationId;
   /// Published screens for this role. Null uses the built-in role home when
@@ -152,11 +153,12 @@ class SessionController extends ChangeNotifier {
   /// user or company on this phone is neither shown nor replayed.
   Future<void> _loadQueues() async {
     final generation = api.sessionGeneration;
+    final version = _queueVersion;
     final company = companyId;
     final actor = _userId;
     final storedCounts = await store.loadQueuedCounts(company, actor);
     final storedActions = await store.loadQueuedActions(company, actor);
-    if (generation != api.sessionGeneration) return;
+    if (generation != api.sessionGeneration || version != _queueVersion) return;
     queuedCounts = storedCounts;
     queuedActions = storedActions;
   }
@@ -444,7 +446,6 @@ class SessionController extends ChangeNotifier {
   }
 
   Future<void> _reconnectSync() async {
-    if (scheduleQueue != null && _queueReplay == null) await _loadQueues();
     await _refreshMobilePolicy();
     if (!isSignedIn) return;
     if (api.offlinePolicy != null || api.servedFromCacheAt != null) {
@@ -750,6 +751,7 @@ class SessionController extends ChangeNotifier {
     );
     await store.appendQueuedOperation(item, item.companyId, item.userId);
     if (generation == api.sessionGeneration) {
+      _queueVersion += 1;
       queuedActions = [...queuedActions, item];
       if (!requiresRescan) _scheduleNewQueuedWork();
       notice = requiresRescan
@@ -960,6 +962,7 @@ class SessionController extends ChangeNotifier {
     );
     await store.appendQueuedOperation(item, company, item.userId);
     if (generation == api.sessionGeneration) {
+      _queueVersion += 1;
       queuedCounts = [...queuedCounts, item];
       if (!requiresRecount) _scheduleNewQueuedWork();
       notifyListeners();
@@ -971,6 +974,7 @@ class SessionController extends ChangeNotifier {
     final generation = api.sessionGeneration;
     await store.removeQueuedOperation(localId, isCount: true, companyId: companyId, userId: _userId);
     if (generation != api.sessionGeneration) return;
+    _queueVersion += 1;
     queuedCounts = queuedCounts.where((item) => item.localId != localId).toList();
     notifyListeners();
   }
@@ -979,6 +983,7 @@ class SessionController extends ChangeNotifier {
     final generation = api.sessionGeneration;
     await store.removeQueuedOperation(localId, isCount: false, companyId: companyId, userId: _userId);
     if (generation != api.sessionGeneration) return;
+    _queueVersion += 1;
     queuedActions = queuedActions.where((item) => item.localId != localId).toList();
     notifyListeners();
   }
@@ -990,6 +995,7 @@ class SessionController extends ChangeNotifier {
     for (final item in queuedCounts) {
       if (item.localId == localId) {
         if (item.requiresRecount) return;
+        _queueVersion += 1;
         item.status = 'pending';
         item.lastError = null;
         item.lastErrorCode = null;
@@ -1005,6 +1011,7 @@ class SessionController extends ChangeNotifier {
     for (final item in queuedActions) {
       if (item.localId == localId) {
         if (item.requiresRescan) return;
+        _queueVersion += 1;
         item.status = 'pending';
         item.lastError = null;
         item.lastErrorCode = null;
@@ -1069,6 +1076,14 @@ class SessionController extends ChangeNotifier {
       return;
     }
     try {
+      if (scheduleQueue != null && active()) {
+        final version = _queueVersion;
+        await _loadQueues();
+        if (version != _queueVersion) {
+          if (active()) _scheduleQueueRetry(DateTime.now().add(const Duration(seconds: 1)));
+          return;
+        }
+      }
       if (active()) await _replayUnderLease(lease, clock: clock, active: active, random: random);
     } finally {
       await lease.release();
