@@ -2,6 +2,7 @@
 // route scanning to a keyboard-wedge field and lay out for a wide window.
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -38,7 +39,6 @@ void main() {
   });
 
   testWidgets('on Windows a scan opens a focused field; a USB scanner\'s code + Enter is returned', (tester) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     String? scanned;
     await tester.pumpWidget(MaterialApp(
       home: Builder(
@@ -53,14 +53,17 @@ void main() {
 
     expect(find.byType(KeyboardScanScreen), findsOneWidget);
     final field = find.byKey(const ValueKey('keyboard-scan-field'));
-    expect(tester.widget<TextField>(field).autofocus, isTrue, reason: 'the first scan must land without a click');
+    final input = find.descendant(of: field, matching: find.byType(EditableText));
+    expect(tester.widget<EditableText>(input).focusNode.hasFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.byType(KeyboardScanScreen), findsOneWidget);
 
     await tester.enterText(field, '  8901234567890  ');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     expect(scanned, '8901234567890');
-    debugDefaultTargetPlatformOverride = null;
-  });
+  }, variant: const TargetPlatformVariant({TargetPlatform.windows}));
 
   testWidgets('a wide window uses a side rail; a phone keeps the bottom bar', (tester) async {
     tester.view.devicePixelRatio = 1;

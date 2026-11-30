@@ -110,7 +110,9 @@ hash, app build, and API release alongside each result.
    Confirm Sync Center exposes the rejection and that stock stays unchanged.
 5. On Android and iOS, test camera permission denial and recovery. On Windows,
    test manual entry with the keyboard and the workspace in WebView2.
-6. On Windows, scan an item with the USB scanner, print its label, and scan
+6. On Windows, configure the USB scanner to append Enter. Open the scan
+   screen and confirm the first scan submits without clicking the field.
+   Print the item's label and scan
    the printed barcode back into lookup. Repeat with the printer unavailable
    and confirm the same label can be retried after reconnecting the printer.
 
