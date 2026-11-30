@@ -119,6 +119,11 @@ hash, app build, and API release alongside each result.
 Record each case as passed, failed, or pending in the release evidence.
 Keep test credentials and customer data out of screenshots and logs.
 
+If the offline store fails to open after an update, restart once and contact
+support if the error remains. Clearing app data can remove commands that have
+yet to sync. The legacy JSON upgrade keeps the original on an import failure
+and resumes an interrupted replacement on the next launch.
+
 # Release artifact verification
 
 Android, iOS, and Windows artifact archives include `release-manifest.json`.

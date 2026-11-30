@@ -36,9 +36,28 @@ Future<void> main() async {
     return;
   }
 
+  late final SecureLocalStore store;
+  try {
+    store = await _openStore(apiBase);
+  } catch (_) {
+    runApp(MaterialApp(
+      home: Scaffold(
+        appBar: AppBar(title: const Text('Invexa Retail')),
+        body: const Center(child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'The offline store could not be opened. Restart the app to retry. '
+            'If this continues, contact support before clearing app data.',
+            textAlign: TextAlign.center,
+          ),
+        )),
+      ),
+    ));
+    return;
+  }
   final controller = SessionController(
     api: InvexaApi(baseUrl: apiBase),
-    store: await _openStore(apiBase),
+    store: store,
   );
   runApp(InvexaRetailApp(controller: controller));
   await controller.restore();

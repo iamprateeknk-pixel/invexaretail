@@ -137,24 +137,45 @@ class NativeDatabase {
     return db;
   }
 
-  /// Opens (creating if needed) a SQLite file. A file left by the earlier JSON
-  /// "sqlite" layer is migrated in place: queued counts/actions are kept, and
-  /// everything else (plaintext sessions, sealed envelopes that can no longer be
-  /// opened) is discarded, then the legacy file is deleted.
+  /// Opens a SQLite file, upgrading the former JSON store only after its queue
+  /// has been imported successfully into a separate database.
   factory NativeDatabase.file(File file) {
     file.parent.createSync(recursive: true);
+    final source = File('${file.path}.legacy-upgrade');
+    // Recover an interruption between moving the original and installing SQLite.
+    if (source.existsSync() && !file.existsSync()) source.renameSync(file.path);
     final legacy = _readLegacyJson(file);
-    if (legacy != null) file.deleteSync();
+    if (legacy != null) _upgradeLegacy(file, source, legacy);
     final db = NativeDatabase._(sqlite.sqlite3.open(file.path), file: file);
     try {
       db._db.execute('PRAGMA journal_mode = WAL');
       db._migrate();
-      if (legacy != null) db._importLegacy(legacy);
+      if (source.existsSync()) source.deleteSync();
     } catch (_) {
       db.close(); // never leak the file handle when a migration/open is refused
       rethrow;
     }
     return db;
+  }
+
+  static void _upgradeLegacy(File file, File source, Map<String, dynamic> legacy) {
+    final scratch = file.parent.createTempSync('.offline-upgrade-');
+    final candidate = File(p.join(scratch.path, 'queue.sqlite'));
+    try {
+      final db = NativeDatabase._(sqlite.sqlite3.open(candidate.path), file: candidate);
+      try {
+        db._migrate();
+        db._importLegacy(legacy);
+      } finally {
+        db.close();
+      }
+      if (source.existsSync()) throw StateError('An offline store upgrade is already pending');
+      file.renameSync(source.path);
+      candidate.renameSync(file.path);
+    } finally {
+      // This directory is generated beside the original solely for the new database.
+      scratch.deleteSync(recursive: true);
+    }
   }
 
   static Future<NativeDatabase> openApp({String? scope}) async {
@@ -201,33 +222,41 @@ class NativeDatabase {
 
   static Map<String, dynamic>? _readLegacyJson(File file) {
     if (!file.existsSync() || file.lengthSync() == 0) return null;
-    final head = file.openSync()..setPositionSync(0);
-    final bytes = head.readSync(16);
-    head.closeSync();
-    if (utf8.decode(bytes, allowMalformed: true).startsWith('SQLite format 3')) return null;
+    final head = file.openSync();
     try {
-      final decoded = jsonDecode(file.readAsStringSync());
-      return decoded is Map<String, dynamic> ? decoded : <String, dynamic>{};
-    } catch (_) {
-      return <String, dynamic>{}; // unreadable legacy file: start empty.
+      if (utf8.decode(head.readSync(16), allowMalformed: true) == 'SQLite format 3\u0000') return null;
+    } finally {
+      head.closeSync();
     }
+    final decoded = jsonDecode(file.readAsStringSync());
+    if (decoded is! Map<String, dynamic> || decoded['tables'] is! Map) {
+      throw const FormatException('Unrecognized offline store format');
+    }
+    return decoded;
   }
 
   void _importLegacy(Map<String, dynamic> legacy) {
-    final tables = legacy['tables'];
-    if (tables is! Map) return;
+    final tables = legacy['tables'] as Map;
     final countsByCompany = <String, List<String>>{};
-    final counts = tables['queued_counts'];
-    if (counts is List) {
-      for (final row in counts.whereType<Map>()) {
-        final company = row['company_id']?.toString() ?? '';
-        (countsByCompany[company] ??= []).add(row['payload_json'].toString());
-      }
+    for (final row in _legacyQueueRows(tables['queued_counts'])) {
+      final company = row['company_id'];
+      if (company is! String || company.isEmpty) throw const FormatException('Invalid legacy count owner');
+      (countsByCompany[company] ??= []).add(row['payload_json'] as String);
     }
     countsByCompany.forEach(replaceCounts);
-    final actions = tables['queued_actions'];
-    if (actions is List) {
-      replaceActions([for (final row in actions.whereType<Map>()) row['payload_json'].toString()]);
+    replaceActions([for (final row in _legacyQueueRows(tables['queued_actions'])) row['payload_json'] as String]);
+  }
+
+  static Iterable<Map> _legacyQueueRows(Object? rows) sync* {
+    if (rows == null) return;
+    if (rows is! List) throw const FormatException('Invalid legacy queue');
+    for (final row in rows) {
+      if (row is! Map) throw const FormatException('Invalid legacy queue row');
+      final payload = row['payload_json'];
+      if (payload is! String || jsonDecode(payload) is! Map) {
+        throw const FormatException('Invalid legacy queue payload');
+      }
+      yield row;
     }
   }
 

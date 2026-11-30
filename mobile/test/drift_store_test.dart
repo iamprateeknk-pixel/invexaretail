@@ -120,12 +120,47 @@ void main() {
     expect(utf8.decode(bytes, allowMalformed: true).contains('LEAKED'), isFalse, reason: 'legacy plaintext tokens must not survive');
   });
 
-  test('a corrupt legacy file opens as an empty database instead of crashing the app', () async {
+  test('a corrupt legacy file is refused without replacing the source bytes', () {
     final file = _tempFile('corrupt');
     file.writeAsStringSync('{ not json at all');
-    final store = DriftStore.native(NativeDatabase.file(file));
-    expect(await store.loadQueuedCounts('c1', 'u1'), isEmpty);
-    store.close();
+    expect(() => NativeDatabase.file(file), throwsFormatException);
+    expect(file.readAsStringSync(), '{ not json at all');
+  });
+
+  test('a failed legacy queue import preserves all original rows for retry', () {
+    final file = _tempFile('failed-import');
+    final source = jsonEncode({
+      'schema': 'drift_native_v1',
+      'tables': {
+        'queued_counts': [
+          {'company_id': 'c1', 'payload_json': jsonEncode(_count('first').toJson())},
+        ],
+        'queued_actions': [
+          {'payload_json': 'invalid payload'},
+        ],
+      },
+    });
+    file.writeAsStringSync(source);
+    expect(() => NativeDatabase.file(file), throwsFormatException);
+    expect(file.readAsStringSync(), source);
+  });
+
+  test('an interrupted replacement resumes from the saved legacy store', () {
+    final file = _tempFile('interrupted-upgrade');
+    final source = File('${file.path}.legacy-upgrade');
+    final command = jsonEncode(_count('saved').toJson());
+    source.writeAsStringSync(jsonEncode({
+      'tables': {
+        'queued_counts': [
+          {'company_id': 'c1', 'payload_json': command},
+        ],
+      },
+    }));
+
+    final database = NativeDatabase.file(file);
+    expect(database.loadCounts('c1'), [command]);
+    expect(source.existsSync(), isFalse);
+    database.close();
   });
 
   test('v3 queues are moved into the single sync_commands outbox, in order, without loss', () async {
