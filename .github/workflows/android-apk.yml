@@ -137,6 +137,38 @@ jobs:
           verify_manifest_value '/manifest/@package' 'com.invexaretail.invexaretail_mobile'
           verify_manifest_value '/manifest/@android:versionName' "$BUILD_NAME"
           verify_manifest_value '/manifest/@android:versionCode' "$BUILD_NUMBER"
+      - name: Install and launch the verified APK on an Android emulator
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 12
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK path is required}}"
+          image='system-images;android-35;google_apis;x86_64'
+          adb="$sdk/platform-tools/adb"
+          serial=emulator-5556
+          package=com.invexaretail.invexaretail_mobile
+          log="$RUNNER_TEMP/invexa-android-emulator.log"
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          sdkmanager --install "$image"
+          printf 'no\n' | avdmanager create avd --name invexa-ci --package "$image"
+          "$sdk/emulator/emulator" -avd invexa-ci -port 5556 -no-window -no-audio -no-boot-anim \
+            -no-snapshot -gpu swiftshader >"$log" 2>&1 &
+          trap '"$adb" -s "$serial" emu kill >/dev/null 2>&1 || true; tail -40 "$log"' EXIT
+          timeout 180 "$adb" -s "$serial" wait-for-device
+          for attempt in {1..90}; do
+            if [[ $("$adb" -s "$serial" shell getprop sys.boot_completed | tr -d '\r') == 1 ]]; then break; fi
+            if [ "$attempt" -eq 90 ]; then echo 'Android emulator did not finish booting.' >&2; exit 1; fi
+            sleep 2
+          done
+          "$adb" -s "$serial" shell cmd connectivity airplane-mode enable
+          "$adb" -s "$serial" shell svc wifi disable
+          "$adb" -s "$serial" install mobile/build/app/outputs/flutter-apk/app-release.apk
+          "$adb" -s "$serial" shell am start -W -n "$package/.MainActivity" | tr -d '\r' | grep -Fx 'Status: ok'
+          sleep 8
+          "$adb" -s "$serial" shell pidof "$package"
+          echo 'Android emulator installed and ran Invexa Retail for eight seconds.'
       - name: Verify Android release signatures
         if: github.event_name != 'pull_request'
         env:
