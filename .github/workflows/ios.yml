@@ -46,6 +46,8 @@ permissions:
 
 env:
   FLUTTER_VERSION: "3.47.2"
+  # workmanager_apple builds against BackgroundTasks APIs from the iOS 26 SDK.
+  DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
 
 jobs:
   ios:
@@ -62,6 +64,12 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@v7
+      - name: Verify Xcode and iOS SDK
+        run: |
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          [[ "$sdk" == 26.* ]]
+          echo "iOS SDK $sdk"
       - name: Set up Node for release metadata
         uses: actions/setup-node@v7
         with:
