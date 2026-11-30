@@ -440,6 +440,17 @@ class NativeDatabase {
   static const _payloadActor = "CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '\$.userId') END";
   static const _payloadCompany = "CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '\$.companyId') END";
 
+  static String queueCommandId(String type, String companyId, String actorId, String localId) =>
+      'QUEUE:${jsonEncode([type, companyId, actorId, localId])}';
+
+  void removeQueuedOperation(String type, String companyId, String actorId, String localId) {
+    final owner = type == 'COUNT' ? 'company_id' : _payloadCompany;
+    _db.execute(
+      'DELETE FROM sync_commands WHERE type = ? AND ($owner) = ? AND ($_payloadActor) = ? AND entity_id = ?',
+      [type, companyId, actorId, localId],
+    );
+  }
+
   void _replaceQueue(String type, String entityType, String? companyId, List<String> payloads, {String? actorId}) {
     _transaction(() {
       if (actorId != null) {
@@ -459,7 +470,7 @@ class NativeDatabase {
         if (actorId != null && (actor != actorId || owner != companyId)) {
           throw StateError('Queue payload does not match its owner');
         }
-        final commandId = 'QUEUE:${jsonEncode([type, owner, actor, localId])}';
+        final commandId = queueCommandId(type, owner, actor, localId);
         _db.execute(
           'INSERT INTO sync_commands (command_id, company_id, actor_id, type, entity_type, entity_id, base_version, occurred_at, payload_json, created_seq) '
           'VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)',

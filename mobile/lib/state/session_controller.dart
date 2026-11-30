@@ -722,28 +722,26 @@ class SessionController extends ChangeNotifier {
     final deviceId = await _device();
     if (generation != api.sessionGeneration || !isSignedIn) return false;
     final localId = newRequestId();
-    queuedActions = [
-      ...queuedActions,
-      QueuedAction(
-        localId: localId,
-        // The idempotency key was made when the person acted; reuse it so a replay after a crash
-        // or restart is recognised by the server (X-Mutation-Id).
-        mutationId: mutationId ?? localId,
-        companyId: companyId,
-        userId: _userId,
-        deviceId: deviceId,
-        type: type,
-        method: method,
-        path: path,
-        body: Map.of(body),
-        status: requiresRescan ? 'rejected' : 'pending',
-        lastErrorCode: requiresRescan ? 'LOCAL_OFFLINE_WAREHOUSE_UNAVAILABLE' : null,
-        lastError: requiresRescan ? 'Offline permission or a current task revision was unavailable.' : null,
-        createdAt: DateTime.now().toIso8601String(),
-      ),
-    ];
-    await _saveActions();
+    final item = QueuedAction(
+      localId: localId,
+      // The idempotency key was made when the person acted; reuse it so a replay after a crash
+      // or restart is recognised by the server (X-Mutation-Id).
+      mutationId: mutationId ?? localId,
+      companyId: companyId,
+      userId: _userId,
+      deviceId: deviceId,
+      type: type,
+      method: method,
+      path: path,
+      body: Map.of(body),
+      status: requiresRescan ? 'rejected' : 'pending',
+      lastErrorCode: requiresRescan ? 'LOCAL_OFFLINE_WAREHOUSE_UNAVAILABLE' : null,
+      lastError: requiresRescan ? 'Offline permission or a current task revision was unavailable.' : null,
+      createdAt: DateTime.now().toIso8601String(),
+    );
+    await store.appendQueuedOperation(item, item.companyId, item.userId);
     if (generation == api.sessionGeneration) {
+      queuedActions = [...queuedActions, item];
       if (!requiresRescan) _scheduleNewQueuedWork();
       notice = requiresRescan
           ? 'Action saved in Sync Center. Reconnect and refresh the task before trying again.'
@@ -933,28 +931,27 @@ class SessionController extends ChangeNotifier {
     final deviceId = await _device();
     if (generation != api.sessionGeneration || !isSignedIn) return false;
     final localId = newRequestId();
-    queuedCounts = [
-      ...queuedCounts,
-      QueuedCount(
-        localId: localId,
-        userId: _userId,
-        deviceId: deviceId,
-        requestId: requestId ?? localId,
-        stockRevision: stockRevision,
-        offlineCountPermit: offlineCountPermit,
-        status: requiresRecount ? 'rejected' : 'pending',
-        lastErrorCode: requiresRecount ? 'LOCAL_OFFLINE_COUNT_UNAVAILABLE' : null,
-        lastError: requiresRecount ? 'Offline count permission or a current task revision was unavailable.' : null,
-        itemId: itemId,
-        locationId: locationId,
-        physicalQuantity: physicalQuantity,
-        lotNo: lotNo,
-        mode: mode,
-        createdAt: DateTime.now().toIso8601String(),
-      ),
-    ];
-    await _saveCounts();
+    final company = companyId;
+    final item = QueuedCount(
+      localId: localId,
+      userId: _userId,
+      deviceId: deviceId,
+      requestId: requestId ?? localId,
+      stockRevision: stockRevision,
+      offlineCountPermit: offlineCountPermit,
+      status: requiresRecount ? 'rejected' : 'pending',
+      lastErrorCode: requiresRecount ? 'LOCAL_OFFLINE_COUNT_UNAVAILABLE' : null,
+      lastError: requiresRecount ? 'Offline count permission or a current task revision was unavailable.' : null,
+      itemId: itemId,
+      locationId: locationId,
+      physicalQuantity: physicalQuantity,
+      lotNo: lotNo,
+      mode: mode,
+      createdAt: DateTime.now().toIso8601String(),
+    );
+    await store.appendQueuedOperation(item, company, item.userId);
     if (generation == api.sessionGeneration) {
+      queuedCounts = [...queuedCounts, item];
       if (!requiresRecount) _scheduleNewQueuedWork();
       notifyListeners();
     }
@@ -962,14 +959,18 @@ class SessionController extends ChangeNotifier {
   }
 
   Future<void> dismissQueued(String localId) async {
+    final generation = api.sessionGeneration;
+    await store.removeQueuedOperation(localId, isCount: true, companyId: companyId, userId: _userId);
+    if (generation != api.sessionGeneration) return;
     queuedCounts = queuedCounts.where((item) => item.localId != localId).toList();
-    await _saveCounts();
     notifyListeners();
   }
 
   Future<void> dismissQueuedAction(String localId) async {
+    final generation = api.sessionGeneration;
+    await store.removeQueuedOperation(localId, isCount: false, companyId: companyId, userId: _userId);
+    if (generation != api.sessionGeneration) return;
     queuedActions = queuedActions.where((item) => item.localId != localId).toList();
-    await _saveActions();
     notifyListeners();
   }
 
@@ -1139,13 +1140,14 @@ class SessionController extends ChangeNotifier {
         continue;
       }
       if (!active()) return;
+      await store.removeQueuedOperation(item.localId, isCount: item is QueuedCount, companyId: company, userId: me);
+      if (!active()) return;
       switch (item) {
         case QueuedCount():
           queuedCounts = queuedCounts.where((queued) => !identical(queued, item)).toList();
         case QueuedAction():
           queuedActions = queuedActions.where((queued) => !identical(queued, item)).toList();
       }
-      await persist(item);
       sent += 1;
     }
     if (!active()) return;

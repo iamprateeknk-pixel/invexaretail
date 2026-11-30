@@ -70,10 +70,15 @@ void main() {
       expect((await store.loadQueuedActions('co-a', 'alice')).single.userId, 'alice');
       expect((await store.loadQueuedActions('co-a', 'bob')).single.userId, 'bob');
       expect((await store.loadQueuedActions('co-b', 'alice')).single.companyId, 'co-b');
+
+      final staleView = await store.loadQueuedActions('co-a', 'alice');
+      await second.appendQueuedOperation(_action('new'), 'co-a', 'alice');
+      await store.removeQueuedOperation(staleView.single.localId, isCount: false, companyId: 'co-a', userId: 'alice');
+      expect((await second.loadQueuedActions('co-a', 'alice')).single.localId, 'new');
       expect((await store.loadQueuedCounts('co-a', 'alice')).single.userId, 'alice');
       expect((await store.loadQueuedCounts('co-a', 'bob')).single.userId, 'bob');
       await expectLater(store.saveQueuedActions([_action('wrong', user: 'bob')], 'co-a', 'alice'), throwsStateError);
-      expect((await second.loadQueuedActions('co-a', 'alice')).single.localId, 'same');
+      expect((await second.loadQueuedActions('co-a', 'alice')).single.localId, 'new');
       await second.saveQueuedActions([], 'co-a', 'bob');
       expect(await store.loadQueuedActions('co-a', 'bob'), isEmpty);
       expect((await store.loadQueuedActions('co-a', 'alice')).single.userId, 'alice');

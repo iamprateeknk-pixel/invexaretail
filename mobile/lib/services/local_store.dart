@@ -45,6 +45,8 @@ abstract class LocalStore {
   Future<void> saveQueuedCounts(List<QueuedCount> items, String companyId, String userId);
   Future<List<QueuedAction>> loadQueuedActions(String companyId, String userId);
   Future<void> saveQueuedActions(List<QueuedAction> items, String companyId, String userId);
+  Future<void> appendQueuedOperation(QueuedOperation item, String companyId, String userId);
+  Future<void> removeQueuedOperation(String localId, {required bool isCount, required String companyId, required String userId});
 
   /// Stamps identity-less (pre-binding) queued work with [companyId]/[userId] and removes
   /// the legacy copies. Call only with the identity of a restored, persisted session.
@@ -135,6 +137,24 @@ class MemoryStore implements LocalStore {
   @override
   Future<void> saveQueuedActions(List<QueuedAction> items, String companyId, String userId) async {
     actionsByIdentity[_key(companyId, userId)] = items.map((item) => QueuedAction.fromJson(item.toJson())).toList();
+  }
+
+  @override
+  Future<void> appendQueuedOperation(QueuedOperation item, String companyId, String userId) async {
+    final key = _key(companyId, userId);
+    switch (item) {
+      case QueuedCount():
+        (countsByIdentity[key] ??= []).add(QueuedCount.fromJson(item.toJson()));
+      case QueuedAction():
+        (actionsByIdentity[key] ??= []).add(QueuedAction.fromJson(item.toJson()));
+    }
+  }
+
+  @override
+  Future<void> removeQueuedOperation(String localId, {required bool isCount, required String companyId, required String userId}) async {
+    final key = _key(companyId, userId);
+    final queue = isCount ? countsByIdentity[key] : actionsByIdentity[key];
+    queue?.removeWhere((item) => item.localId == localId);
   }
 
   @override

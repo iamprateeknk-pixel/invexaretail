@@ -89,6 +89,32 @@ class DriftStore implements LocalStore {
   }
 
   @override
+  Future<void> appendQueuedOperation(QueuedOperation item, String companyId, String userId) async {
+    if (item.userId != userId || (item is QueuedAction && item.companyId != companyId)) {
+      throw StateError('Queue payload does not match its owner');
+    }
+    final isCount = item is QueuedCount;
+    final type = isCount ? 'COUNT' : 'ACTION';
+    final inserted = _db.enqueueCommand(SyncCommandRow(
+      commandId: NativeDatabase.queueCommandId(type, companyId, userId, item.localId),
+      companyId: companyId,
+      actorId: userId,
+      type: type,
+      entityType: isCount ? 'count' : 'action',
+      entityId: item.localId,
+      baseVersion: 0,
+      occurredAt: item.createdAt,
+      payload: item.toJson(),
+    ));
+    if (!inserted) throw StateError('This offline operation is already saved');
+  }
+
+  @override
+  Future<void> removeQueuedOperation(String localId, {required bool isCount, required String companyId, required String userId}) async {
+    _db.removeQueuedOperation(isCount ? 'COUNT' : 'ACTION', companyId, userId, localId);
+  }
+
+  @override
   Future<void> adoptLegacyQueues(String companyId, String userId) async {
     final deviceId = await this.deviceId();
     _db.adoptLegacyQueues(

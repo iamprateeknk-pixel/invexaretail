@@ -575,6 +575,8 @@ class CountTask {
 }
 
 sealed class QueuedOperation {
+  String get localId;
+  Map<String, dynamic> toJson();
   String get userId;
   String get createdAt;
   String? get nextAttemptAt;
@@ -609,6 +611,7 @@ class QueuedCount extends QueuedOperation {
     this.lastErrorCode,
   }) : requestId = requestId ?? localId;
 
+  @override
   final String localId;
   // Plan P0-SYNC-001: who queued this and on which device. A queued item is only ever shown
   // to, and replayed by, that same user; never by whoever signs in next on the phone.
@@ -671,6 +674,7 @@ class QueuedCount extends QueuedOperation {
     );
   }
 
+  @override
   Map<String, dynamic> toJson() => {
         'localId': localId,
         'userId': userId,
@@ -750,6 +754,7 @@ class QueuedAction extends QueuedOperation {
     this.nextAttemptAt,
   }) : mutationId = mutationId ?? localId;
 
+  @override
   final String localId;
   // Plan P0-SYNC-001/003: identity binding and a stable idempotency key, created once when the
   // person acts and sent as X-Mutation-Id on every attempt (including after a restart).
@@ -803,6 +808,7 @@ class QueuedAction extends QueuedOperation {
     );
   }
 
+  @override
   Map<String, dynamic> toJson() => {
         'localId': localId,
         'companyId': companyId,
