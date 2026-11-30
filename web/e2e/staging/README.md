@@ -74,6 +74,7 @@ Transfers, counts and fulfilled orders create staging records. Keep them as evid
 | `06-late-import.spec.js` | late import and reversal | At `E2E_IMPORT_LOCATION`, the same rows are deduplicated, one late sale posts, the invalid row is exported, and reversal restores stock without moving the sales checkpoint. |
 | `07-purchase-receipt.spec.js` | purchase receipt and putaway | At `E2E_PURCHASE_LOCATION`, required quality checks gate receipt, replay posts only once, and stock, quarantine, putaway, report, journal, and audit agree. |
 | `08-tenant-isolation.spec.js` | two companies sharing a SKU | Both companies find and adjust their own fixture. Foreign item detail and adjustments return 404, and each audit export contains only its own adjustment. |
+| `09-studio-release.spec.js` | reviewed Studio release and rollback | A separate company admin approves the report-only change. Publishing updates its workspace runtime only, and rollback restores the previous runtime. |
 
 ## Transfer settings
 
@@ -100,3 +101,10 @@ environment secrets for an admin in a different test company. Set the shared
 `E2E_SHARED_SKU` variable to a dedicated SKU present in both companies. Each
 needs an available lot with at least two units and permission to post an
 adjustment. The journey restores both stock totals and retains the audit rows.
+
+For Studio, set `E2E_STUDIO_COMPANY_ID` to that dedicated second company's ID.
+Store `E2E_CONTROL_EMAIL` and `E2E_CONTROL_PASSWORD` as staging environment
+secrets for a platform operator who can publish for that company. Use distinct
+platform operator and reviewer accounts, enable `REQUIRE_STUDIO_RELEASE_REVIEW`
+in the staging API, and start with no unrelated draft edits or scheduled release.
+The journey retains the publication, review, and rollback history.
