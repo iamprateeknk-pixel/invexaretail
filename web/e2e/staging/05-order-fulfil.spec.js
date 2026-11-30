@@ -10,7 +10,7 @@ import { apiContext, apiLogin, guardStaging, signInViaUi } from './staging-suppo
 
 guardStaging(test);
 
-test('reserve and fulfil a one-unit order, then replay without a second posting', async ({ page }) => {
+test('reserve, fulfil, restock and refund a one-unit order without duplicate posting', async () => {
   const locationId = process.env.E2E_ORDER_LOCATION;
   test.skip(!locationId, 'Set E2E_ORDER_LOCATION to a dedicated staging order fixture.');
   const { token, user } = await apiLogin();
@@ -63,10 +63,65 @@ test('reserve and fulfil a one-unit order, then replay without a second posting'
     const newCommand = await api.post(path, { data: {}, headers: { 'X-Mutation-Id': randomUUID() } });
     expect(newCommand.status(), 'A new command cannot fulfil an already fulfilled order').toBe(409);
     expect(totals(await readStock())).toEqual(after);
+
+    const orders = await api.get(`/api/v1/orders?locationId=${encodeURIComponent(locationId)}&status=FULFILLED`);
+    expect(orders.status()).toBe(200);
+    const line = (await orders.json()).orders.find((entry) => entry.id === order.id)?.lines.find((entry) => entry.itemId === stocked.itemId);
+    expect(line?.id, 'List the fulfilled line before returning it').toBeTruthy();
+    const returned = await api.post(`/api/v1/orders/${encodeURIComponent(order.id)}/returns`, {
+      data: { lines: [{ orderLineId: line.id, quantity: 1 }] },
+    });
+    expect(returned.status()).toBe(201);
+    const { id: returnId, lines } = (await returned.json()).returnRequest;
+    const returnPath = `/api/v1/returns/${encodeURIComponent(returnId)}`;
+    for (const action of ['APPROVE', 'RECEIVE']) {
+      expect((await api.patch(`${returnPath}/status`, { data: { action } })).status()).toBe(200);
+    }
+    const [catalog, checklists] = await Promise.all([api.get('/api/v1/items'), api.get('/api/v1/qc-templates')]);
+    expect(catalog.status()).toBe(200);
+    expect(checklists.status()).toBe(200);
+    const category = (await catalog.json()).items.find((item) => item.id === stocked.itemId)?.category ?? null;
+    const templates = (await checklists.json()).templates.filter((template) => template.active);
+    const checklist = templates.find((template) => template.category !== null && template.category === category) ??
+      templates.find((template) => template.category === null);
+    if (checklist) {
+      const inspection = await api.post('/api/v1/qc-inspections', { data: {
+        templateId: checklist.id, itemId: stocked.itemId, locationId,
+        sourceDocument: returnId, sourceLineId: lines[0].id,
+        results: Object.fromEntries(checklist.checks.map(({ key }) => [key, 'PASS'])),
+      } });
+      expect(inspection.status(), 'Record a passing inspection before restocking').toBe(201);
+    }
+    const restock = () => api.post(`${returnPath}/lines/${encodeURIComponent(lines[0].id)}/disposition`, {
+      data: { disposition: 'RESTOCK' },
+    });
+    expect((await restock()).status()).toBe(200);
+    expect((await restock()).status()).toBe(409);
+    expect(totals(await readStock())).toEqual(before);
+
+    const refund = () => api.patch(`${returnPath}/refund`, { data: { status: 'REFUNDED' } });
+    const decisions = await Promise.all([refund(), refund()]);
+    for (const response of decisions) expect(response.status()).toBe(200);
+    const receipts = await Promise.all(decisions.map(async (response) => (await response.json()).returnRequest));
+    expect(receipts[0]).toMatchObject({ id: returnId, refundStatus: 'REFUNDED' });
+    expect(receipts[0].refundedAt).toBeTruthy();
+    expect(receipts[1].refundedAt).toBe(receipts[0].refundedAt);
+    const audit = await api.get('/api/v1/reports/audit-export?action=RETURN_REFUND_REFUNDED');
+    expect(audit.status()).toBe(200);
+    expect((await audit.text()).split(/\r?\n/).filter((row) => row.includes(returnId))).toHaveLength(1);
+    expect(totals(await readStock())).toEqual(before);
+    const detail = await api.get(`/api/v1/items/${encodeURIComponent(stocked.itemId)}/stock-detail`);
+    expect(detail.status()).toBe(200);
+    expect((await detail.json()).movements.filter((movement) => movement.sourceDocument === returnId)).toMatchObject([
+      { movementType: 'SALES_RETURN', qtyDelta: 1, locationId },
+    ]);
+
   } finally {
     await api.dispose();
   }
+});
 
+test('browser: the channel orders workspace is reachable', async ({ page }) => {
   await signInViaUi(page);
   const rail = page.getByRole('navigation', { name: 'Primary navigation' });
   await rail.getByRole('button', { name: 'Channel orders' }).click();
