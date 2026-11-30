@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
@@ -158,12 +160,77 @@ class NativeDatabase {
     return db;
   }
 
-  static void _upgradeLegacy(File file, File source, Map<String, dynamic> legacy) {
+  /// Opens the app's encrypted store, converting existing SQLite in place and
+  /// importing JSON directly into an encrypted replacement.
+  factory NativeDatabase.encryptedFile(File file, String key) {
+    if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(key) || key.length != 64) {
+      throw const FormatException('Invalid offline store key');
+    }
+    file.parent.createSync(recursive: true);
+    final source = File('${file.path}.legacy-upgrade');
+    if (source.existsSync() && !file.existsSync()) source.renameSync(file.path);
+    final head = _header(file);
+    final legacy = _legacyCandidate(file, head);
+    if (legacy != null) _upgradeLegacy(file, source, legacy, key: key);
+    if (head == _sqliteHeader) _encryptExisting(file, key);
+
+    final db = NativeDatabase._(sqlite.sqlite3.open(file.path), file: file);
+    try {
+      db._selectCipher();
+      db._applyKey('hexkey', key);
+      db._db.execute('PRAGMA temp_store = MEMORY');
+      db._migrate();
+      if (source.existsSync()) source.deleteSync();
+      return db;
+    } catch (_) {
+      db.close();
+      rethrow;
+    }
+  }
+
+  static void _encryptExisting(File file, String key) {
+    final db = NativeDatabase._(sqlite.sqlite3.open(file.path), file: file);
+    try {
+      db._selectCipher();
+      db._checkSchemaVersion();
+      db._db.execute('PRAGMA temp_store = MEMORY');
+      final mode = db._db.select('PRAGMA journal_mode = DELETE').single.values.single;
+      if (mode != 'delete') throw StateError('Could not checkpoint the offline store for encryption');
+      db._applyKey('hexrekey', key);
+    } finally {
+      db.close();
+    }
+    if (_header(file) == _sqliteHeader) throw StateError('Offline store encryption was not applied');
+  }
+
+  void _selectCipher() {
+    _db.execute("PRAGMA cipher = 'chacha20'");
+    final cipher = _db.select('PRAGMA cipher');
+    if (cipher.isEmpty || cipher.single.values.single != 'chacha20') {
+      throw StateError('Offline store encryption is unavailable');
+    }
+  }
+
+  void _applyKey(String pragma, String key) {
+    try {
+      _db.execute("PRAGMA $pragma = '$key'");
+    } on sqlite.SqliteException {
+      // SQLite errors can include the SQL statement, which contains the key.
+      throw StateError('Could not configure the offline store key');
+    }
+  }
+
+  static void _upgradeLegacy(File file, File source, Map<String, dynamic> legacy, {String? key}) {
     final scratch = file.parent.createTempSync('.offline-upgrade-');
     final candidate = File(p.join(scratch.path, 'queue.sqlite'));
     try {
       final db = NativeDatabase._(sqlite.sqlite3.open(candidate.path), file: candidate);
       try {
+        if (key != null) {
+          db._selectCipher();
+          db._applyKey('hexkey', key);
+          db._db.execute('PRAGMA temp_store = MEMORY');
+        }
         db._migrate();
         db._importLegacy(legacy);
       } finally {
@@ -181,7 +248,36 @@ class NativeDatabase {
   static Future<NativeDatabase> openApp({String? scope}) async {
     final dir = await getApplicationSupportDirectory();
     final filename = scope == null ? 'invexa_drift.sqlite' : 'invexa_drift_$scope.sqlite';
-    return NativeDatabase.file(File(p.join(dir.path, filename)));
+    final file = File(p.join(dir.path, filename));
+    await dir.create(recursive: true);
+    // Serialize key creation and migration across simultaneous app launches.
+    final lock = await File('${file.path}.open-lock').open(mode: FileMode.append);
+    try {
+      await lock.lock(FileLock.exclusive);
+      final key = await _loadAppKey(file, scope);
+      return NativeDatabase.encryptedFile(file, key);
+    } finally {
+      await lock.close();
+    }
+  }
+
+  static Future<String> _loadAppKey(File file, String? scope) async {
+    final source = File('${file.path}.legacy-upgrade');
+    final previous = !file.existsSync() && source.existsSync() ? source : file;
+    const storage = FlutterSecureStorage();
+    final keyName = 'invexa.offline.database.v1${scope == null ? '' : '.$scope'}';
+    var key = await storage.read(key: keyName);
+    if (key == null) {
+      final head = _header(previous);
+      if (head.isNotEmpty && head != _sqliteHeader && _legacyCandidate(previous, head) == null) {
+        throw StateError('The offline store key is unavailable');
+      }
+      final random = Random.secure();
+      key = List.generate(32, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+      await storage.write(key: keyName, value: key);
+      if (await storage.read(key: keyName) != key) throw StateError('Could not save the offline store key');
+    }
+    return key;
   }
 
   final sqlite.Database _db;
@@ -195,11 +291,16 @@ class NativeDatabase {
       .map((row) => row['name'] as String)
       .toList();
 
-  void _migrate() {
-    var version = schemaVersion;
+  int _checkSchemaVersion() {
+    final version = schemaVersion;
     if (version > _migrations.length) {
       throw StateError('DATABASE_NEWER_THAN_APP: schema $version > ${_migrations.length}');
     }
+    return version;
+  }
+
+  void _migrate() {
+    var version = _checkSchemaVersion();
     while (version < _migrations.length) {
       _transaction(() {
         _db.execute(_migrations[version]);
@@ -220,14 +321,32 @@ class NativeDatabase {
     }
   }
 
-  static Map<String, dynamic>? _readLegacyJson(File file) {
-    if (!file.existsSync() || file.lengthSync() == 0) return null;
+  static const _sqliteHeader = 'SQLite format 3\u0000';
+
+  static String _header(File file) {
+    if (!file.existsSync()) return '';
     final head = file.openSync();
     try {
-      if (utf8.decode(head.readSync(16), allowMalformed: true) == 'SQLite format 3\u0000') return null;
+      return utf8.decode(head.readSync(16), allowMalformed: true);
     } finally {
       head.closeSync();
     }
+  }
+
+  static Map<String, dynamic>? _legacyCandidate(File file, String head) {
+    if (!head.trimLeft().startsWith('{')) return null;
+    try {
+      return _readLegacyJson(file);
+    } on FormatException {
+      return null;
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  static Map<String, dynamic>? _readLegacyJson(File file) {
+    final head = _header(file);
+    if (head.isEmpty || head == _sqliteHeader) return null;
     final decoded = jsonDecode(file.readAsStringSync());
     if (decoded is! Map<String, dynamic> || decoded['tables'] is! Map) {
       throw const FormatException('Unrecognized offline store format');

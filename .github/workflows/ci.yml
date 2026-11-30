@@ -550,6 +550,12 @@ jobs:
             if ($app.WaitForExit(8000)) {
               throw "Windows app exited during startup with code $($app.ExitCode)."
             }
+            $stores = @(Get-ChildItem -LiteralPath $env:APPDATA -Filter 'invexa_drift_*.sqlite' -File -Recurse -ErrorAction SilentlyContinue)
+            if ($stores.Count -ne 1) { throw 'Windows app did not create exactly one offline store.' }
+            $header = Get-Content -LiteralPath $stores[0].FullName -AsByteStream -TotalCount 16
+            if ($header.Count -ne 16 -or [Text.Encoding]::ASCII.GetString([byte[]]$header).StartsWith('SQLite format 3')) {
+              throw 'Windows offline store did not have an encrypted header.'
+            }
             Write-Output 'Windows development build ran for eight seconds.'
           } finally {
             if (!$app.HasExited) {
@@ -577,4 +583,14 @@ jobs:
           test -n "$pid"
           sleep 8
           kill -0 "$pid"
+          data=$(xcrun simctl get_app_container "$device" "$bundle_id" data)
+          python3 - "$data" <<'PY'
+          import pathlib
+          import sys
+          stores = list((pathlib.Path(sys.argv[1]) / 'Library').rglob('invexa_drift_*.sqlite'))
+          assert len(stores) == 1, 'iPhone app did not create exactly one offline store'
+          with stores[0].open('rb') as store:
+              header = store.read(16)
+          assert len(header) == 16 and header != b'SQLite format 3\x00', 'iPhone offline store did not have an encrypted header'
+          PY
           echo "iPhone simulator installed and ran $bundle_id for eight seconds."

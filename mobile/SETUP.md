@@ -124,6 +124,12 @@ support if the error remains. Clearing app data can remove commands that have
 yet to sync. The legacy JSON upgrade keeps the original on an import failure
 and resumes an interrupted replacement on the next launch.
 
+The app encrypts the offline SQLite store on first launch using a key held in
+platform secure storage. Verify the upgrade with queued work present before
+rolling it out. Treat this as a forward-only app upgrade. An older build may
+reset a store it cannot read, so keep the installed candidate and use a forward
+fix if offline storage needs recovery after rollout.
+
 # Release artifact verification
 
 Android, iOS, and Windows artifact archives include `release-manifest.json`.

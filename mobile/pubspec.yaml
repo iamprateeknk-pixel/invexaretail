@@ -29,5 +29,10 @@ dev_dependencies:
     sdk: flutter
   flutter_lints: ^6.0.0
 
+hooks:
+  user_defines:
+    sqlite3:
+      source: sqlite3mc
+
 flutter:
   uses-material-design: true
