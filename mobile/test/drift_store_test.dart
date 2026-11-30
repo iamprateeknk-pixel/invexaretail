@@ -41,6 +41,31 @@ File _tempFile(String name) {
 }
 
 void main() {
+  test('separate SQLite connections exclude concurrent replay and recover an abandoned lease', () async {
+    final file = _tempFile('queue-lease');
+    final first = DriftStore.native(NativeDatabase.file(file));
+    final second = DriftStore.native(NativeDatabase.file(file));
+    addTearDown(first.close);
+    addTearDown(second.close);
+    final original = (await first.acquireQueueReplayLease())!;
+    expect(await second.acquireQueueReplayLease(), isNull);
+    expect(await original.renew(), isTrue);
+
+    final raw = sqlite.sqlite3.open(file.path);
+    try {
+      raw.execute("UPDATE device_meta SET value = json_set(value, '\$.until', 0) WHERE key = 'queue_replay_lease'");
+    } finally {
+      raw.close();
+    }
+    final successor = (await second.acquireQueueReplayLease())!;
+    expect(await original.renew(), isFalse);
+    await original.release();
+    expect(await first.acquireQueueReplayLease(), isNull);
+    await successor.release();
+    final next = (await first.acquireQueueReplayLease())!;
+    await next.release();
+  });
+
   test('encrypts an existing offline store and retains its queue and snapshot', () {
     final file = _tempFile('encrypt-upgrade');
     final key = List.filled(64, 'a').join();

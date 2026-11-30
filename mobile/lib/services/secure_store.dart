@@ -86,6 +86,9 @@ class SecureLocalStore implements LocalStore {
   final SessionVault vault;
 
   @override
+  Future<QueueReplayLease?> acquireQueueReplayLease() => delegate.acquireQueueReplayLease();
+
+  @override
   Future<void> saveSession(PersistedSession session) async {
     await vault.write(jsonEncode({'token': session.token, 'refreshToken': session.refreshToken, 'user': session.user.toJson()}));
     await delegate.clearSession();

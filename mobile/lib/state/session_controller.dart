@@ -1063,6 +1063,19 @@ class SessionController extends ChangeNotifier {
   }
 
   Future<void> _replayQueue({DateTime? clock, required bool Function() active, Random? random}) async {
+    final lease = await store.acquireQueueReplayLease();
+    if (lease == null) {
+      if (active()) _scheduleQueueRetry(DateTime.now().add(const Duration(seconds: 5)));
+      return;
+    }
+    try {
+      if (active()) await _replayUnderLease(lease, clock: clock, active: active, random: random);
+    } finally {
+      await lease.release();
+    }
+  }
+
+  Future<void> _replayUnderLease(QueueReplayLease lease, {DateTime? clock, required bool Function() active, Random? random}) async {
     final company = companyId;
     final me = _userId;
     final queue = <QueuedOperation>[...queuedCounts, ...queuedActions]
@@ -1099,6 +1112,8 @@ class SessionController extends ChangeNotifier {
       if (!stillQueued(item) || item.status != 'pending') continue;
       if (item.userId.isNotEmpty && item.userId != me) continue;
       if (item is QueuedAction && item.companyId != company) continue;
+      if (!await lease.renew() || !active()) return;
+      if (!stillQueued(item) || item.status != 'pending') continue;
       // A transient failure holds later pending work across both workflows.
       // Conflicts remain in Sync Center for the operator to resolve.
       if (!isDueForAttempt(item.nextAttemptAt, clock ?? DateTime.now())) {

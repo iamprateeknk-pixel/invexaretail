@@ -30,6 +30,16 @@ class DriftStore implements LocalStore {
 
   void close() => _db.close();
 
+  @override
+  Future<QueueReplayLease?> acquireQueueReplayLease() async {
+    final owner = newDeviceId();
+    if (!_db.acquireQueueReplayLease(owner)) return null;
+    return QueueReplayLease(
+      renew: () async => _db.renewQueueReplayLease(owner),
+      release: () async => _db.releaseQueueReplayLease(owner),
+    );
+  }
+
   // Refresh credentials and access tokens are never written to SQLite: they
   // belong to Keychain/Keystore-backed secure storage (see SecureLocalStore).
   @override

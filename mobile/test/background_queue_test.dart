@@ -39,6 +39,18 @@ Future<MemoryStore> _queue(List<QueuedCount> items) async {
 }
 
 void main() {
+  test('the worker leaves the queue untouched while another replay owns it', () async {
+    final store = await _queue([_count('one')]);
+    final lease = (await store.acquireQueueReplayLease())!;
+    addTearDown(lease.release);
+    final api = InvexaApi(baseUrl: 'http://api.test', httpClient: MockClient((_) async {
+      fail('A second replay must not contact the API');
+    }));
+    addTearDown(api.httpClient.close);
+    expect(await replayBackgroundQueue(api, store), isFalse);
+    expect((await store.loadQueuedCounts('c1', 'alice')).single.localId, 'one');
+  });
+
   test(
     'background replay uses the original command ID and stops if the session is cleared',
     () async {

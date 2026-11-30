@@ -179,6 +179,7 @@ class NativeDatabase {
       db._selectCipher();
       db._applyKey('hexkey', key);
       db._db.execute('PRAGMA temp_store = MEMORY');
+      db._db.execute('PRAGMA busy_timeout = 250');
       db._migrate();
       if (source.existsSync()) source.deleteSync();
       return db;
@@ -433,6 +434,29 @@ class NativeDatabase {
       _db.execute('INSERT OR REPLACE INTO device_meta (key, value) VALUES (?, ?)', [key, policy]);
     }
   }
+
+  // One replay per on-device database, across independent Flutter engines.
+  // Expiry permits recovery when the OS kills the engine before release.
+  bool acquireQueueReplayLease(String owner) {
+    _db.execute('''
+      INSERT INTO device_meta (key, value) VALUES ('queue_replay_lease', json_object('owner', ?, 'until', unixepoch() + 120))
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+      WHERE json_extract(value, '\$.until') <= unixepoch()
+    ''', [owner]);
+    return _db.updatedRows == 1;
+  }
+
+  bool renewQueueReplayLease(String owner) {
+    _db.execute('''
+      UPDATE device_meta SET value = json_set(value, '\$.until', unixepoch() + 120)
+      WHERE key = 'queue_replay_lease' AND json_extract(value, '\$.owner') = ? AND json_extract(value, '\$.until') > unixepoch()
+    ''', [owner]);
+    return _db.updatedRows == 1;
+  }
+
+  void releaseQueueReplayLease(String owner) => _db.execute(
+    "DELETE FROM device_meta WHERE key = 'queue_replay_lease' AND json_extract(value, '\$.owner') = ?", [owner],
+  );
 
   // ---- count / action queues (stored as sync_commands of type COUNT / ACTION) ----------------
 

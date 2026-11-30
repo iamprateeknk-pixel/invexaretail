@@ -38,6 +38,7 @@ class PersistedSession {
 /// [adoptLegacyQueues] gives them to the user of the *restored* session only
 /// (the session that was active when they were queued), once.
 abstract class LocalStore {
+  Future<QueueReplayLease?> acquireQueueReplayLease();
   Future<void> saveSession(PersistedSession session);
   Future<PersistedSession?> loadSession();
   Future<void> clearSession();
@@ -63,6 +64,13 @@ abstract class LocalStore {
   Future<void> saveMobilePolicy(String scope, String? policy);
 }
 
+class QueueReplayLease {
+  const QueueReplayLease({required this.renew, required this.release});
+
+  final Future<bool> Function() renew;
+  final Future<void> Function() release;
+}
+
 /// A cached read-only response and when it was fetched.
 class CachedRead {
   const CachedRead(this.body, this.fetchedAt);
@@ -71,6 +79,19 @@ class CachedRead {
 }
 
 class MemoryStore implements LocalStore {
+  Object? _replayOwner;
+
+  @override
+  Future<QueueReplayLease?> acquireQueueReplayLease() async {
+    if (_replayOwner != null) return null;
+    final owner = _replayOwner = Object();
+    return QueueReplayLease(
+      renew: () async => identical(_replayOwner, owner),
+      release: () async {
+        if (identical(_replayOwner, owner)) _replayOwner = null;
+      },
+    );
+  }
   final Map<String, CachedRead> readModel = {};
   final Map<String, String> _mobilePolicies = {};
 

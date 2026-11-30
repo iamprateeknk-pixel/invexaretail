@@ -86,6 +86,16 @@ void backgroundQueueDispatcher() {
 /// Replays a bounded batch without refreshing tokens or falling back to older
 /// endpoints. The server checks the permit, revision and stable command ID.
 Future<bool> replayBackgroundQueue(InvexaApi api, LocalStore store) async {
+  final lease = await store.acquireQueueReplayLease();
+  if (lease == null) return false;
+  try {
+    return await _replayBackgroundQueue(api, store, lease);
+  } finally {
+    await lease.release();
+  }
+}
+
+Future<bool> _replayBackgroundQueue(InvexaApi api, LocalStore store, QueueReplayLease lease) async {
   final session = await store.loadSession();
   if (session == null || session.token.isEmpty) return true;
   final company = session.user.companyId;
@@ -116,6 +126,7 @@ Future<bool> replayBackgroundQueue(InvexaApi api, LocalStore store) async {
     }
     final now = DateTime.now();
     if (!isDueForAttempt(item.nextAttemptAt, now)) return false;
+    if (!await lease.renew()) return false;
     final current = await store.loadSession();
     if (current?.token != session.token ||
         current?.user.id != actor ||
