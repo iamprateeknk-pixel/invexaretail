@@ -72,6 +72,7 @@ Transfers, counts and fulfilled orders create staging records. Keep them as evid
 | `04-count.spec.js` | count submission and replay | At `E2E_COUNT_LOCATION`, the original count ID is returned on replay, changed quantity is rejected, and exactly one count is recorded. |
 | `05-order-fulfil.spec.js` | order fulfil and replay | At `E2E_ORDER_LOCATION`, reserve and fulfil one unit. Replaying the command and trying a new command leave exactly one unit deducted and the reservation released. |
 | `06-late-import.spec.js` | late import and reversal | At `E2E_IMPORT_LOCATION`, the same rows are deduplicated, one late sale posts, the invalid row is exported, and reversal restores stock without moving the sales checkpoint. |
+| `07-purchase-receipt.spec.js` | purchase receipt and putaway | At `E2E_PURCHASE_LOCATION`, required quality checks gate receipt, replay posts only once, and stock, quarantine, putaway, report, journal, and audit agree. |
 
 ## Transfer settings
 
@@ -85,3 +86,10 @@ Set `E2E_IMPORT_LOCATION` to a dedicated staging store with an existing sales
 checkpoint and a lot with at least two available units. Keep the batch, row
 errors, and reversal journal as evidence. A failed run after commit can leave
 the fixture changed until the batch is reversed through the normal API.
+
+Set `E2E_PURCHASE_LOCATION`, `E2E_PURCHASE_ITEM`, and `E2E_PURCHASE_SUPPLIER`
+to a dedicated warehouse, item, and active supplier in the staging company.
+The warehouse needs an active putaway bin. Use an item covered by an active
+receiving checklist, and a fixture where the staging admin can approve the
+test order of 20 units at a unit cost of 1. The journey retains its purchase
+order, lots, quarantine, and movement evidence.

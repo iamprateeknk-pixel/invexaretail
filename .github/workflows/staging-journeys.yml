@@ -51,6 +51,9 @@ jobs:
           E2E_COUNT_LOCATION: ${{ vars.E2E_COUNT_LOCATION }}
           E2E_ORDER_LOCATION: ${{ vars.E2E_ORDER_LOCATION }}
           E2E_IMPORT_LOCATION: ${{ vars.E2E_IMPORT_LOCATION }}
+          E2E_PURCHASE_LOCATION: ${{ vars.E2E_PURCHASE_LOCATION }}
+          E2E_PURCHASE_ITEM: ${{ vars.E2E_PURCHASE_ITEM }}
+          E2E_PURCHASE_SUPPLIER: ${{ vars.E2E_PURCHASE_SUPPLIER }}
           E2E_ENFORCE_STARTUP_BUDGET: ${{ vars.E2E_ENFORCE_STARTUP_BUDGET }}
           INVEXA_STAGING_SUMMARY_ONLY: 'true'
         run: |
@@ -65,7 +68,8 @@ jobs:
           }
           for (const name of ['E2E_EMAIL', 'E2E_PASSWORD', 'E2E_PICKER_EMAIL', 'E2E_PICKER_PASSWORD',
             'E2E_SECOND_PICKER_EMAIL', 'E2E_SECOND_PICKER_PASSWORD', 'E2E_TRANSFER_SOURCE',
-            'E2E_TRANSFER_DESTINATION', 'E2E_COUNT_LOCATION', 'E2E_ORDER_LOCATION', 'E2E_IMPORT_LOCATION']) {
+            'E2E_TRANSFER_DESTINATION', 'E2E_COUNT_LOCATION', 'E2E_ORDER_LOCATION', 'E2E_IMPORT_LOCATION',
+            'E2E_PURCHASE_LOCATION', 'E2E_PURCHASE_ITEM', 'E2E_PURCHASE_SUPPLIER']) {
             if (!process.env[name]?.trim()) throw new Error('Configure ' + name + ' in the staging environment.');
           }
           for (const origin of new Set([process.env.E2E_API_URL, process.env.E2E_WEB_URL])) {
