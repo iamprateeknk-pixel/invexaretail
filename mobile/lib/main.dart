@@ -39,7 +39,11 @@ Future<void> main() async {
   late final SecureLocalStore store;
   try {
     store = await _openStore(apiBase);
-  } catch (_) {
+  } catch (error) {
+    // Report the failure category without paths, keys, or database contents.
+    final details = error is PlatformException ? error.details : null;
+    final status = details is int ? ' ($details)' : '';
+    debugPrint('Offline store startup failed: ${error.runtimeType}$status');
     runApp(MaterialApp(
       home: Scaffold(
         appBar: AppBar(title: const Text('Invexa Retail')),

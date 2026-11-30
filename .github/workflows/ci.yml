@@ -572,25 +572,43 @@ jobs:
           set -euo pipefail
           app=build/ios/iphonesimulator/Runner.app
           bundle_id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
+          entitlements="$RUNNER_TEMP/invexa-simulator.entitlements"
+          cp ios/Runner/Runner.entitlements "$entitlements"
+          /usr/libexec/PlistBuddy -c "Add :application-identifier string $bundle_id" "$entitlements"
+          /usr/libexec/PlistBuddy -c "Add :keychain-access-groups:0 string $bundle_id" "$entitlements"
+          codesign --force --sign - --entitlements "$entitlements" "$app"
           device=$(xcrun simctl list devices available --json | jq -er '
             [.devices | to_entries[] | select(.key | contains(".iOS-")) |
               .value[] | select(.name | startswith("iPhone")) | .udid][0]')
           trap 'xcrun simctl shutdown "$device" >/dev/null 2>&1 || true' EXIT
           xcrun simctl bootstatus "$device" -b
           xcrun simctl install "$device" "$app"
-          launch=$(xcrun simctl launch "$device" "$bundle_id")
+          stdout="$RUNNER_TEMP/invexa-simulator.stdout"
+          stderr="$RUNNER_TEMP/invexa-simulator.stderr"
+          launch=$(xcrun simctl launch --stdout="$stdout" --stderr="$stderr" "$device" "$bundle_id")
           pid=$(printf '%s\n' "$launch" | awk '/: [0-9]+$/ {print $NF}')
           test -n "$pid"
           sleep 8
           kill -0 "$pid"
           data=$(xcrun simctl get_app_container "$device" "$bundle_id" data)
-          python3 - "$data" <<'PY'
+          if ! python3 - "$data" <<'PY'
           import pathlib
           import sys
-          stores = list((pathlib.Path(sys.argv[1]) / 'Library').rglob('invexa_drift_*.sqlite'))
+          import time
+          library = pathlib.Path(sys.argv[1]) / 'Library'
+          for _ in range(15):
+              stores = [store for store in library.rglob('invexa_drift_*.sqlite') if store.stat().st_size >= 16]
+              if stores:
+                  break
+              time.sleep(2)
           assert len(stores) == 1, 'iPhone app did not create exactly one offline store'
           with stores[0].open('rb') as store:
               header = store.read(16)
           assert len(header) == 16 and header != b'SQLite format 3\x00', 'iPhone offline store did not have an encrypted header'
           PY
+          then
+            grep -F 'Offline store startup failed' "$stdout" "$stderr" || true
+            exit 1
+          fi
+          echo 'iPhone simulator verified the encrypted offline store.'
           echo "iPhone simulator installed and ran $bundle_id for eight seconds."
