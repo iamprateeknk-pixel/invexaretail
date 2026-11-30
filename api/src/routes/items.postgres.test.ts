@@ -280,18 +280,18 @@ integration('tenant isolation: adjusting an item that belongs to a different ten
   const fixtureA = await makeFixture();
   const fixtureB = await makeFixture();
   await withServer(async (call) => {
-    const response = await call('POST', `/items/${fixtureA.itemId}/adjust`, fixtureB.token, {
+    const payload = {
       locationId: fixtureA.locationId, lotId: fixtureA.lotId, qtyDelta: 5, reason: 'cross-tenant attempt', idempotencyKey: randomUUID(),
-    });
-    // Caught by enforceOperationalCompanyScope (a middleware layer ahead of
-    // this route entirely) before assertItemOwnedByTenant/companyOwnsLocation
-    // inside the handler even runs - two independent layers agree the
-    // request must fail closed, which is the point: 403 here, not 404, is
-    // the correct and stronger outcome.
-    assert.equal(response.status, 403);
+    };
+    const response = await call('POST', `/items/${fixtureA.itemId}/adjust`, fixtureB.token, payload);
+    const missing = await call('POST', `/items/${randomUUID()}/adjust`, fixtureB.token, payload);
+    assert.equal(response.status, 404);
+    assert.equal(missing.status, response.status);
 
     const ledger = await prisma.stockLedger.findFirst({ where: { itemId: fixtureA.itemId, lotId: fixtureA.lotId, locationId: fixtureA.locationId } });
     assert.equal(ledger, null, 'tenant B must not be able to create a StockLedger row against tenant A\'s item');
+    const own = await call('POST', `/items/${fixtureA.itemId}/adjust`, fixtureA.token, payload);
+    assert.equal(own.status, 201);
   });
 });
 
@@ -317,7 +317,11 @@ integration('GET /items/:itemId/stock-detail for a different tenant\'s item is r
   const fixtureB = await makeFixture();
   await withServer(async (call) => {
     const response = await call('GET', `/items/${fixtureA.itemId}/stock-detail`, fixtureB.token);
-    // Same enforceOperationalCompanyScope layer as the adjust test above.
-    assert.equal(response.status, 403);
+    const missing = await call('GET', `/items/${randomUUID()}/stock-detail`, fixtureB.token);
+    assert.equal(response.status, 404);
+    assert.equal(missing.status, response.status);
+    assert.equal(missing.body.code, response.body.code);
+    const own = await call('GET', `/items/${fixtureA.itemId}/stock-detail`, fixtureA.token);
+    assert.equal(own.status, 200);
   });
 });
