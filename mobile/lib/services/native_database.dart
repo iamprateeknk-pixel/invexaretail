@@ -436,9 +436,16 @@ class NativeDatabase {
 
   int _nextSeq() => _db.select('SELECT COALESCE(MAX(created_seq), 0) + 1 AS next FROM sync_commands').first['next'] as int;
 
-  void _replaceQueue(String type, String entityType, String? companyId, List<String> payloads) {
+  // Compatibility rows from older schemas can have owner fields only in the payload.
+  static const _payloadActor = "CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '\$.userId') END";
+  static const _payloadCompany = "CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '\$.companyId') END";
+
+  void _replaceQueue(String type, String entityType, String? companyId, List<String> payloads, {String? actorId}) {
     _transaction(() {
-      if (companyId == null) {
+      if (actorId != null) {
+        final owner = type == 'COUNT' ? 'company_id' : _payloadCompany;
+        _db.execute('DELETE FROM sync_commands WHERE type = ? AND ($owner) = ? AND ($_payloadActor) = ?', [type, companyId, actorId]);
+      } else if (companyId == null) {
         _db.execute('DELETE FROM sync_commands WHERE type = ?', [type]);
       } else {
         _db.execute('DELETE FROM sync_commands WHERE type = ? AND company_id = ?', [type, companyId]);
@@ -449,9 +456,12 @@ class NativeDatabase {
         final localId = decoded is Map ? decoded['localId']?.toString() ?? '$entityType-$index' : '$entityType-$index';
         final owner = type == 'COUNT' ? companyId! : (decoded is Map ? decoded['companyId']?.toString() ?? '' : '');
         final actor = decoded is Map ? decoded['userId']?.toString() ?? '' : '';
-        final commandId = type == 'COUNT' ? 'COUNT:$owner:$localId' : 'ACTION:$localId';
+        if (actorId != null && (actor != actorId || owner != companyId)) {
+          throw StateError('Queue payload does not match its owner');
+        }
+        final commandId = 'QUEUE:${jsonEncode([type, owner, actor, localId])}';
         _db.execute(
-          'INSERT OR REPLACE INTO sync_commands (command_id, company_id, actor_id, type, entity_type, entity_id, base_version, occurred_at, payload_json, created_seq) '
+          'INSERT INTO sync_commands (command_id, company_id, actor_id, type, entity_type, entity_id, base_version, occurred_at, payload_json, created_seq) '
           'VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)',
           [commandId, owner, actor, type, entityType, localId, DateTime.now().toUtc().toIso8601String(), payloads[index], seq],
         );
@@ -465,14 +475,39 @@ class NativeDatabase {
       .map((row) => row['payload_json'] as String)
       .toList();
 
-  void replaceCounts(String companyId, List<String> payloads) => _replaceQueue('COUNT', 'count', companyId, payloads);
+  void replaceCounts(String companyId, List<String> payloads, {String? actorId}) =>
+      _replaceQueue('COUNT', 'count', companyId, payloads, actorId: actorId);
 
   List<String> loadActions() => _db
       .select("SELECT payload_json FROM sync_commands WHERE type = 'ACTION' ORDER BY created_seq")
       .map((row) => row['payload_json'] as String)
       .toList();
 
-  void replaceActions(List<String> payloads) => _replaceQueue('ACTION', 'action', null, payloads);
+  void replaceActions(List<String> payloads, {String? companyId, String? actorId}) =>
+      _replaceQueue('ACTION', 'action', companyId, payloads, actorId: actorId);
+
+  void adoptLegacyQueues(
+    String companyId,
+    String actorId, {
+    required String Function(String) stampCount,
+    required String Function(String) stampAction,
+  }) {
+    _transaction(() {
+      final rows = _db.select(
+        "SELECT command_id, type, payload_json FROM sync_commands WHERE "
+        "(type = 'ACTION' OR (type = 'COUNT' AND company_id = ?)) "
+        "AND json_valid(payload_json) AND COALESCE(($_payloadActor), '') = ''",
+        [companyId],
+      );
+      for (final row in rows) {
+        final stamp = row['type'] == 'COUNT' ? stampCount : stampAction;
+        _db.execute(
+          'UPDATE sync_commands SET company_id = ?, actor_id = ?, payload_json = ? WHERE command_id = ?',
+          [companyId, actorId, stamp(row['payload_json'] as String), row['command_id']],
+        );
+      }
+    });
+  }
 
   // ---- durable offline command queue --------------------------------------
 

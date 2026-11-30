@@ -54,8 +54,6 @@ class DriftStore implements LocalStore {
   bool _mineAction(Map<String, dynamic> json, String companyId, String userId) =>
       asString(json['userId']) == userId && asString(json['companyId']) == companyId;
 
-  bool _legacy(Map<String, dynamic> json) => asString(json['userId']).isEmpty;
-
   @override
   Future<List<QueuedCount>> loadQueuedCounts(String companyId, String userId) async {
     return _db
@@ -70,11 +68,7 @@ class DriftStore implements LocalStore {
 
   @override
   Future<void> saveQueuedCounts(List<QueuedCount> items, String companyId, String userId) async {
-    final others = _db.loadCounts(companyId).where((raw) {
-      final json = _decode(raw);
-      return json != null && !_mine(json, userId);
-    });
-    _db.replaceCounts(companyId, [...others, ...items.map((item) => jsonEncode(item.toJson()))]);
+    _db.replaceCounts(companyId, items.map((item) => jsonEncode(item.toJson())).toList(), actorId: userId);
   }
 
   @override
@@ -91,41 +85,18 @@ class DriftStore implements LocalStore {
 
   @override
   Future<void> saveQueuedActions(List<QueuedAction> items, String companyId, String userId) async {
-    final others = _db.loadActions().where((raw) {
-      final json = _decode(raw);
-      return json != null && !_mineAction(json, companyId, userId);
-    });
-    _db.replaceActions([...others, ...items.map((item) => jsonEncode(item.toJson()))]);
+    _db.replaceActions(items.map((item) => jsonEncode(item.toJson())).toList(), companyId: companyId, actorId: userId);
   }
 
   @override
   Future<void> adoptLegacyQueues(String companyId, String userId) async {
     final deviceId = await this.deviceId();
-    final countRows = _db.loadCounts(companyId);
-    final adoptedCounts = <String>[];
-    final keptCounts = <String>[];
-    for (final raw in countRows) {
-      final json = _decode(raw);
-      if (json != null && _legacy(json)) {
-        adoptedCounts.add(jsonEncode(stampCount(QueuedCount.fromJson(json), userId, deviceId: deviceId).toJson()));
-      } else {
-        keptCounts.add(raw);
-      }
-    }
-    if (adoptedCounts.isNotEmpty) _db.replaceCounts(companyId, [...keptCounts, ...adoptedCounts]);
-
-    final actionRows = _db.loadActions();
-    final adoptedActions = <String>[];
-    final keptActions = <String>[];
-    for (final raw in actionRows) {
-      final json = _decode(raw);
-      if (json != null && _legacy(json)) {
-        adoptedActions.add(jsonEncode(stampAction(QueuedAction.fromJson(json), companyId, userId, deviceId: deviceId).toJson()));
-      } else {
-        keptActions.add(raw);
-      }
-    }
-    if (adoptedActions.isNotEmpty) _db.replaceActions([...keptActions, ...adoptedActions]);
+    _db.adoptLegacyQueues(
+      companyId,
+      userId,
+      stampCount: (raw) => jsonEncode(stampCount(QueuedCount.fromJson(asMap(jsonDecode(raw))), userId, deviceId: deviceId).toJson()),
+      stampAction: (raw) => jsonEncode(stampAction(QueuedAction.fromJson(asMap(jsonDecode(raw))), companyId, userId, deviceId: deviceId).toJson()),
+    );
   }
 
   @override

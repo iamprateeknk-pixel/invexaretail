@@ -47,6 +47,39 @@ SessionController _controller(LocalStore store, Future<http.Response> Function(h
 
 void main() {
   group('stores bind queued work to the user who queued it (P0-SYNC-001)', () {
+    test('DriftStore keeps independent queues when local IDs coincide across identities', () async {
+      final directory = Directory.systemTemp.createTempSync('invexa-queue-owners-');
+      final file = File('${directory.path}/queue.sqlite');
+      final key = List.filled(64, 'a').join();
+      final store = DriftStore.native(NativeDatabase.encryptedFile(file, key));
+      final second = DriftStore.native(NativeDatabase.encryptedFile(file, key));
+      addTearDown(() {
+        second.close();
+        store.close();
+        directory.deleteSync(recursive: true);
+      });
+      await store.saveQueuedActions([_action('same')], 'co-a', 'alice');
+      await second.saveQueuedActions([_action('same', user: 'bob')], 'co-a', 'bob');
+      await store.saveQueuedActions([_action('same', company: 'co-b')], 'co-b', 'alice');
+      QueuedCount count(String user) => QueuedCount(
+        localId: 'same', userId: user, itemId: 'i', locationId: 'l', physicalQuantity: 1, createdAt: 'x',
+      );
+      await store.saveQueuedCounts([count('alice')], 'co-a', 'alice');
+      await second.saveQueuedCounts([count('bob')], 'co-a', 'bob');
+
+      expect((await store.loadQueuedActions('co-a', 'alice')).single.userId, 'alice');
+      expect((await store.loadQueuedActions('co-a', 'bob')).single.userId, 'bob');
+      expect((await store.loadQueuedActions('co-b', 'alice')).single.companyId, 'co-b');
+      expect((await store.loadQueuedCounts('co-a', 'alice')).single.userId, 'alice');
+      expect((await store.loadQueuedCounts('co-a', 'bob')).single.userId, 'bob');
+      await expectLater(store.saveQueuedActions([_action('wrong', user: 'bob')], 'co-a', 'alice'), throwsStateError);
+      expect((await second.loadQueuedActions('co-a', 'alice')).single.localId, 'same');
+      await second.saveQueuedActions([], 'co-a', 'bob');
+      expect(await store.loadQueuedActions('co-a', 'bob'), isEmpty);
+      expect((await store.loadQueuedActions('co-a', 'alice')).single.userId, 'alice');
+      expect((await store.loadQueuedActions('co-b', 'alice')).single.companyId, 'co-b');
+    });
+
     for (final entry in <String, LocalStore Function()>{'MemoryStore': MemoryStore.new, 'DriftStore': DriftStore.inMemory}.entries) {
       test('${entry.key}: another user on the same phone never sees or loses my queue', () async {
         final store = entry.value();
