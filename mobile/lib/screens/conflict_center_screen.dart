@@ -86,7 +86,7 @@ class ConflictCenterScreen extends StatelessWidget {
                 const SizedBox(height: 20),
                 Text('Waiting to sync (${waiting.length})', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 4),
-                const Text('Open the app when connected or tap Sync now to retry.', style: TextStyle(color: invexaMuted, fontSize: 12)),
+                const Text('The app retries when open and connected. A temporary error can delay the next attempt.', style: TextStyle(color: invexaMuted, fontSize: 12)),
                 const SizedBox(height: 8),
                 for (final entry in waiting) _EntryCard(controller: controller, entry: entry),
               ],

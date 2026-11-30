@@ -76,6 +76,8 @@ class SessionController extends ChangeNotifier {
   List<QueuedCount> queuedCounts = [];
   List<QueuedAction> queuedActions = [];
   ({int generation, Future<void> completion})? _queueReplay;
+  Timer? _queueRetry;
+  bool _queueForeground = false;
   List<Map<String, dynamic>> putawayTasks = [];
   String? selectedLocationId;
   /// Published screens for this role. Null uses the built-in role home when
@@ -360,6 +362,7 @@ class SessionController extends ChangeNotifier {
   }
 
   Future<void> logout({bool notify = true}) async {
+    _queueRetry?.cancel();
     stopLive();
     final scope = user == null ? null : _cacheScope;
     final legacyScope = _legacyCacheScope;
@@ -741,6 +744,7 @@ class SessionController extends ChangeNotifier {
     ];
     await _saveActions();
     if (generation == api.sessionGeneration) {
+      if (!requiresRescan) _scheduleNewQueuedWork();
       notice = requiresRescan
           ? 'Action saved in Sync Center. Reconnect and refresh the task before trying again.'
           : 'Offline. $type queued and will sync when the API is reachable.';
@@ -950,7 +954,10 @@ class SessionController extends ChangeNotifier {
       ),
     ];
     await _saveCounts();
-    if (generation == api.sessionGeneration) notifyListeners();
+    if (generation == api.sessionGeneration) {
+      if (!requiresRecount) _scheduleNewQueuedWork();
+      notifyListeners();
+    }
     return true;
   }
 
@@ -1004,10 +1011,11 @@ class SessionController extends ChangeNotifier {
     final generation = api.sessionGeneration;
     final running = _queueReplay;
     if (running?.generation == generation) return running!.completion;
+    _queueRetry?.cancel();
     if (queuedCounts.isEmpty && queuedActions.isEmpty) return Future.value();
     final owner = user;
     final completion = _replayQueue(
-      clock: now ?? DateTime.now(),
+      clock: now,
       random: random,
       active: () => api.sessionGeneration == generation && identical(user, owner) && isSignedIn,
     ).whenComplete(() {
@@ -1017,7 +1025,32 @@ class SessionController extends ChangeNotifier {
     return completion;
   }
 
-  Future<void> _replayQueue({required DateTime clock, required bool Function() active, Random? random}) async {
+  void setQueueForeground(bool foreground) {
+    _queueForeground = foreground;
+    if (!foreground) _queueRetry?.cancel();
+  }
+
+  void _scheduleNewQueuedWork() {
+    if (_queueRetry?.isActive == true) return;
+    _scheduleQueueRetry(DateTime.now().add(retryDelay(attempts: 1)));
+  }
+
+  void _scheduleQueueRetry(DateTime due) {
+    if (!_queueForeground || !isSignedIn) return;
+    _queueRetry?.cancel();
+    final generation = api.sessionGeneration;
+    final owner = user;
+    _queueRetry = Timer(due.difference(DateTime.now()), () async {
+      if (!_queueForeground || api.sessionGeneration != generation || !identical(user, owner)) return;
+      try {
+        await flushQueue();
+      } catch (error) {
+        debugPrint('Queued work retry failed: ${error.runtimeType}');
+      }
+    });
+  }
+
+  Future<void> _replayQueue({DateTime? clock, required bool Function() active, Random? random}) async {
     final company = companyId;
     final me = _userId;
     final queue = <QueuedOperation>[...queuedCounts, ...queuedActions]
@@ -1057,7 +1090,10 @@ class SessionController extends ChangeNotifier {
       if (item is QueuedAction && item.companyId != company) continue;
       // A transient failure holds later pending work across both workflows.
       // Conflicts remain in Sync Center for the operator to resolve.
-      if (!isDueForAttempt(item.nextAttemptAt, clock)) break;
+      if (!isDueForAttempt(item.nextAttemptAt, clock ?? DateTime.now())) {
+        _scheduleQueueRetry(DateTime.parse(item.nextAttemptAt!));
+        break;
+      }
       if (permitTransportUnavailable(item)) {
         if (item.lastErrorCode != 'LOCAL_OFFLINE_TRANSPORT_UNAVAILABLE') {
           item.lastErrorCode = 'LOCAL_OFFLINE_TRANSPORT_UNAVAILABLE';
@@ -1086,13 +1122,20 @@ class SessionController extends ChangeNotifier {
         item.lastError = err.message;
         item.lastErrorCode = err.code;
         final outcome = classifySyncFailure(isOffline: err.isOffline, statusCode: err.statusCode, code: err.code, attempts: item.attempts);
+        DateTime? nextAttempt;
         if (outcome == SyncOutcome.retry) {
-          item.nextAttemptAt = clock.add(retryDelay(attempts: item.attempts, retryAfterSeconds: err.retryAfterSeconds, random: random)).toIso8601String();
+          nextAttempt = (clock ?? DateTime.now()).add(
+            retryDelay(attempts: item.attempts, retryAfterSeconds: err.retryAfterSeconds, random: random),
+          );
+          item.nextAttemptAt = nextAttempt.toIso8601String();
         } else {
           item.status = outcome == SyncOutcome.conflict ? 'conflict' : 'rejected';
         }
         await persist(item);
-        if (outcome == SyncOutcome.retry) break;
+        if (nextAttempt != null) {
+          if (active()) _scheduleQueueRetry(nextAttempt);
+          break;
+        }
         continue;
       }
       if (!active()) return;

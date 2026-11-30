@@ -36,6 +36,53 @@ SessionController _controller(LocalStore store, Future<http.Response> Function(h
 }
 
 void main() {
+  test('foreground replay retries after backoff without sending the next count out of order', () async {
+    final sent = <String>[];
+    final completed = Completer<void>();
+    final controller = _controller(MemoryStore(), (request) async {
+      if (request.method == 'POST') {
+        sent.add(jsonDecode(request.body)['requestId'] as String);
+        if (sent.length == 1) return _json({'error': 'temporary'}, 503);
+        if (sent.length == 3) completed.complete();
+        return _json({'count': {'id': 'srv'}});
+      }
+      return _json({'counts': [], 'dashboard': {}});
+    })..queuedCounts = [_count('c-1'), _count('c-2')];
+    controller.setQueueForeground(true);
+    addTearDown(() => controller.setQueueForeground(false));
+
+    // Advance the first replay's clock back so the real timer is already due.
+    await controller.flushQueue(now: DateTime.now().subtract(const Duration(minutes: 1)));
+    expect(sent, ['req-c-1']);
+    await completed.future.timeout(const Duration(seconds: 1));
+    await controller.flushQueue();
+    expect(sent, ['req-c-1', 'req-c-1', 'req-c-2']);
+    expect(controller.queuedCounts, isEmpty);
+  });
+
+  for (final signOut in [false, true]) {
+    test('an armed retry is cancelled on ${signOut ? 'sign-out' : 'backgrounding'}', () async {
+      var posts = 0;
+      final store = MemoryStore();
+      final controller = _controller(store, (request) async {
+        if (request.method == 'POST') posts++;
+        return _json({'error': 'temporary'}, 503);
+      })..queuedCounts = [_count('c-1')];
+      controller.setQueueForeground(true);
+      addTearDown(() => controller.setQueueForeground(false));
+      await controller.flushQueue(now: DateTime.now().subtract(const Duration(minutes: 1)));
+
+      if (signOut) {
+        await controller.logout();
+      } else {
+        controller.setQueueForeground(false);
+      }
+      await Future<void>.delayed(Duration.zero);
+      expect(posts, 1);
+      expect((await store.loadQueuedCounts('co-a', 'alice')).single.localId, 'c-1');
+    });
+  }
+
   test('a count queued while a sync is waiting on the network is kept, in memory and on disk', () async {
     final store = MemoryStore();
     final release = Completer<void>();

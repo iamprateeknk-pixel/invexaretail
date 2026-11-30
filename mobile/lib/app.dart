@@ -21,10 +21,13 @@ class _InvexaRetailAppState extends State<InvexaRetailApp> with WidgetsBindingOb
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    controller.setQueueForeground(lifecycle == null || lifecycle == AppLifecycleState.resumed);
   }
 
   @override
   void dispose() {
+    controller.setQueueForeground(false);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -32,9 +35,11 @@ class _InvexaRetailAppState extends State<InvexaRetailApp> with WidgetsBindingOb
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      controller.setQueueForeground(true);
       controller.resumeLive();
-    } else if (state == AppLifecycleState.paused) {
-      controller.pauseLive();
+    } else if (state != AppLifecycleState.inactive) {
+      controller.setQueueForeground(false);
+      if (state == AppLifecycleState.paused) controller.pauseLive();
     }
   }
 
