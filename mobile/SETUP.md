@@ -88,6 +88,11 @@ and keep them in internal distribution. Select a package with a
 
 ## Signed staging device acceptance
 
+Pull-request CI also installs and launches a development build on an iPhone
+Simulator. The hosted run below verified process startup. Signed-device tests
+cover the workflows and integrations described here.
+[iPhone Simulator run](https://github.com/iamprateeknk-pixel/invexaretail/actions/runs/46357040786/job/141643566128)
+
 Run the same candidate on Android, iOS, and Windows using dedicated test
 devices and staging accounts. Record the device model, OS version, package
 hash, app build, and API release alongside each result.
