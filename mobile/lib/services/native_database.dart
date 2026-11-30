@@ -264,7 +264,9 @@ class NativeDatabase {
   static Future<String> _loadAppKey(File file, String? scope) async {
     final source = File('${file.path}.legacy-upgrade');
     final previous = !file.existsSync() && source.existsSync() ? source : file;
-    const storage = FlutterSecureStorage();
+    const storage = FlutterSecureStorage(
+      iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock_this_device),
+    );
     final keyName = 'invexa.offline.database.v1${scope == null ? '' : '.$scope'}';
     var key = await storage.read(key: keyName);
     if (key == null) {

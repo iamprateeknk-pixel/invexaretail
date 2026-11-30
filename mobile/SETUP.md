@@ -140,6 +140,12 @@ commands. If the session has expired or the first queued item needs the
 foreground workflow, open the app to continue. Android chooses when to run
 scheduled work. Verify background replay and sign-out on a signed test build.
 
+iOS requests an OS-managed background processing task when eligible work is
+saved. It uses a device-only Keychain entry containing the access token. The
+refresh token stays in foreground-only secure storage. Verify scheduling and
+replay on a signed iPhone after locking the device and restoring connectivity.
+iOS decides when to run the task and can defer it after an app force-quit.
+
 # Release artifact verification
 
 Android, iOS, and Windows artifact archives include `release-manifest.json`.

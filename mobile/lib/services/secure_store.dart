@@ -1,7 +1,9 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../config/platform_caps.dart';
 import '../models/models.dart';
 import 'local_store.dart';
 
@@ -17,19 +19,55 @@ class PlatformSessionVault implements SessionVault {
   // flutter_secure_storage 11.x removed AndroidOptions.encryptedSharedPreferences:
   // EncryptedSharedPreferences is now the only Android backend, so the flag
   // that used to opt into it no longer exists as a parameter.
-  PlatformSessionVault({FlutterSecureStorage? storage, String? scope})
+  PlatformSessionVault({FlutterSecureStorage? storage, String? scope, bool background = false})
       : _key = scope == null ? secureSessionKey : '$secureSessionKey.$scope',
+        _background = background,
         _storage = storage ?? const FlutterSecureStorage(
           aOptions: AndroidOptions(),
         );
   final FlutterSecureStorage _storage;
   final String _key;
+  final bool _background;
+  String get _backgroundKey => '$_key.background-access';
+  static const _afterUnlock = IOSOptions(accessibility: KeychainAccessibility.first_unlock_this_device);
+
+  Future<void> _saveBackgroundAccess(String value) async {
+    if (!PlatformCaps.usesAppleQueueScheduler) return;
+    try {
+      final session = asMap(jsonDecode(value));
+      final token = asString(session['token']);
+      if (token.isEmpty) return;
+      await _storage.write(
+        key: _backgroundKey,
+        value: jsonEncode({'token': token, 'user': session['user']}),
+        iOptions: _afterUnlock,
+      );
+    } catch (error) {
+      debugPrint('Could not prepare background access: ${error.runtimeType}');
+    }
+  }
+
   @override
-  Future<void> write(String value) => _storage.write(key: _key, value: value);
+  Future<void> write(String value) async {
+    await _storage.write(key: _key, value: value);
+    await _saveBackgroundAccess(value);
+  }
+
   @override
-  Future<String?> read() => _storage.read(key: _key);
+  Future<String?> read() async {
+    if (_background) return _storage.read(key: _backgroundKey, iOptions: _afterUnlock);
+    final value = await _storage.read(key: _key);
+    if (value != null) await _saveBackgroundAccess(value);
+    return value;
+  }
+
   @override
-  Future<void> clear() => _storage.delete(key: _key);
+  Future<void> clear() async {
+    if (PlatformCaps.usesAppleQueueScheduler) {
+      await _storage.delete(key: _backgroundKey, iOptions: _afterUnlock);
+    }
+    await _storage.delete(key: _key);
+  }
 }
 
 class MemorySessionVault implements SessionVault {

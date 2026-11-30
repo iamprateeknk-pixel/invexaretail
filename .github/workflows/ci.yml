@@ -572,6 +572,8 @@ jobs:
           set -euo pipefail
           app=build/ios/iphonesimulator/Runner.app
           bundle_id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
+          test "$(/usr/libexec/PlistBuddy -c 'Print BGTaskSchedulerPermittedIdentifiers:0' "$app/Info.plist")" = 'com.invexaretail.offline-queue'
+          test "$(/usr/libexec/PlistBuddy -c 'Print UIBackgroundModes:0' "$app/Info.plist")" = 'processing'
           device=$(xcrun simctl list devices available --json | jq -er '
             [.devices | to_entries[] | select(.key | contains(".iOS-")) |
               .value[] | select(.name | startswith("iPhone")) | .udid][0]')

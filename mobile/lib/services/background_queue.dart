@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:workmanager/workmanager.dart';
 
 import '../config/env.dart';
+import '../config/platform_caps.dart';
 import '../models/models.dart';
 import 'api_client.dart';
 import 'drift_store.dart';
@@ -11,11 +12,13 @@ import 'secure_store.dart';
 import 'sync_resolution.dart';
 
 const _task = 'invexa.offline-queue';
+const _appleTask = 'com.invexaretail.offline-queue';
 
 Future<void> initializeBackgroundQueue() async {
   try {
     final scheduler = Workmanager();
     await scheduler.initialize(backgroundQueueDispatcher);
+    if (PlatformCaps.usesAppleQueueScheduler) return;
     await scheduler.registerPeriodicTask(
       '$_task.periodic',
       _task,
@@ -28,13 +31,22 @@ Future<void> initializeBackgroundQueue() async {
   }
 }
 
-Future<void> scheduleBackgroundQueue() async {
+Future<void> scheduleBackgroundQueue({Duration delay = const Duration(seconds: 30)}) async {
   try {
+    if (PlatformCaps.usesAppleQueueScheduler) {
+      await Workmanager().registerProcessingTask(
+        _appleTask,
+        _appleTask,
+        initialDelay: delay,
+        constraints: Constraints(networkType: NetworkType.connected),
+      );
+      return;
+    }
     await Workmanager().registerOneOffTask(
       '$_task.pending',
       _task,
       existingWorkPolicy: ExistingWorkPolicy.keep,
-      initialDelay: const Duration(seconds: 30),
+      initialDelay: delay,
       constraints: Constraints(networkType: NetworkType.connected),
     );
   } catch (error) {
@@ -45,18 +57,22 @@ Future<void> scheduleBackgroundQueue() async {
 @pragma('vm:entry-point')
 void backgroundQueueDispatcher() {
   Workmanager().executeTask((task, _) async {
-    if (task != _task) return true;
+    if (task != _task && task != _appleTask) return true;
     final api = InvexaApi(timeout: const Duration(seconds: 8));
     DriftStore? database;
     try {
       final scope = localStorageScope(environmentFromDefines(), api.baseUrl);
-      final vault = PlatformSessionVault(scope: scope);
+      final vault = PlatformSessionVault(scope: scope, background: task == _appleTask);
       if (await vault.read() == null) return true;
       database = await DriftStore.open(scope: scope);
-      return await replayBackgroundQueue(
+      final finished = await replayBackgroundQueue(
         api,
         SecureLocalStore(database, vault),
       );
+      if (!finished && task == _appleTask) {
+        await scheduleBackgroundQueue(delay: const Duration(minutes: 15));
+      }
+      return finished;
     } catch (error) {
       debugPrint('Offline background sync deferred: ${error.runtimeType}');
       return false;
@@ -95,15 +111,17 @@ Future<bool> replayBackgroundQueue(InvexaApi api, LocalStore store) async {
     final command = OperationalOfflineCommand.fromQueue(item);
     if (command == null ||
         item.userId != actor ||
-        (item is QueuedAction && item.companyId != company))
+        (item is QueuedAction && item.companyId != company)) {
       return true;
+    }
     final now = DateTime.now();
     if (!isDueForAttempt(item.nextAttemptAt, now)) return false;
     final current = await store.loadSession();
     if (current?.token != session.token ||
         current?.user.id != actor ||
-        current?.user.companyId != company)
+        current?.user.companyId != company) {
       return true;
+    }
     try {
       await api.replayOfflineCommand(command);
       await store.removeQueuedOperation(

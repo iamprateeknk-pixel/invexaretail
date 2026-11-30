@@ -1,4 +1,5 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:invexaretail_mobile/models/models.dart';
 import 'package:invexaretail_mobile/services/local_store.dart';
@@ -6,6 +7,23 @@ import 'package:invexaretail_mobile/services/secure_store.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('iOS scheduled replay gets access credentials only and loses them on sign-out', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    FlutterSecureStorage.setMockInitialValues({});
+    final current = SecureLocalStore(MemoryStore(), PlatformSessionVault(scope: 'ios-test'));
+    final worker = SecureLocalStore(MemoryStore(), PlatformSessionVault(scope: 'ios-test', background: true));
+    const user = AuthUser(id: 'u1', email: 'user@example.com', name: 'User', role: 'ADMIN', companyId: 'c1');
+    await current.saveSession(const PersistedSession(token: 'access', refreshToken: 'refresh', user: user));
+
+    expect((await worker.loadSession())?.token, 'access');
+    expect((await worker.loadSession())?.refreshToken, isNull);
+    expect((await current.loadSession())?.refreshToken, 'refresh');
+    await current.clearSession();
+    expect(await worker.loadSession(), isNull);
+    expect(await current.loadSession(), isNull);
+  });
 
   test('the platform vault separates API targets and retains the production key', () async {
     FlutterSecureStorage.setMockInitialValues({secureSessionKey: 'production-session'});
