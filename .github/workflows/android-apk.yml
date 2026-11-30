@@ -144,6 +144,10 @@ jobs:
         run: |
           set -euo pipefail
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK path is required}}"
+          sdkmanager=$(find "$sdk/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)
+          test -x "$sdkmanager"
+          avdmanager="$(dirname "$sdkmanager")/avdmanager"
+          test -x "$avdmanager"
           image='system-images;android-35;google_apis;x86_64'
           adb="$sdk/platform-tools/adb"
           serial=emulator-5556
@@ -151,8 +155,8 @@ jobs:
           log="$RUNNER_TEMP/invexa-android-emulator.log"
           test -c /dev/kvm
           sudo chmod a+rw /dev/kvm
-          sdkmanager --install "$image"
-          printf 'no\n' | avdmanager create avd --name invexa-ci --package "$image"
+          "$sdkmanager" --sdk_root="$sdk" --install "$image"
+          "$avdmanager" create avd --name invexa-ci --package "$image" <<< no
           "$sdk/emulator/emulator" -avd invexa-ci -port 5556 -no-window -no-audio -no-boot-anim \
             -no-snapshot -gpu swiftshader >"$log" 2>&1 &
           trap '"$adb" -s "$serial" emu kill >/dev/null 2>&1 || true; tail -40 "$log"' EXIT
