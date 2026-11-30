@@ -36,7 +36,7 @@ Do not point these at production: the journeys write real records (a one-unit
 order is fulfilled; a count is recorded).
 
 For the hosted run, configure a GitHub Actions environment named `staging`.
-Store `E2E_API_URL`, `E2E_WEB_URL`, and the four fixture location variables as
+Store `E2E_API_URL`, `E2E_WEB_URL`, and the fixture location variables as
 environment variables. Store the admin and both picker email/password pairs
 as environment secrets. Both HTTPS origins must serve `/meta` for the same
 staging release. Run **Verify hosted staging journeys** on the branch or tag
@@ -71,6 +71,7 @@ Transfers, counts and fulfilled orders create staging records. Keep them as evid
 | `03-transfer.spec.js` | transfer from assignment to receipt | Two eligible pickers exercise the assignment fence and over-pick rejection. A short, damaged receipt and its replay reconcile source, transit, destination, and quarantine. |
 | `04-count.spec.js` | count submission and replay | At `E2E_COUNT_LOCATION`, the original count ID is returned on replay, changed quantity is rejected, and exactly one count is recorded. |
 | `05-order-fulfil.spec.js` | order fulfil and replay | At `E2E_ORDER_LOCATION`, reserve and fulfil one unit. Replaying the command and trying a new command leave exactly one unit deducted and the reservation released. |
+| `06-late-import.spec.js` | late import and reversal | At `E2E_IMPORT_LOCATION`, the same rows are deduplicated, one late sale posts, the invalid row is exported, and reversal restores stock without moving the sales checkpoint. |
 
 ## Transfer settings
 
@@ -79,3 +80,8 @@ Set `E2E_PICKER_EMAIL`, `E2E_PICKER_PASSWORD`, `E2E_SECOND_PICKER_EMAIL`, and `E
 Set `E2E_COUNT_LOCATION` to the dedicated staging location for the count journey. It needs a stocked lot without a pending count by the test admin. The count is retained with its original receipt.
 
 Set `E2E_ORDER_LOCATION` to a dedicated staging order fixture with a lot that has at least two available units. The fulfilled order is retained.
+
+Set `E2E_IMPORT_LOCATION` to a dedicated staging store with an existing sales
+checkpoint and a lot with at least two available units. Keep the batch, row
+errors, and reversal journal as evidence. A failed run after commit can leave
+the fixture changed until the batch is reversed through the normal API.
