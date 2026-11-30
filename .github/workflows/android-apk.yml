@@ -105,8 +105,23 @@ jobs:
           INVEXA_KEY_ALIAS: ${{ github.event_name != 'pull_request' && secrets.INVEXA_KEY_ALIAS || '' }}
           INVEXA_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.INVEXA_KEY_PASSWORD || '' }}
         run: |
-          flutter build appbundle --release --build-name=$BUILD_NAME --build-number=$BUILD_NUMBER --dart-define-from-file="$RUNNER_TEMP/invexa-build-defines.json"
-          flutter build apk --release --build-name=$BUILD_NAME --build-number=$BUILD_NUMBER --dart-define-from-file="$RUNNER_TEMP/invexa-build-defines.json"
+          set -euo pipefail
+          build_package() {
+            local kind="$1" attempt log="$RUNNER_TEMP/android-$1-build.log"
+            for attempt in 1 2 3; do
+              if flutter build "$kind" --release --build-name="$BUILD_NAME" --build-number="$BUILD_NUMBER" \
+                --dart-define-from-file="$RUNNER_TEMP/invexa-build-defines.json" 2>&1 | tee "$log"; then
+                return 0
+              fi
+              if [ "$attempt" -eq 3 ] || ! grep -Fq 'Received status code 429 from server' "$log"; then
+                return 1
+              fi
+              echo "Dependency server rate-limited the Android $kind build. Retrying after a delay."
+              sleep "$((attempt * 30))"
+            done
+          }
+          build_package appbundle
+          build_package apk
       - name: Verify built Android packages
         run: |
           set -euo pipefail
