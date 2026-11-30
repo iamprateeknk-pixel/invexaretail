@@ -347,6 +347,12 @@ integration('a rejected Studio release leaves its draft intact and rollback crea
   const report = { key: 'grouped-count-status', name: 'Counts by status', entity: 'counts', columns: ['status'],
     filters: { counted: 7 }, groupBy: 'status', view: 'bar' as const };
   first.upsertReport(a, report);
+  const mobilePolicy = { role: 'STORE_USER', offlineMaxHours: 4, navigation: ['counts'],
+    syncScope: ['counts'], encryptedLocalStore: true as const };
+  first.upsertMobilePolicy(a, mobilePolicy);
+  const originalPolicy = original.mobilePolicies.find(({ role }) => role === mobilePolicy.role);
+  const policyOnReplica = async () => (await readStudioRuntime(second, company.id, mobilePolicy.role)).mobilePolicy;
+  assert.deepEqual(await policyOnReplica(), originalPolicy);
   first.upsertWorkflow(a, {
     key: 'purchase.review', name: 'Release purchase review', version: 1, enforce: true,
     graph: { nodes: [
@@ -373,6 +379,8 @@ integration('a rejected Studio release leaves its draft intact and rollback crea
   const unreleased = structuredClone(second.drafts.get(company.id));
   const winner = await commitStudioRelease(first, a, { draftRevision: studioDraftRevision(first.drafts.get(company.id))! });
   assert.deepEqual((await reportsFor('ADMIN')).find(({ key }) => key === report.key), report);
+  assert.equal(second.published.get(company.id)?.id, original.id);
+  assert.deepEqual(await policyOnReplica(), mobilePolicy);
   const pending = await checkApprovalGate(purchase);
   assert.ok(pending.blocked);
   const snapshot = await prisma.approvalRequest.findUniqueOrThrow({ where: { id: pending.requestId } });
@@ -392,6 +400,7 @@ integration('a rejected Studio release leaves its draft intact and rollback crea
   const restored = await commitStudioRelease(first, a, { rollbackVersion: original.version });
   assert.equal(restored.version, winner.version + 1);
   assert.deepEqual(restored.page, original.page);
+  assert.deepEqual(await policyOnReplica(), originalPolicy);
   assert.ok(!(await reportsFor('ADMIN')).some(({ key }) => key === report.key));
   assert.equal((await checkApprovalGate({ ...purchase, entityId: randomUUID() })).blocked, false);
   await decideApprovalRequest(snapshot.id, reviewer, 'ADMIN', 'APPROVED', null, company.id);
