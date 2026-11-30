@@ -11,12 +11,15 @@ test('accepts the matching iOS device bundle and rejects a different build or pl
     CFBundlePackageType: 'APPL',
     CFBundleExecutable: 'Runner',
     CFBundleSupportedPlatforms: ['iPhoneOS'],
+    BGTaskSchedulerPermittedIdentifiers: ['com.invexaretail.offline-queue'],
+    UIBackgroundModes: ['processing'],
   };
   assert.doesNotThrow(() => verifyIosBundle(plist, env));
   for (const [key, wrong] of Object.entries({
     CFBundleIdentifier: 'com.example.anotherapp', CFBundleVersion: '43',
     CFBundleShortVersionString: '1.0.0', CFBundleSupportedPlatforms: ['iPhoneSimulator'],
     CFBundleExecutable: '../Runner', CFBundlePackageType: 'BNDL',
+    BGTaskSchedulerPermittedIdentifiers: ['com.example.another-task'], UIBackgroundModes: ['fetch'],
   })) assert.throws(() => verifyIosBundle({ ...plist, [key]: wrong }, env), new RegExp(key));
   assert.throws(() => verifyIosBundle(plist, {}), /BUILD_NAME/);
 });

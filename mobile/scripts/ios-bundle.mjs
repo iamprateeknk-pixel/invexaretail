@@ -21,9 +21,17 @@ export function verifyIosBundle(plist, env = process.env) {
   if (!Array.isArray(platforms) || platforms.length !== 1 || platforms[0] !== 'iPhoneOS') {
     throw new Error('Exported iOS app CFBundleSupportedPlatforms must target iPhoneOS.');
   }
+  for (const [key, value] of Object.entries({
+    BGTaskSchedulerPermittedIdentifiers: 'com.invexaretail.offline-queue',
+    UIBackgroundModes: 'processing',
+  })) {
+    if (!Array.isArray(plist[key]) || !plist[key].includes(value)) {
+      throw new Error(`Exported iOS app ${key} must include ${value}.`);
+    }
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   verifyIosBundle(JSON.parse(readFileSync(0, 'utf8')));
-  console.log('Exported iOS app matches the expected device bundle and version.');
+  console.log('Exported iOS app matches the expected device bundle, version and background sync settings.');
 }

@@ -147,6 +147,7 @@ saved. It uses a device-only Keychain entry containing the access token. The
 refresh token stays in foreground-only secure storage. Verify scheduling and
 replay on a signed iPhone after locking the device and restoring connectivity.
 iOS decides when to run the task and can defer it after an app force-quit.
+Xcode 26.2 built and packaged the unsigned device IPA in hosted CI. [iOS package run](https://github.com/iamprateeknk-pixel/invexaretail/actions/runs/46449524387/job/141955895965)
 
 # Release artifact verification
 
