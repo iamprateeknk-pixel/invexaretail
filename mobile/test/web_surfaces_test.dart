@@ -2,6 +2,7 @@
 // own role rules, and never with someone else's session on a shared PC.
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -25,6 +26,36 @@ SessionController _controllerFor(String role) => SessionController(
 
 void main() {
   tearDown(() => debugDefaultTargetPlatformOverride = null);
+
+  testWidgets('Windows item lookup keeps the label available after a printer error', (tester) async {
+    const channel = MethodChannel('net.nfet.printing');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    var printRequests = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'printPdf');
+      printRequests++;
+      throw PlatformException(code: 'printer-unavailable');
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    final controller = _controllerFor('AUDITOR')
+      ..items = [const CatalogItem(id: 'i1', code: 'RICE-1', name: 'Rice')];
+    await tester.pumpWidget(MaterialApp(home: HomeShell(controller: controller)));
+    await tester.tap(find.byKey(const ValueKey('quick-scan')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('keyboard-scan-field')), 'RICE-1');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    final printButton = find.byKey(const ValueKey('print-label'));
+    await tester.tap(printButton);
+    await tester.pumpAndSettle();
+    expect(find.text('Could not print the label. Check your printer and try again.'), findsOneWidget);
+    expect(tester.widget<FilledButton>(printButton).onPressed, isNotNull);
+    await tester.tap(printButton);
+    await tester.pumpAndSettle();
+    expect(printRequests, 2);
+  }, variant: const TargetPlatformVariant({TargetPlatform.windows}));
 
   test('only ADMIN sees the Control Panel - the same rule as the web app\'s adminOnly sections', () {
     expect(canOpenControlPanel('ADMIN'), isTrue);

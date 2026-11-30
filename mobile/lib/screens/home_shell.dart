@@ -348,9 +348,17 @@ class _QuickLookupSheet extends StatefulWidget {
 
 class _QuickLookupSheetState extends State<_QuickLookupSheet> {
   int _copies = 1;
+  bool _printing = false;
+  bool _printFailed = false;
 
   Future<void> _print() async {
+    if (_printing) return;
+    setState(() {
+      _printing = true;
+      _printFailed = false;
+    });
     final result = widget.result;
+    final copies = _copies;
     // The built-in PDF font cannot draw Hindi and other scripts, so for such names fetch
     // Noto Sans (Latin + Devanagari) once; offline, fall back to the default font.
     pw.ThemeData? theme;
@@ -365,11 +373,18 @@ class _QuickLookupSheetState extends State<_QuickLookupSheet> {
         theme = null;
       }
     }
-    await Printing.layoutPdf(
-      name: 'Label ${result.item.code}',
-      format: labelPageFormat,
-      onLayout: (_) => buildLabelPdf(result, copies: _copies, theme: theme),
-    );
+    if (!mounted) return;
+    try {
+      await Printing.layoutPdf(
+        name: 'Label ${result.item.code}',
+        format: labelPageFormat,
+        onLayout: (_) => buildLabelPdf(result, copies: copies, theme: theme),
+      );
+    } catch (_) {
+      if (mounted) setState(() => _printFailed = true);
+    } finally {
+      if (mounted) setState(() => _printing = false);
+    }
   }
 
   @override
@@ -399,13 +414,13 @@ class _QuickLookupSheetState extends State<_QuickLookupSheet> {
               children: [
                 IconButton(
                   tooltip: 'Fewer labels',
-                  onPressed: _copies > 1 ? () => setState(() => _copies--) : null,
+                  onPressed: !_printing && _copies > 1 ? () => setState(() => _copies--) : null,
                   icon: const Icon(Icons.remove_circle_outline),
                 ),
                 Text('$_copies', style: Theme.of(context).textTheme.titleMedium),
                 IconButton(
                   tooltip: 'More labels',
-                  onPressed: _copies < 99 ? () => setState(() => _copies++) : null,
+                  onPressed: !_printing && _copies < 99 ? () => setState(() => _copies++) : null,
                   icon: const Icon(Icons.add_circle_outline),
                 ),
                 const Spacer(),
@@ -429,12 +444,17 @@ class _QuickLookupSheetState extends State<_QuickLookupSheet> {
                 ],
                 FilledButton.icon(
                   key: const ValueKey('print-label'),
-                  onPressed: _print,
+                  onPressed: _printing ? null : _print,
                   icon: const Icon(Icons.print_outlined),
-                  label: const Text('Print label'),
+                  label: Text(_printing ? 'Opening…' : 'Print label'),
                 ),
               ],
             ),
+            if (_printFailed)
+              Semantics(
+                liveRegion: true,
+                child: const Text('Could not print the label. Check your printer and try again.'),
+              ),
           ],
         ),
       ),
