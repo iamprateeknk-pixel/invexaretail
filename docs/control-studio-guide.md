@@ -64,7 +64,7 @@ A formula that reads book / variance / reserved / quarantine / value is hidden f
 The **Simple / Advanced** switch at the top of the Control Plane applies to every screen and is remembered on
 your computer. **Simple** shows only plain choices (names, drop-downs, ticks) and a one-line summary of what
 each entry does. **Advanced** also shows the technical bits: keys, raw column/scope lists, the rule's stored
-condition, workflow version, the sample sync test and "Go back to version 1".
+condition, workflow version, and "Go back to version 1".
 
 Every Studio list (Extra fields, Rules, Reports, Automations, Mobile app, and Approvals in the left menu) works
 the same way as Import columns: edit in place, **Add**, the bin icon to remove, then **Save changes** (or
@@ -73,10 +73,10 @@ the same way as Import columns: edit in place, **Add**, the bin icon to remove, 
 | Screen | What you set | Used by the app today? |
 |---|---|---|
 | Extra fields | Field name, record type, value type and whether it must be filled | Published item fields appear in Item Stock Detail. Fields the creator can see and edit also appear in Add item, where required fields must have a value. |
-| Rules | When *this* is more/less than *that* (several conditions = all must be true), then *do this*. **Try your rules** checks a made-up case. | Not yet - only the Try box runs them |
+| Rules | Conditions and actions. **Try your rules** previews an example. | Published rules can block or require approval for supported stock adjustments and transfer confirmations, or create expiry tasks. |
 | Reports | Dataset, columns, calculated columns, exact filters, grouping and schedules | Run a published report on demand in the Reports workspace. Company administrators can also open and export the latest scheduled result. |
 | Automations | When something happens / on a schedule, then do something | Published, enabled rules can send an in-app notification to company admins. They can also create an Exception Inbox task when task delivery is enabled. |
-| Mobile app | Per role: screens, what is kept offline, how long it may stay offline | Not yet - the phone app shows its standard screens |
+| Mobile app | Per role: screens, offline scope, and offline window | Native apps consume published policies. In the Mobile page, choose a role and select **Check published policy** to view its active settings. |
 | Approvals | For supported operations, send amounts above a threshold to a branch manager or administrator. **Try an amount** previews the policy. | Published workflows apply at the approval gate. A stricter company approval rule can still require review. |
 
 Pending approvals keep the workflow version under which they were created.
@@ -86,7 +86,6 @@ policy. If the current version requires approval, the operation needs a
 decision for that version. Repeating the same command within that version
 reuses its request. Previous decisions remain in approval history.
 
-Each of these screens shows a yellow note while the app does not act on it yet, so nobody expects an effect.
 
 For purchase receiving, pick **A purchase receipt is recorded**, choose a notification or task, enable it, then save and publish. Each successful partial or final receipt can trigger the rule once. Retrying a receipt and rejecting a receipt do not trigger another run. Studio shows the configuration version used for each run.
 

@@ -198,6 +198,10 @@ test('HTTP: runtime config is authenticated, company-scoped, and follows Studio 
       assert.equal(after.body.runtime.page.columns.some((entry: { key: string }) => entry.key === columnKey), true);
       assert.equal(after.body.runtime.page.actions.some((action: { key: string }) => action.key === 'export'), false);
       assert.deepEqual(after.body.runtime.mobilePolicy.navigation, ['dashboard', 'stock']);
+      const preview = await json(url, '/studio/v1/runtime?role=ADMIN', { headers: studioAuth });
+      assert.equal(preview.status, 200);
+      assert.equal(preview.body.runtime.version, after.body.runtime.version);
+      assert.deepEqual(preview.body.runtime.mobilePolicy, after.body.runtime.mobilePolicy);
       assert.deepEqual(after.body.runtime.reports.find((entry: { key: string }) => entry.key === reportKey), report);
       assert.deepEqual(after.body.runtime.reports.find((entry: { key: string }) => entry.key === valuationReport.key), valuationReport);
 

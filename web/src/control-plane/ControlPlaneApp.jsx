@@ -373,7 +373,7 @@ function ControlPlaneWorkspace() {
 
         {section === 'workflow' && <WorkflowSection {...cp} />}
 
-        {section === 'mobile' && <MobileSection {...cp} />}
+        {section === 'mobile' && <MobileSection key={company?.id} {...cp} />}
 
         {section === 'integrations' && <IntegrationsSection {...cp} />}
 

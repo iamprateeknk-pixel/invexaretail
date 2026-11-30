@@ -17,7 +17,7 @@ import { listScheduledStudioReportRuns } from '../lib/repositories/studio-report
 import type { TenantContext } from '../lib/tenant-context.js';
 import { getIndustryPack } from '../lib/industry-packs.js';
 import { findCompanyProfile } from '../lib/repository.js';
-import { compareStudioVersions, describeStudioVersion, readStudioVersions } from '../lib/saas/studio-versions.js';
+import { compareStudioVersions, describeStudioVersion, readStudioRuntime, readStudioVersions } from '../lib/saas/studio-versions.js';
 import { studioReportSchedule } from '../lib/saas/studio-report-config.js';
 
 function sendError(res: Response, error: unknown): void {
@@ -895,8 +895,13 @@ studioRouter.get('/versions/:versionId/compare', async (req, res) => {
   }
 });
 
-studioRouter.get('/runtime', (req: Request, res: Response) => {
-  res.json({ success: true, runtime: controlPlane.runtimeConfig(scopedCompany(req), String(req.query.role ?? 'ADMIN')) });
+studioRouter.get('/runtime', async (req: Request, res: Response) => {
+  try {
+    const runtime = await readStudioRuntime(controlPlane, scopedCompany(req), String(req.query.role ?? 'ADMIN'));
+    res.set('Cache-Control', 'no-store').json({ success: true, runtime });
+  } catch (error) {
+    sendError(res, error);
+  }
 });
 
 studioRouter.get('/modules', (_req: Request, res: Response) => {
