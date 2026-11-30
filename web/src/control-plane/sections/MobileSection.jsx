@@ -57,6 +57,7 @@ export function MobileSection({ draft, controlToken }) {
             <p className="font-medium">Published version {published.version}</p>
             {published.mobilePolicy ? <>
               <p>Screens: {published.mobilePolicy.navigation.map((screen) => labelOf(MOBILE_SCREENS, screen)).join(', ') || 'None'}</p>
+              <p>Available offline: {published.mobilePolicy.syncScope?.map((screen) => labelOf(MOBILE_SCREENS, screen)).join(', ') || 'None'}</p>
               <p>Offline window: {published.mobilePolicy.offlineMaxHours} hours</p>
             </> : <p>No published mobile policy for this role.</p>}
           </div>}

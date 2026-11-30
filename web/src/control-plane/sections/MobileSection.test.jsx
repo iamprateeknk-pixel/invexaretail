@@ -13,7 +13,7 @@ test('checks the selected published policy without submitting a stock mutation',
     calls.push({ url: new URL(url, 'https://studio.example.test'), options });
     return { ok: true, json: async () => ({ runtime: {
       version: 7,
-      mobilePolicy: { role: 'STORE_USER', offlineMaxHours: 4, navigation: ['counts'], syncScope: ['counts'] },
+      mobilePolicy: { role: 'STORE_USER', offlineMaxHours: 4, navigation: ['stock', 'counts'], syncScope: ['counts'] },
     } }) };
   };
   render(React.createElement(MobileSection, { draft: { mobilePolicies: [] }, controlToken: 'company-session' }));
@@ -30,4 +30,6 @@ test('checks the selected published policy without submitting a stock mutation',
   assert.equal(calls[0].options.method, 'GET');
   assert.equal(calls[0].options.headers.Authorization, 'Bearer company-session');
   assert.ok(screen.getByText(/Offline window: 4 hours/));
+  assert.ok(screen.getByText('Screens: Stock, Stock counts'));
+  assert.ok(screen.getByText('Available offline: Stock counts'));
 });
