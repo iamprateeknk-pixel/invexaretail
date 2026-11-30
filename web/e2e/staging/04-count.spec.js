@@ -3,18 +3,12 @@ import { expect, test } from '@playwright/test';
 import { currentSection } from '../support.js';
 import { apiContext, apiLogin, guardStaging, signInViaUi } from './staging-support.js';
 
-// Golden journey 4 — stock count flow (audit R10).
-// An ADMIN can record an ad-hoc count (POST /api/v1/stock-counts);
-// operational roles need an assignment first, which is why the staging
-// user must be an admin (see README). The count is recorded for exactly
-// the book quantity of a stocked lot, so the staging data stays
-// variance-free. Re-submitting with the same requestId must NOT create a
-// second count: the API answers 200 { duplicate: true } for a replayed
-// requestId and returns the original count ID.
+// Use an ad-hoc admin count at book quantity to exercise the conflict
+// and receipt paths without changing fixture stock.
 
 guardStaging(test);
 
-test('replay a committed stock count and reject a different quantity for the same request', async ({ page }) => {
+test('reject a stale count revision and preserve one count receipt without changing stock', async () => {
   const { token, user } = await apiLogin();
   expect(user.role, 'staging user must be ADMIN for ad-hoc counts (operational roles need assignments)').toBe('ADMIN');
   const api = await apiContext(token);
@@ -38,16 +32,18 @@ test('replay a committed stock count and reject a different quantity for the sam
     const row = (await stock.json()).items.find((entry) => Number(entry.bookQuantity) > 0 &&
       lots.get(entry.lotId) && !pending.has(entry.lotId));
     expect(row, 'The dedicated location needs a stocked lot without a pending count by this admin').toBeTruthy();
-    const requestId = randomUUID();
-
     const payload = {
       itemId: row.itemId,
       locationId,
       lotNo: lots.get(row.lotId),
       physicalQuantity: Number(row.bookQuantity),
-      requestId,
+      requestId: randomUUID(),
     };
-    const submit = (data) => api.post('/api/v1/stock-counts', { data, headers: { 'X-Mutation-Id': requestId } });
+    const submit = (data) => api.post('/api/v1/stock-counts', { data, headers: { 'X-Mutation-Id': data.requestId } });
+    const staleRequestId = randomUUID();
+    const stale = await submit({ ...payload, requestId: staleRequestId, stockRevision: '0'.repeat(64) });
+    expect(stale.status(), 'A count from a stale revision must conflict').toBe(409);
+    expect((await stale.json()).code).toBe('COUNT_STOCK_CHANGED');
     const first = await submit(payload);
     const firstBody = await first.json().catch(() => ({}));
     expect(first.status(), 'Create a fresh count').toBe(201);
@@ -63,12 +59,20 @@ test('replay a committed stock count and reject a different quantity for the sam
 
     const changed = await submit({ ...payload, physicalQuantity: payload.physicalQuantity + 1 });
     expect(changed.status(), 'The same request ID cannot submit a different quantity').toBe(409);
-    const saved = (await listCounts()).filter((count) => count.requestId === requestId);
+    const counts = await listCounts();
+    expect(counts.some((count) => count.requestId === staleRequestId)).toBe(false);
+    const saved = counts.filter((count) => count.requestId === payload.requestId);
     expect(saved.map(({ id }) => id)).toEqual([firstBody.count.id]);
+    const finalStock = await api.get(`/api/v1/stock/${encodeURIComponent(locationId)}`);
+    expect(finalStock.status()).toBe(200);
+    const finalRow = (await finalStock.json()).items.find((entry) => entry.itemId === row.itemId && entry.lotId === row.lotId);
+    expect(finalRow?.bookQuantity).toBe(row.bookQuantity);
   } finally {
     await api.dispose();
   }
+});
 
+test('browser: the stock counts workspace is reachable', async ({ page }) => {
   await signInViaUi(page);
   const rail = page.getByRole('navigation', { name: 'Primary navigation' });
   await rail.getByRole('button', { name: 'Stock counts' }).click();
