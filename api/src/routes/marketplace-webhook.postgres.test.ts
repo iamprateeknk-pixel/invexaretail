@@ -103,9 +103,16 @@ integration('a replayed delivery reserves once and reconciles through fulfilment
     assert.equal(restocked.status, 200, JSON.stringify(restocked.body));
     const restockReplay = await command('POST', restockPath, token, { disposition: 'RESTOCK' });
     assert.equal(restockReplay.status, 409);
-    const refund = await command('PATCH', `/returns/${returnId}/refund`, token, { status: 'REFUNDED' });
+    const refundPath = `/returns/${returnId}/refund`;
+    const [refund, refundReplay] = await Promise.all([
+      command('PATCH', refundPath, token, { status: 'REFUNDED' }),
+      command('PATCH', refundPath, token, { status: 'REFUNDED' }),
+    ]);
     assert.equal(refund.status, 200, JSON.stringify(refund.body));
     assert.equal(refund.body.returnRequest.refundStatus, 'REFUNDED');
+    assert.equal(refundReplay.status, 200);
+    assert.equal(refundReplay.body.returnRequest.refundedAt, refund.body.returnRequest.refundedAt);
+    assert.equal(await prisma.auditLog.count({ where: { entityId: returnId, action: 'RETURN_REFUND_REFUNDED' } }), 1);
 
     const finalStock = await prisma.stockLedger.aggregate({ where: stockScope, _sum: { onHand: true, reserved: true, quarantine: true } });
     assert.equal(Number(finalStock._sum.onHand), 10);
