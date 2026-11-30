@@ -524,7 +524,7 @@ void main() {
     ];
     await tester.pumpWidget(MaterialApp(home: ConflictCenterScreen(controller: controller)));
     expect(find.text('Needs your decision (2)'), findsOneWidget);
-    expect(find.text('Waiting for connection (1)'), findsOneWidget);
+    expect(find.text('Waiting to sync (1)'), findsOneWidget);
     expect(find.textContaining('Server said: This lot is already submitted'), findsOneWidget);
     expect(find.byKey(const ValueKey('retry-local-1')), findsOneWidget);
     expect(find.byKey(const ValueKey('retry-local-2')), findsNothing, reason: 'a waiting item has nothing to decide yet');

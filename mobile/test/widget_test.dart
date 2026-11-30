@@ -31,6 +31,32 @@ SessionController _controller({AuthUser? user}) {
 }
 
 void main() {
+  testWidgets('the app bar shows saved unsynced work and opens its queue', (tester) async {
+    final controller = _controller(
+      user: const AuthUser(id: 'u1', name: 'User', email: 'user@retail.local', role: 'STORE_USER'),
+    )..queuedCounts = [
+        QueuedCount(
+          localId: 'local-count', userId: 'u1', itemId: 'item-1', locationId: 'loc-1',
+          physicalQuantity: 3, createdAt: '2026-11-30T00:00:00Z',
+        ),
+      ];
+    await tester.pumpWidget(MaterialApp(home: HomeShell(controller: controller)));
+
+    final button = find.byKey(const ValueKey('open-sync-center'));
+    expect(find.descendant(of: button, matching: find.text('1')), findsOneWidget);
+    expect(tester.widget<IconButton>(button).tooltip, 'Sync center · 1 unsynced');
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.text('Waiting to sync (1)'), findsOneWidget);
+
+    controller.queuedCounts.single.status = 'conflict';
+    controller.setNotice('Sync updated');
+    await tester.pump();
+    expect(find.text('Needs your decision (1)'), findsOneWidget);
+    final syncNow = find.byWidgetPredicate((widget) => widget is IconButton && widget.tooltip == 'Sync now');
+    expect(tester.widget<IconButton>(syncNow).onPressed, isNull);
+  });
+
   testWidgets('login screen requires email and password', (tester) async {
     final controller = _controller();
     await tester.pumpWidget(MaterialApp(home: LoginScreen(controller: controller)));

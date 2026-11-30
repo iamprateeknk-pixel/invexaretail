@@ -35,7 +35,7 @@ class ConflictCenterScreen extends StatelessWidget {
             actions: [
               IconButton(
                 tooltip: 'Sync now',
-                onPressed: waiting.isEmpty && needsAttention.isEmpty ? null : controller.flushQueue,
+                onPressed: waiting.isEmpty ? null : controller.flushQueue,
                 icon: const Icon(Icons.sync),
               ),
             ],
@@ -84,9 +84,9 @@ class ConflictCenterScreen extends StatelessWidget {
               ],
               if (waiting.isNotEmpty) ...[
                 const SizedBox(height: 20),
-                Text('Waiting for connection (${waiting.length})', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                Text('Waiting to sync (${waiting.length})', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 4),
-                const Text('These send automatically when the phone is online.', style: TextStyle(color: invexaMuted, fontSize: 12)),
+                const Text('Open the app when connected or tap Sync now to retry.', style: TextStyle(color: invexaMuted, fontSize: 12)),
                 const SizedBox(height: 8),
                 for (final entry in waiting) _EntryCard(controller: controller, entry: entry),
               ],

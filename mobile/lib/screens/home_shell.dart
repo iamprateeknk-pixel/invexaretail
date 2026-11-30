@@ -53,6 +53,9 @@ class _HomeShellState extends State<HomeShell> {
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
+    final unsynced = controller.queuedCounts.length + controller.queuedActions.length;
+    final needsReview = controller.attentionCount;
+    final colors = Theme.of(context).colorScheme;
     final role = controller.user?.role ?? '';
     final navigation = controller.mobileNavigation;
     final home = PlatformCaps.hasDesktopWebView
@@ -77,17 +80,18 @@ class _HomeShellState extends State<HomeShell> {
         title: Text(home.destinations[safeIndex].id == 'home' ? home.title : home.destinations[safeIndex].label),
         actions: [
           _LiveStatusIcon(status: controller.liveStatus),
-          if (controller.queuedCounts.isNotEmpty || controller.queuedActions.isNotEmpty)
+          if (unsynced > 0)
             IconButton(
               key: const ValueKey('open-sync-center'),
-              tooltip: controller.attentionCount > 0 ? 'Sync center - ${controller.attentionCount} need your decision' : 'Sync center',
+              tooltip: 'Sync center · $unsynced unsynced${needsReview > 0 ? ' · $needsReview for review' : ''}',
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(builder: (_) => ConflictCenterScreen(controller: controller)),
               ),
-              icon: Badge(
-                isLabelVisible: controller.attentionCount > 0,
-                label: Text('${controller.attentionCount}'),
-                child: const Icon(Icons.sync_problem_outlined),
+              icon: Badge.count(
+                count: unsynced,
+                backgroundColor: needsReview > 0 ? colors.error : colors.primary,
+                textColor: needsReview > 0 ? colors.onError : colors.onPrimary,
+                child: Icon(needsReview > 0 ? Icons.sync_problem_outlined : Icons.sync),
               ),
             ),
           // On Windows the workspace and Control Panel are side-menu tabs instead.
