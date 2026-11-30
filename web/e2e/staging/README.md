@@ -73,6 +73,7 @@ Transfers, counts and fulfilled orders create staging records. Keep them as evid
 | `05-order-fulfil.spec.js` | order fulfil and replay | At `E2E_ORDER_LOCATION`, reserve and fulfil one unit. Replaying the command and trying a new command leave exactly one unit deducted and the reservation released. |
 | `06-late-import.spec.js` | late import and reversal | At `E2E_IMPORT_LOCATION`, the same rows are deduplicated, one late sale posts, the invalid row is exported, and reversal restores stock without moving the sales checkpoint. |
 | `07-purchase-receipt.spec.js` | purchase receipt and putaway | At `E2E_PURCHASE_LOCATION`, required quality checks gate receipt, replay posts only once, and stock, quarantine, putaway, report, journal, and audit agree. |
+| `08-tenant-isolation.spec.js` | two companies sharing a SKU | Both companies find and adjust their own fixture. Foreign item detail and adjustments return 404, and each audit export contains only its own adjustment. |
 
 ## Transfer settings
 
@@ -93,3 +94,9 @@ The warehouse needs an active putaway bin. Use an item covered by an active
 receiving checklist, and a fixture where the staging admin can approve the
 test order of 20 units at a unit cost of 1. The journey retains its purchase
 order, lots, quarantine, and movement evidence.
+
+Store `E2E_SECOND_COMPANY_EMAIL` and `E2E_SECOND_COMPANY_PASSWORD` as staging
+environment secrets for an admin in a different test company. Set the shared
+`E2E_SHARED_SKU` variable to a dedicated SKU present in both companies. Each
+needs an available lot with at least two units and permission to post an
+adjustment. The journey restores both stock totals and retains the audit rows.

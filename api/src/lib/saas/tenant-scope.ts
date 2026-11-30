@@ -129,6 +129,15 @@ export function enforceOperationalCompanyScope(req: Request, res: Response, next
     next();
     return;
   }
+  // These item handlers resolve the item and any related resources within the
+  // caller's company. Let them return the same response for missing/foreign ids.
+  const method = req.method;
+  const path = req.path ?? '';
+  if (((method === 'GET' || method === 'HEAD') && /^\/items\/[^/]+\/stock-detail\/?$/i.test(path)) ||
+      (method === 'POST' && /^\/items\/[^/]+\/adjust\/?$/i.test(path))) {
+    next();
+    return;
+  }
   const ids = [
     ...collectIds(req, LOCATION_KEYS),
     ...collectIds(req, ITEM_KEYS),
