@@ -3,7 +3,7 @@
 // outbox together, idempotent). Skipped unless TEST_DATABASE_URL is set.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
@@ -30,9 +30,11 @@ const integration = databaseUrl ? test : test.skip;
 
 integration('database login only upgrades passwords bcrypt can verify in full', async () => {
   const company = await prisma.companyProfile.create({ data: { id: randomUUID(), name: 'Legacy login company' } });
-  for (const password of [randomUUID(), 'é'.repeat(36) + randomUUID()]) {
+  for (const [password, legacyHash] of [
+    ['invexa-legacy-test-password', '3bbfc9fea970c558abe822f1a06d832bf76d22659121caf9f586f16ac429ea01'],
+    ['é'.repeat(36) + 'full-password', '5339e74a4e1d64debeb502c593d4dbf80ad7dd6228046b76a8d95c74bc44287e'],
+  ]) {
     const email = `${randomUUID()}@test.invexa.local`;
-    const legacyHash = createHash('sha256').update(password).digest('hex');
     const user = await prisma.user.create({ data: {
       name: 'Legacy login fixture', email, passwordHash: legacyHash, role: 'ADMIN', assignedLocations: '[]', companyId: company.id,
     } });

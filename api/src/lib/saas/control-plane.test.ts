@@ -1,19 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { ControlPlane, ControlPlaneError } from './control-plane.js';
 
 test('platform login upgrades a legacy password only after successful verification', () => {
   const plane = new ControlPlane();
   const user = plane.platformUsers.get('platform-super-1')!;
-  const legacyHash = createHash('sha256').update(plane.seedPassword).digest('hex');
+  const password = 'invexa-legacy-test-password';
+  const legacyHash = '3bbfc9fea970c558abe822f1a06d832bf76d22659121caf9f586f16ac429ea01';
   user.passwordHash = legacyHash;
   assert.throws(() => plane.platformLogin(user.email, 'wrong-password'), { code: 'INVALID_CREDENTIALS' });
   assert.equal(user.passwordHash, legacyHash);
-  assert.equal(plane.platformLogin(user.email, plane.seedPassword).user.id, user.id);
+  assert.equal(plane.platformLogin(user.email, password).user.id, user.id);
   const upgraded = user.passwordHash;
   assert.match(upgraded, /^\$2[aby]\$12\$/);
-  assert.equal(plane.platformLogin(user.email, plane.seedPassword).user.id, user.id);
+  assert.equal(plane.platformLogin(user.email, password).user.id, user.id);
   assert.equal(user.passwordHash, upgraded);
 });
 
@@ -22,7 +22,7 @@ test('platform login preserves full verification for legacy passwords beyond the
   const user = plane.platformUsers.get('platform-super-1')!;
   const prefix = 'é'.repeat(36);
   const password = prefix + 'full-password';
-  const legacyHash = createHash('sha256').update(password).digest('hex');
+  const legacyHash = '5339e74a4e1d64debeb502c593d4dbf80ad7dd6228046b76a8d95c74bc44287e';
   user.passwordHash = legacyHash;
   assert.equal(plane.platformLogin(user.email, password).user.id, user.id);
   assert.equal(user.passwordHash, legacyHash);

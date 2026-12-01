@@ -6,7 +6,7 @@
 // DB-only - skipped unless TEST_DATABASE_URL is set.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { checkApprovalGate, decideApprovalRequest } from '../approval-rules.js';
 import { prisma } from '../db.js';
 import { createEnhancedUser } from '../enterprise-repository.js';
@@ -32,10 +32,10 @@ integration('a platform password upgraded on login survives hydration on another
   try {
     const id = randomUUID();
     const email = `${id}@test.invexa.local`;
-    const password = randomUUID();
+    const password = 'invexa-legacy-test-password';
     await prisma.controlPlanePlatformUser.create({ data: {
       id, email, name: 'Legacy login fixture', status: 'active',
-      passwordHash: createHash('sha256').update(password).digest('hex'),
+      passwordHash: '3bbfc9fea970c558abe822f1a06d832bf76d22659121caf9f586f16ac429ea01',
     } });
     const plane = new ControlPlane();
     await hydrateControlPlaneRows(plane);
