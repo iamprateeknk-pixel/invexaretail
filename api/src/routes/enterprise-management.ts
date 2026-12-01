@@ -1,5 +1,6 @@
 // Enterprise management routes for companies, branches, users
 import { type Request, type Response, Router } from 'express';
+import { randomBytes } from 'node:crypto';
 import { extractToken, requireAuth } from './enterprise-auth.js';
 import * as repo from '../lib/enterprise-repository.js';
 import { hashPassword } from '../lib/otp-auth.js';
@@ -279,7 +280,7 @@ router.post('/companies/:companyId/users', (req: Request, res: Response) => {
     }
 
     // Create temporary password
-    const tempPassword = Math.random().toString(36).slice(-8);
+    const tempPassword = randomBytes(18).toString('base64url');
 
     const user = repo.createEnhancedUser({
       companyId,
@@ -292,9 +293,6 @@ router.post('/companies/:companyId/users', (req: Request, res: Response) => {
       passwordHash: hashPassword(tempPassword),
       status: 'active',
     });
-
-    // In production, send email with temporary password and OTP setup link
-    console.log(`[USER CREATION] Email: ${email}, Temp Password: ${tempPassword}`);
 
     // Log audit
     repo.logAuditAction({

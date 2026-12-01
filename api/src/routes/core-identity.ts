@@ -3,6 +3,7 @@
 // profile. Extracted verbatim from core.ts; the composer mounts
 // this router at the cluster's original registration position.
 import { type Request, type Response, Router } from 'express';
+import { randomUUID } from 'node:crypto';
 import { requireAuth } from './enterprise-auth.js';
 import * as enterpriseRepo from '../lib/enterprise-repository.js';
 import { hashPassword, validatePassword } from '../lib/otp-auth.js';
@@ -412,7 +413,7 @@ router.post('/users', async (req: Request, res: Response) => {
     return res.status(409).json({ message: 'A user with this email already exists.' });
   }
 
-  const id = `user-${Math.random().toString(36).slice(2, 9)}`;
+  const id = `user-${randomUUID()}`;
   const passwordHash = hashPassword(password);
   const record: UserRecord = { id, email: normalizedEmail, name: name.trim(), role: role as Role, assignedLocationIds: locationIds };
 
