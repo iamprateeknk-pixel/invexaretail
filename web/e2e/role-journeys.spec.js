@@ -52,6 +52,9 @@ test('stock overview and navigation fit a narrow mobile viewport', async ({ page
 test('a mobile transfer exposes receiving without horizontal scrolling', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await mockApi(page, 'STORE_USER');
+  await page.route('**/api/v1/qc-templates', (route) => route.fulfill({ json: { templates: [{
+    id: 'template-1', label: 'Receiving inspection', checks: [{ key: 'SEAL_INTACT', label: 'Seal intact' }],
+  }] } }));
   await page.route('**/api/v1/transfers/list', (route) => route.fulfill({ json: { transfers: [{
     id: 'transfer-1',
     sourceLocationId: 'warehouse-1',
@@ -70,6 +73,20 @@ test('a mobile transfer exposes receiving without horizontal scrolling', async (
   await card.getByRole('button', { name: 'Receive', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Receive Transfer by Lot' });
   await expect(dialog).toBeVisible();
+  const post = dialog.getByRole('button', { name: 'Post Lot Receipt' });
+  const good = dialog.getByRole('spinbutton', { name: 'Good stock' });
+  await good.fill('13');
+  await expect(dialog.getByRole('status')).toContainText('exceed the remaining quantity');
+  await expect(post).toBeDisabled();
+  await good.fill('10');
+  await dialog.getByRole('spinbutton', { name: 'Damaged' }).fill('2');
+  await expect(post).toBeEnabled();
+  const inspection = dialog.getByRole('group', { name: 'Seal intact' });
+  await inspection.getByRole('radio', { name: 'Fail' }).check();
+  await expect(inspection.getByRole('radio', { name: 'Fail' })).toBeChecked();
+  await expect(inspection.getByRole('radio', { name: 'Pass' })).not.toBeChecked();
+  const footer = await post.boundingBox();
+  expect(footer.y + footer.height).toBeLessThanOrEqual(800);
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
 
