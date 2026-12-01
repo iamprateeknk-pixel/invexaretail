@@ -29,6 +29,7 @@ import 'scan_screen.dart';
 import 'stock_screen.dart';
 import 'transfers_screen.dart';
 import 'work_screen.dart';
+import 'control_panel_tab.dart';
 import 'desktop_web_screen.dart';
 import 'workspace_screen.dart';
 
@@ -256,17 +257,7 @@ class _HomeShellState extends State<HomeShell> {
           unavailableMessage: 'Could not sign you in to the workspace. Check the connection and retry.',
         );
       case 'control':
-        final controlPanel = controlPanelFromEnvironment();
-        return DesktopWebView(
-          key: ValueKey('control-$sessionKey'),
-          sessionKey: sessionKey,
-          trustedOrigins: {
-            ...workspaceWebOrigins(workspaceFromEnvironment(), environmentFromDefines()),
-            if (controlPanel != null) controlPanel.origin,
-          },
-          resolveTarget: () async => controlPanel,
-          unavailableMessage: 'The Control Panel is unavailable for this build.',
-        );
+        return ControlPanelTab(key: ValueKey('control-$sessionKey'), controller: controller, sessionKey: sessionKey);
       case 'work':
         return WorkScreen(
           controller: controller,
