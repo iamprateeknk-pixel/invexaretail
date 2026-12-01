@@ -122,13 +122,13 @@ export function useWorkspaceHydration({
     const firstItem = itemsResponse.items[0];
     const firstLot = firstItem?.lots?.[0];
     if (firstItem && firstLot) {
-      setCountForm({ itemId: firstItem.id, lotNo: firstLot.lotNo, physicalQuantity: 0 });
       setTransferForm((current) => ({ ...current, itemId: firstItem.id, lotId: firstLot.id }));
     }
     setLocationId(selectedLocation ?? 'loc-1');
   }
   loadAppDataRef.current = hydrateWorkspace;
   resetWorkspaceRef.current = () => {
+    setCountForm({ itemId: '', lotNo: '', physicalQuantity: '' });
     setLocations([]);
     setItems([]);
     setStockRows([]);

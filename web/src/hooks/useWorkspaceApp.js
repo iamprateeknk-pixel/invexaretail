@@ -55,6 +55,7 @@ export function useWorkspaceApp() {
 
   const countDomain = useWorkspaceCounts({
     authToken,
+    userId: session?.user?.id,
     role,
     locationId: core.locationId,
     items: core.items,

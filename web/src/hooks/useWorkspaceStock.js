@@ -115,12 +115,11 @@ export function useWorkspaceStock({
     const gs1Lot = gs1?.batchOrLot ? item.lots?.find((lot) => lot.lotNo.toUpperCase() === gs1.batchOrLot.toUpperCase()) : null;
     const resolvedLot = matchedLot ?? gs1Lot;
     const row = stockRows.find((entry) => entry.itemId === item.id && entry.locationId === locationId);
-    setCountForm((current) => ({
-      ...current,
+    setCountForm({
       itemId: item.id,
-      lotNo: resolvedLot?.lotNo ?? gs1?.batchOrLot ?? item.lots?.[0]?.lotNo ?? '',
-      ...(gs1?.quantity !== undefined ? { physicalQuantity: gs1.quantity } : {}),
-    }));
+      lotNo: resolvedLot?.lotNo ?? gs1?.batchOrLot ?? (item.lots?.length === 1 ? item.lots[0].lotNo : ''),
+      physicalQuantity: gs1?.quantity ?? '',
+    });
     setSelectedItem({
       ...row,
       itemId: item.id,

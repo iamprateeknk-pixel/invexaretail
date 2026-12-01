@@ -49,6 +49,42 @@ test('stock overview and navigation fit a narrow mobile viewport', async ({ page
   await expect.poll(() => currentSection(page)).toBe('transfers');
 });
 
+test('mobile blind counting requires an explicit quantity and retries the same submission', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await mockApi(page, 'STORE_USER');
+  await page.route('**/api/v1/count-assignments/mine', (route) => route.fulfill({ json: { assignments: [{
+    id: 'assignment-1', itemId: 'item-1', locationId: 'loc-1', assignedToId: 'u-STORE_USER', status: 'ASSIGNED',
+  }] } }));
+  const submissions = [];
+  await page.route('**/api/v1/stock-counts', (route) => {
+    submissions.push(route.request().postDataJSON());
+    return submissions.length === 1 ? route.abort('connectionrefused') : route.fulfill({ status: 201, json: { count: { id: 'count-1' } } });
+  });
+  await page.goto('/');
+  await submitSignIn(page);
+
+  const submit = page.getByRole('button', { name: 'Submit count' });
+  const quantity = page.getByRole('spinbutton', { name: 'Physical quantity' });
+  await page.getByRole('button', { name: 'Select assigned item…' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: /Rice 5kg/ }).click();
+  await expect(page.getByLabel('Lot number')).toHaveValue('LOT-01');
+  await expect(quantity).toHaveValue('');
+  await expect(submit).toBeDisabled();
+
+  await quantity.fill('0');
+  await quantity.press('Enter');
+  await expect.poll(() => submissions.length).toBe(1);
+  await expect(submit).toBeEnabled();
+  await expect(quantity).toHaveValue('0');
+  await submit.click();
+  await expect.poll(() => submissions.length).toBe(2);
+  expect(submissions[0].physicalQuantity).toBe(0);
+  expect(submissions[0].requestId).toBeTruthy();
+  expect(submissions[1]).toEqual(submissions[0]);
+  await expect(quantity).toHaveValue('');
+  await expect(submit).toBeDisabled();
+});
+
 test('authenticated startup reaches a loaded command center', async ({ page }, testInfo) => {
   await signIn(page);
   const elapsed = await measureWorkspaceStartup(page);

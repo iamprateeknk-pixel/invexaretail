@@ -1,10 +1,13 @@
 import { API_BASE, apiRequest } from '../lib/api-client';
-import { countReviewNoteIsValid, isCountManager, isCountWorker } from '../lib/count-review';
+import { countReviewNoteIsValid, isCountManager, isCountWorker, parsePhysicalCount } from '../lib/count-review';
 import { normalizeCounts } from '../lib/workspace';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+
+const EMPTY_COUNT = { itemId: '', lotNo: '', physicalQuantity: '' };
 
 export function useWorkspaceCounts({
   authToken,
+  userId,
   role,
   locationId,
   items,
@@ -24,7 +27,9 @@ export function useWorkspaceCounts({
   const [cycleCountPlan, setCycleCountPlan] = useState(null);
   const [cycleCountClasses, setCycleCountClasses] = useState(['A']);
   const [cycleCountStoreUserId, setCycleCountStoreUserId] = useState('');
-  const [countForm, setCountForm] = useState({ itemId: 'sku-001', lotNo: 'LOT-331', physicalQuantity: 41 });
+  const [countForm, setCountForm] = useState(EMPTY_COUNT);
+  const countAttempt = useRef(null);
+  const countPosting = useRef(false);
   const [countStatusFilter, setCountStatusFilter] = useState('all');
   const [selectedCountTask, setSelectedCountTask] = useState(null);
   const [reviewingCount, setReviewingCount] = useState(null);
@@ -45,13 +50,33 @@ export function useWorkspaceCounts({
   }, [activeSection, authToken, locationId, role, assignments, setModuleWarning]);
 
   async function submitBlindCount() {
+    const physicalQuantity = parsePhysicalCount(countForm.physicalQuantity);
+    const lotNo = countForm.lotNo.trim();
+    if (countPosting.current || !authToken || !countForm.itemId || !locationId || !lotNo || physicalQuantity === null) return;
+    const payload = { itemId: countForm.itemId, locationId, physicalQuantity, lotNo, mode: 'manual' };
+    const intent = JSON.stringify([userId, payload]);
+    if (countAttempt.current?.intent !== intent) countAttempt.current = { intent, requestId: crypto.randomUUID() };
+    const { requestId } = countAttempt.current;
+    countPosting.current = true;
     try {
       setSubmitLoading(true);
       await apiRequest('/api/v1/stock-counts', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${authToken}` },
-        body: JSON.stringify({ itemId: countForm.itemId, locationId, physicalQuantity: Number(countForm.physicalQuantity), lotNo: countForm.lotNo, mode: 'manual' }),
+        headers: { Authorization: `Bearer ${authToken}`, 'X-Mutation-Id': requestId },
+        body: JSON.stringify({ ...payload, requestId }),
       });
+      countAttempt.current = null;
+      setCountForm(EMPTY_COUNT);
+      showToast('Stock count submitted successfully!', 'success');
+      addNotification('Stock Count Submitted', `${payload.itemId}: ${physicalQuantity} units`, 'success');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Unable to submit count.', 'error');
+      return;
+    } finally {
+      countPosting.current = false;
+      setSubmitLoading(false);
+    }
+    try {
       const refreshed = await apiRequest('/api/v1/counts', { headers: { Authorization: `Bearer ${authToken}` } });
       setCounts(normalizeCounts(refreshed.counts, items, locations));
       if (isCountWorker(role)) {
@@ -60,20 +85,15 @@ export function useWorkspaceCounts({
         const assignmentsRefreshed = await apiRequest(path, { headers: { Authorization: `Bearer ${authToken}` } });
         setAssignments(assignmentsRefreshed.assignments ?? []);
       }
-      showToast('Stock count submitted successfully!', 'success');
-      addNotification('Stock Count Submitted', `${countForm.itemId}: ${countForm.physicalQuantity} units`, 'success');
-      setCountForm({ itemId: 'sku-001', lotNo: 'LOT-331', physicalQuantity: 0 });
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Unable to submit count.', 'error');
-    } finally {
-      setSubmitLoading(false);
+    } catch {
+      setModuleWarning('The count was saved. Refresh the workspace to update the queue.');
     }
   }
 
   function pickAssignment(assignment) {
     const item = items.find((candidate) => candidate.id === assignment.itemId);
-    const lotNo = item?.lots?.[0]?.lotNo ?? '';
-    setCountForm({ itemId: assignment.itemId, lotNo, physicalQuantity: 0 });
+    const lotNo = item?.lots?.length === 1 ? item.lots[0].lotNo : '';
+    setCountForm({ itemId: assignment.itemId, lotNo, physicalQuantity: '' });
   }
 
   async function submitCycleCountAssign() {
