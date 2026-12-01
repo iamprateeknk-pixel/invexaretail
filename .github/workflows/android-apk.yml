@@ -76,7 +76,8 @@ jobs:
           INVEXA_STAGING_API_ORIGIN: ${{ vars.INVEXA_STAGING_API_ORIGIN }}
           INVEXA_STAGING_WEB_ORIGIN: ${{ vars.INVEXA_STAGING_WEB_ORIGIN }}
           INVEXA_STAGING_CONTROL_ORIGIN: ${{ vars.INVEXA_STAGING_CONTROL_ORIGIN }}
-        run: dart run scripts/write_build_defines.dart "$RUNNER_TEMP/invexa-build-defines.json"
+        # This configuration-only script does not need native build hooks.
+        run: dart --disable-dart-dev scripts/write_build_defines.dart "$RUNNER_TEMP/invexa-build-defines.json"
       - name: Analyze
         working-directory: mobile
         run: flutter analyze --no-fatal-infos
