@@ -432,12 +432,14 @@ router.post('/login', loginLimiter, async (req: Request, res: Response) => {
     // replaced with bcrypt and saved, so the weak format disappears account
     // by account without locking anyone out. A failed save only postpones
     // the upgrade to the next login; it never fails this one.
-    const upgradedHash = upgradeVerifiedPasswordHash(password, user.passwordHash);
+    const verifiedHash = user.passwordHash;
+    const upgradedHash = upgradeVerifiedPasswordHash(password, verifiedHash);
     if (upgradedHash) {
-      user.passwordHash = upgradedHash;
       try {
-        const { persistUserPasswordHash } = await import('../lib/persistence.js');
-        await persistUserPasswordHash(user.id, upgradedHash);
+        const { upgradeUserPasswordHash } = await import('../lib/persistence.js');
+        if (await upgradeUserPasswordHash(user.id, verifiedHash, upgradedHash) && user.passwordHash === verifiedHash) {
+          user.passwordHash = upgradedHash;
+        }
       } catch (error) {
         console.error('Legacy password hash upgrade failed:', error);
       }

@@ -76,10 +76,7 @@ export async function authenticateUser(email: string, password: string, requeste
     // Upgrade only if bcrypt can verify the full legacy password.
     if (!verifyPassword(password, user.passwordHash)) throw new Error('Invalid email or password.');
     const upgradedHash = upgradeVerifiedPasswordHash(password, user.passwordHash);
-    if (upgradedHash) await prisma.user.updateMany({
-      where: { id: user.id, passwordHash: user.passwordHash },
-      data: { passwordHash: upgradedHash },
-    });
+    if (upgradedHash) await upgradeUserPasswordHash(user.id, user.passwordHash, upgradedHash);
   }
   return {
     id: user.id,
@@ -1480,10 +1477,14 @@ export async function persistUserUpdate(user: UserRecord, passwordHash?: string)
   });
 }
 
-export async function persistUserPasswordHash(userId: string, passwordHash: string): Promise<void> {
-  if (!databaseEnabled) return;
+export async function upgradeUserPasswordHash(userId: string, verifiedHash: string, passwordHash: string): Promise<boolean> {
+  if (!databaseEnabled) return true;
   requireDatabase();
-  await prisma.user.update({ where: { id: userId }, data: { passwordHash } });
+  const result = await prisma.user.updateMany({
+    where: { id: userId, passwordHash: verifiedHash },
+    data: { passwordHash },
+  });
+  return result.count === 1;
 }
 
 export async function persistUserDelete(userId: string): Promise<void> {

@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import { prisma } from './db.js';
-import { authenticateUser, persistConfirmedPickAllocations, persistCount, persistCountBatch, persistCountReview, persistTransfer } from './persistence.js';
+import { authenticateUser, persistConfirmedPickAllocations, persistCount, persistCountBatch, persistCountReview, persistTransfer, upgradeUserPasswordHash } from './persistence.js';
 import { createOrderWithReservation, fulfillOrder } from './orders.js';
 import { drainStudioAutomationRuns, listStudioAutomationRuns } from './saas/studio-automation-worker.js';
 import { queueStudioBusinessEvent } from './saas/studio-business-events.js';
@@ -48,6 +48,8 @@ integration('database login only upgrades passwords bcrypt can verify in full', 
     } else {
       assert.match(saved.passwordHash, /^\$2[aby]\$12\$/);
       assert.equal((await authenticateUser(email, password)).id, user.id);
+      assert.equal(await upgradeUserPasswordHash(user.id, legacyHash, randomUUID()), false);
+      assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).passwordHash, saved.passwordHash);
     }
   }
 });
