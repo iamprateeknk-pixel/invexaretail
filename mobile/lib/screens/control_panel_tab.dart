@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../config/env.dart';
 import '../config/theme.dart';
 import '../config/web_surfaces.dart';
 import '../models/models.dart';
@@ -88,6 +89,8 @@ class _ControlPanelTabState extends State<ControlPanelTab> {
   Widget build(BuildContext context) {
     final linked = _linked;
     if (linked == null) return const Center(child: CircularProgressIndicator());
+    final panel = controlPanelFromEnvironment();
+    if (panel == null) return const Center(child: Text('Control Panel is unavailable in this environment.'));
     final api = widget.controller.api;
     return Column(children: [
       Material(
@@ -115,8 +118,8 @@ class _ControlPanelTabState extends State<ControlPanelTab> {
         child: DesktopWebView(
           key: ValueKey('control-${widget.sessionKey}-$_generation'),
           sessionKey: widget.sessionKey,
-          trustedHosts: controlPanelHosts,
-          resolveTarget: () async => linked ? controlPanelUri(api.controlPanelHandoffCode) : Uri.parse(controlPanelOrigin),
+          trustedOrigins: {panel.origin},
+          resolveTarget: () async => linked ? controlPanelUri(api.controlPanelHandoffCode, panel: panel) : panel,
         ),
       ),
     ]);

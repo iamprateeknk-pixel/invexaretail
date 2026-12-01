@@ -37,8 +37,8 @@ Future<Uri?> signedInWorkspaceUri(Uri workspace, Future<String> Function() fetch
 /// never sent to a server), or the plain panel - which asks for the platform sign-in - when this user
 /// is not linked or no code could be fetched. Falling back is safe here: the panel holds no session of
 /// its own, because each open wipes its storage first.
-Future<Uri> controlPanelUri(Future<String> Function() fetchLinkCode) async {
-  final plain = Uri.parse(controlPanelOrigin);
+Future<Uri> controlPanelUri(Future<String> Function() fetchLinkCode, {Uri? panel}) async {
+  final plain = panel ?? Uri.parse(controlPanelOrigin);
   try {
     final code = await fetchLinkCode();
     if (code.trim().isEmpty) return plain;

@@ -644,7 +644,7 @@ router.delete('/control-link', extractToken, requireAuth, loginLimiter, async (r
 router.post('/control-link/handoff', extractToken, requireAuth, loginLimiter, async (req: Request, res: Response) => {
   try {
     const session = await linkedPlatformSession(req.user!);
-    const { code, expiresInSeconds } = createHandoff({ platformToken: session.token, user: session.user, companies: session.companies }, Date.now(), 'panel');
+    const { code, expiresInSeconds } = await createHandoff({ platformToken: session.token, user: session.user, companies: session.companies }, Date.now(), 'panel');
     res.setHeader('Cache-Control', 'no-store');
     return res.status(201).json({ success: true, code, expiresInSeconds });
   } catch (error) {

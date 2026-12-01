@@ -34,7 +34,13 @@ integration('a platform password upgraded on login survives hydration on another
     const email = `${id}@test.invexa.local`;
     const password = 'invexa-legacy-test-password';
     const seedPlane = new ControlPlane();
+    const defaultOperator = seedPlane.platformUsers.get('platform-super-1')!;
     await hydrateControlPlaneRows(seedPlane);
+    // A shared CI shard can already have row state without the default operator.
+    // Keep the fixture used by the independent-review scenarios in this suite.
+    if (!seedPlane.platformUsers.has(defaultOperator.id)) {
+      seedPlane.platformUsers.set(defaultOperator.id, defaultOperator);
+    }
     seedPlane.platformUsers.set(id, {
       id, email, name: 'Legacy login fixture', status: 'active',
       passwordHash: '3bbfc9fea970c558abe822f1a06d832bf76d22659121caf9f586f16ac429ea01',

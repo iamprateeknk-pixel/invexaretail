@@ -656,10 +656,9 @@ export class ControlPlane {
   }
 
   platformLogin(email: string, password: string): { user: Omit<PlatformUser, 'passwordHash'>; token: string; companies: CompanyRecord[] } {
-    const user = [...this.platformUsers.values()].find((entry) => entry.email === email.toLowerCase());
-    if (!user || user.status !== 'active' || !verifyPassword(password, user.passwordHash)) {
-      throw new ControlPlaneError('Invalid credentials', 'INVALID_CREDENTIALS', 401);
-    }
+    const user = this.verifyPlatformCredentials(email, password);
+    const upgradedHash = upgradeVerifiedPasswordHash(password, user.passwordHash);
+    if (upgradedHash) user.passwordHash = upgradedHash;
     return this.issuePlatformSession(user, { email: user.email });
   }
 
