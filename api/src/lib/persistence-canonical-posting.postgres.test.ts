@@ -498,6 +498,7 @@ integration('an offline KG count survives intervening sales, then a fractional b
       payload: { mode: 'weight', locationId: f.loc.id, totalQuantity: command.totalQuantity },
     };
     assert.equal((await syncCount({ ...offline, permit: undefined })).status, 400);
+    assert.equal((await syncCount({ ...offline, revision: undefined })).status, 400);
     assert.equal(await prisma.countSubmissionReceipt.count({ where: { companyId: f.companyId } }), 0);
     const accepted = await syncCount(offline);
     assert.equal(accepted.status, 201, JSON.stringify(accepted.body));
