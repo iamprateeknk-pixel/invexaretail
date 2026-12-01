@@ -33,6 +33,34 @@ These were measured on 2026-09-25 with `npm audit --omit=dev` in each folder (`w
 - Evidence/photo uploads: magic-byte MIME check and 15 MB limit (`lib/transfer-evidence.ts`, `multer`). Evidence is served through short-lived (default 5 min, max 1 h), company-bound HMAC links (`routes/evidence-access.ts`, `lib/signed-access.ts`). **Not done:** malware scanning and object storage - both need infrastructure.
 - Marketplace webhooks: HMAC signature, and (Week 15) SKU and fulfilment-location resolution scoped to the connector's own company.
 
+## Retiring legacy password verification
+
+The workspace and Control Panel upgrade a verified legacy password to bcrypt
+when it fits bcrypt's 72-byte limit. Accounts that still have a legacy hash
+after the migration window, including accounts with longer passwords, need
+an owner-coordinated reset before removing the compatibility verifier.
+
+On an approved database, use read-only access to collect these counts. The
+query returns no account identifiers or credential values.
+
+```sql
+SELECT 'workspace' AS account_store,
+       COUNT(*) FILTER (WHERE "passwordHash" ~ '^[0-9a-f]{64}$') AS legacy_sha256,
+       COUNT(*) FILTER (WHERE "passwordHash" !~ '^\$2' AND "passwordHash" !~ '^[0-9a-f]{64}$') AS other_non_bcrypt
+FROM "User"
+UNION ALL
+SELECT 'control_panel',
+       COUNT(*) FILTER (WHERE "passwordHash" ~ '^[0-9a-f]{64}$'),
+       COUNT(*) FILTER (WHERE "passwordHash" !~ '^\$2' AND "passwordHash" !~ '^[0-9a-f]{64}$')
+FROM "ControlPlanePlatformUser";
+```
+
+Record the environment, verification date, and counts for both stores.
+Resolve remaining legacy credentials and investigate any unexpected format.
+Remove the verifier in a separate reviewed change after both counts are
+zero on the release target. Rehearse workspace and Control Panel sign-in
+before promoting that change.
+
 ## Not verified here
 
 CSP has not been checked against the deployed web origin, and no penetration test or external scan was run. Those need the staging environment.
