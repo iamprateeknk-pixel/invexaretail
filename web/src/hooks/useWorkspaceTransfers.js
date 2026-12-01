@@ -1,6 +1,7 @@
 import { API_BASE, apiRequest } from '../lib/api-client';
 import { buildTransferSlipDocument } from '../lib/print-labels';
 import { normalizeTransfers } from '../lib/workspace';
+import { receiptQuantityError } from '../lib/transfer-lifecycle';
 import { useState } from 'react';
 
 export function useWorkspaceTransfers({
@@ -163,16 +164,9 @@ export function useWorkspaceTransfers({
 
   async function submitTransferReceipt() {
     if (!receivingTransfer || !receiveForm.lines.length) return;
-    const invalid = receiveForm.lines.some((line) => {
-      // Excess is deliberately excluded from the requested-quantity cap -
-      // it is quantity beyond what was asked for, held in quarantine
-      // pending an explicit Exception Inbox accept/reject decision.
-      const capped = line.receivedQty + line.damagedQty + line.shortageQty;
-      const excess = Number(line.excessQty || 0);
-      return capped + excess <= 0 || capped > line.remainingQty + 1e-8 || excess < 0;
-    });
-    if (invalid) {
-      showToast('Each lot total must be positive, and received/damaged/shortage cannot exceed the remaining quantity.', 'error');
+    const quantityError = receiveForm.lines.map(receiptQuantityError).find(Boolean);
+    if (quantityError) {
+      showToast(quantityError, 'error');
       return;
     }
     try {
