@@ -42,8 +42,13 @@ test('a warehouse picker can open an assigned task on a phone without scrolling 
     transferId, locationId: 'loc-1', status: 'WAITING_PICKER', assignedToMe: true,
     lines: [{ itemId: 'item-1', lotId: 'lot-1', quantity: 3 }],
   }] } }));
+  const lines = Array.from({ length: 6 }, (_, index) => ({
+    lineId: `line-${index}`, itemId: `item-${index}`, lotId: `lot-${index}`,
+    itemCode: `SKU-${index}`, itemName: `Rice ${index}`, lotNo: `LOT-${index}`, unit: 'PCS',
+    lotAvailable: 3, remainingQty: 3, requestedQty: 3, pickedQty: 0,
+  }));
   await page.route(`**/api/v1/picker/transfers/${transferId}`, (route) => route.fulfill({ json: {
-    transfer: { id: transferId, lines: [] },
+    transfer: { id: transferId, lines },
   } }));
   await page.goto('/');
   await submitSignIn(page);
@@ -53,7 +58,15 @@ test('a warehouse picker can open an assigned task on a phone without scrolling 
   await expect(open).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
   await open.click();
-  await expect(page.getByRole('dialog', { name: /Picker session/ })).toBeVisible();
+  const dialog = page.getByRole('dialog', { name: /Picker session/ });
+  await expect(dialog).toBeVisible();
+  const firstLot = dialog.getByRole('group', { name: /SKU-0/ });
+  await firstLot.getByLabel('Scan item or lot code').fill('lot-0');
+  await expect(firstLot.getByLabel('Scan item or lot code')).toHaveValue('LOT-0');
+  await firstLot.getByLabel('Pick quantity').fill('2');
+  await dialog.getByRole('group', { name: /SKU-5/ }).getByLabel('Pick quantity').focus();
+  await expect(dialog.getByRole('button', { name: 'Save partial slip' })).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByRole('button', { name: 'Finish for admin' })).toBeInViewport({ ratio: 1 });
 });
 
 test('stock overview and navigation fit a narrow mobile viewport', async ({ page }) => {
