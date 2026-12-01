@@ -90,7 +90,8 @@ jobs:
         run: dart --disable-dart-dev scripts/write_build_defines.dart "$env:RUNNER_TEMP/invexa-build-defines.json"
       - name: Test
         working-directory: mobile
-        run: flutter test
+        shell: bash
+        run: bash scripts/flutter-with-asset-retry.sh test
       - name: Build release
         working-directory: mobile
         run: flutter build windows --release --build-name=$env:BUILD_NAME --build-number=$env:BUILD_NUMBER --dart-define-from-file="$env:RUNNER_TEMP/invexa-build-defines.json"
