@@ -49,6 +49,37 @@ test('stock overview and navigation fit a narrow mobile viewport', async ({ page
   await expect.poll(() => currentSection(page)).toBe('transfers');
 });
 
+test('a mobile transfer exposes receiving without horizontal scrolling', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await mockApi(page, 'STORE_USER');
+  await page.route('**/api/v1/transfers/list', (route) => route.fulfill({ json: { transfers: [{
+    id: 'transfer-1',
+    sourceLocationId: 'warehouse-1',
+    destinationLocationId: 'loc-1',
+    status: 'DISPATCHED',
+    lines: [{ id: 'line-1', itemId: 'item-1', lotId: 'lot-1', quantity: 12 }],
+  }] } }));
+  await page.goto('/#/transfers');
+  await submitSignIn(page);
+
+  const card = page.getByRole('list', { name: 'Transfers' }).getByRole('listitem');
+  await expect(card.getByText('Rice 5kg')).toBeVisible();
+  await expect(card.getByText('12 units')).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Photos' })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+  await card.getByRole('button', { name: 'Receive', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Receive Transfer by Lot' });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+
+  const search = page.getByRole('searchbox', { name: 'Search transfers' });
+  await search.fill('nonexistent');
+  await expect(page.getByText('No transfers match this search.')).toBeVisible();
+  await search.clear();
+  await expect(card.getByRole('button', { name: 'Receive', exact: true })).toBeVisible();
+});
+
 test('mobile blind counting requires an explicit quantity and retries the same submission', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await mockApi(page, 'STORE_USER');
