@@ -102,7 +102,10 @@ Studio enforcement, since it cannot enforce the published policies or reviewer l
 3. On the cloud host, set `GITHUB_SHA` to the full approved release commit.
    Build `api`, `worker`, `web`, and `admin` from that revision. Run
    `docker compose run --rm api sh -ec 'npm run db:migrate && npm run db:verify'`
-   before `docker compose up -d`. The API image owns migrations. The worker
+   before `docker compose up -d`. The migration command checks for legacy
+   StockBalance rows before Prisma can drop that table. If any remain, stop
+   and reconcile the opening-stock export before retrying.
+   The API image owns migrations. The worker
    has no migration command and refuses to start on an incomplete schema.
 4. Check `GET /health`, `/ready`, and `/meta` report the new release and a ready schema.
    Require `GET /ready/worker` to return HTTP 200 for the same release before
