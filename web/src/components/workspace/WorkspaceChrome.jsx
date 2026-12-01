@@ -32,6 +32,7 @@ import {
   PanelLeftClose,
   Search,
   Sun,
+  UserRound,
   Warehouse,
 } from 'lucide-react';
 
@@ -214,7 +215,7 @@ export function WorkspaceChrome({ children }) {
                     setCommandPaletteOpen(true);
                   }
                 }}
-                className="w-72 bg-muted/40 pl-9 pr-14"
+                className="w-72 bg-muted/40 pl-9 pr-16"
                 placeholder="Search items, tasks, transfers…"
                 aria-label="Search workspace"
               />
@@ -225,9 +226,9 @@ export function WorkspaceChrome({ children }) {
                   setCommandPaletteOpen(true);
                 }}
                 className="absolute top-1/2 right-2 -translate-y-1/2 rounded border bg-background px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground hover:bg-muted"
-                aria-label="Open command search"
+                aria-keyshortcuts="Control+K Meta+K"
               >
-                ⌘ K
+                Search
               </button>
             </div>
           </div>
@@ -246,10 +247,11 @@ export function WorkspaceChrome({ children }) {
             </Button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" className="gap-2 px-2" aria-label="Account menu">
-                  <Avatar className="size-8">
+                <Button variant="ghost" className="gap-2 px-2">
+                  <span className="sr-only">Account menu</span>
+                  <Avatar className="size-8" aria-hidden="true">
                     <AvatarFallback className="bg-primary/10 text-xs font-bold text-primary">
-                      {(session.user.name ?? session.user.email ?? '?').slice(0, 1).toUpperCase()}
+                      <UserRound className="size-4" />
                     </AvatarFallback>
                   </Avatar>
                   <div className="hidden text-left sm:block">

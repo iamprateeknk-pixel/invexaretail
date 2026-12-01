@@ -1,10 +1,11 @@
 import { useWorkspace } from '../WorkspaceContext';
+import { receiptQuantityError } from '../../../lib/transfer-lifecycle';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 
 export function ReceiveTransferDialog() {
   const {
@@ -13,6 +14,7 @@ export function ReceiveTransferDialog() {
     updateReceiptLine, qcTemplates,
   } = useWorkspace();
   const activeTemplates = (qcTemplates ?? []).filter((template) => template.active !== false);
+  const hasQuantityError = receiveForm.lines.some(receiptQuantityError);
   const defaultChecks = [
     { key: 'SEAL_INTACT', label: 'Seal intact' },
     { key: 'PACKAGING_INTACT', label: 'Packaging intact' },
@@ -39,12 +41,14 @@ export function ReceiveTransferDialog() {
   }
   return (
     <Dialog open={modalOpen === 'receiveTransfer'} onOpenChange={(open) => !open && setModalOpen(null)}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
-          <DialogHeader>
+        <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
+          <DialogHeader className="border-b px-4 py-4 pr-12 text-left sm:px-6 sm:pr-12">
             <DialogTitle>Receive Transfer by Lot</DialogTitle>
+            <DialogDescription>Check each lot and record damaged, missing or excess stock before posting.</DialogDescription>
           </DialogHeader>
           {receivingTransfer && (
-            <div className="grid gap-4">
+            <div className="min-h-0 overflow-y-auto p-4 sm:p-6">
+             <div className="grid gap-4">
               <div className="grid gap-1 rounded-lg border p-3 text-sm">
                 <div><span className="text-muted-foreground">Transfer:</span> <strong>{receivingTransfer.id}</strong></div>
                 <div><span className="text-muted-foreground">From:</span> <strong>{receivingTransfer.fromName}</strong></div>
@@ -56,32 +60,41 @@ export function ReceiveTransferDialog() {
                   const lot = item?.lots?.find((entry) => entry.id === line.lotId);
                   const entered = line.receivedQty + line.damagedQty + line.shortageQty;
                   const excess = Number(line.excessQty || 0);
+                  const quantityError = receiptQuantityError(line);
+                  const errorId = `receipt-quantity-error-${index}`;
+                  const inspection = line.receivedQty > 0 ? checksForLine(line) : null;
                   return (
                     <div key={line.lineId || `${line.itemId}-${line.lotId}`} className="grid gap-3 rounded-lg border p-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div><p className="font-medium">{item?.name || line.itemId}</p><p className="text-xs text-muted-foreground">Lot {lot?.lotNo || line.lotId}</p></div>
-                        <Badge variant={entered > line.remainingQty ? 'destructive' : 'outline'}>Remaining {line.remainingQty}</Badge>
+                        <Badge variant={quantityError ? 'destructive' : 'outline'}>Remaining {line.remainingQty}</Badge>
                       </div>
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-                        <div className="grid gap-1"><Label>Good stock</Label><Input type="number" min="0" step="any" value={line.receivedQty} onChange={(event) => updateReceiptLine(index, 'receivedQty', event.target.value)} /></div>
-                        <div className="grid gap-1"><Label>Damaged</Label><Input type="number" min="0" step="any" value={line.damagedQty} onChange={(event) => updateReceiptLine(index, 'damagedQty', event.target.value)} /></div>
-                        <div className="grid gap-1"><Label>Shortage</Label><Input type="number" min="0" step="any" value={line.shortageQty} onChange={(event) => updateReceiptLine(index, 'shortageQty', event.target.value)} /></div>
-                        <div className="grid gap-1"><Label>Excess</Label><Input type="number" min="0" step="any" value={line.excessQty} onChange={(event) => updateReceiptLine(index, 'excessQty', event.target.value)} /></div>
+                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                        {Object.entries({ receivedQty: 'Good stock', damagedQty: 'Damaged', shortageQty: 'Shortage', excessQty: 'Excess' }).map(([field, label]) => (
+                          <div key={field} className="grid min-w-0 gap-1">
+                            <Label htmlFor={`receipt-${index}-${field}`}>{label}</Label>
+                            <Input id={`receipt-${index}-${field}`} className="h-10" type="number" inputMode="decimal" min="0" step="any" value={line[field]} aria-describedby={quantityError ? errorId : undefined} onChange={(event) => updateReceiptLine(index, field, event.target.value)} />
+                          </div>
+                        ))}
                       </div>
-                      <p className={`text-xs ${entered > line.remainingQty ? 'text-destructive' : 'text-muted-foreground'}`}>Entered {entered} of {line.remainingQty} remaining{excess > 0 ? ` · +${excess} excess held for accept/reject` : ''}. Only good stock is added to this branch; damaged/excess wait in quarantine for a disposition decision.</p>
-                      {line.receivedQty > 0 && checksForLine(line) && (
+                      <p className="text-xs text-muted-foreground">Entered {entered} of {line.remainingQty} remaining{excess > 0 ? ` · ${excess} excess held for review` : ''}.</p>
+                      {quantityError && <p id={errorId} role="status" className="text-sm text-destructive">{quantityError}</p>}
+                      {inspection && (
                         <div className="grid gap-2 rounded-md bg-muted/40 p-3">
-                          <p className="text-xs font-medium">QC required · {checksForLine(line).template.label}</p>
+                          <p className="text-xs font-medium">QC required · {inspection.template.label}</p>
                           <div className="flex flex-wrap gap-2">
-                            {checksForLine(line).checks.map((check) => (
-                              <button
-                                key={check.key}
-                                type="button"
-                                className={`rounded-full border px-2 py-1 text-xs ${(line.qcResults || {})[check.key] === 'PASS' ? 'border-emerald-500 bg-emerald-50 text-emerald-700' : (line.qcResults || {})[check.key] === 'FAIL' ? 'border-destructive text-destructive' : 'text-muted-foreground'}`}
-                                onClick={() => setQcResult(index, check.key, (line.qcResults || {})[check.key] === 'PASS' ? 'FAIL' : 'PASS')}
-                              >
-                                {check.label}: {(line.qcResults || {})[check.key] || 'tap'}
-                              </button>
+                            {inspection.checks.map((check) => (
+                              <fieldset className="w-full rounded-md border bg-card p-2" key={check.key}>
+                                <legend className="px-1 text-sm">{check.label}</legend>
+                                <div className="flex gap-2">
+                                  {['PASS', 'FAIL'].map((result) => (
+                                    <label key={result} className="flex min-h-10 cursor-pointer items-center gap-2 rounded-md border px-3 text-sm">
+                                      <input type="radio" name={`receipt-qc-${index}-${check.key}`} checked={line.qcResults?.[check.key] === result} onChange={() => setQcResult(index, check.key, result)} />
+                                      {result === 'PASS' ? 'Pass' : 'Fail'}
+                                    </label>
+                                  ))}
+                                </div>
+                              </fieldset>
                             ))}
                           </div>
                         </div>
@@ -90,17 +103,18 @@ export function ReceiveTransferDialog() {
                   );
                 })}
               </div>
-              <div className="grid gap-2"><Label>Notes / discrepancy details</Label><Textarea value={receiveForm.notes} onChange={(event) => setReceiveForm({ ...receiveForm, notes: event.target.value })} /></div>
+              <div className="grid gap-2"><Label htmlFor="receipt-notes">Notes / discrepancy details</Label><Textarea id="receipt-notes" value={receiveForm.notes} onChange={(event) => setReceiveForm({ ...receiveForm, notes: event.target.value })} /></div>
               <div className="grid gap-2">
-                <Label>Evidence photos</Label>
-                <Input type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={(event) => setReceiveForm({ ...receiveForm, photos: Array.from(event.target.files || []) })} />
+                <Label htmlFor="receipt-evidence">Evidence photos</Label>
+                <Input id="receipt-evidence" type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={(event) => setReceiveForm({ ...receiveForm, photos: Array.from(event.target.files || []) })} />
                 <p className="text-xs text-muted-foreground">{receiveForm.photos.length ? `${receiveForm.photos.length} photo(s) selected` : 'JPG, PNG or WEBP · maximum 5 MB each'}</p>
               </div>
+             </div>
             </div>
           )}
-          <DialogFooter>
+          <DialogFooter className="shrink-0 border-t bg-background p-4 sm:px-6">
             <Button type="button" variant="outline" onClick={() => setModalOpen(null)}>Cancel</Button>
-            <Button type="button" onClick={submitTransferReceipt} disabled={submitLoading || !receiveForm.lines.length}>
+            <Button type="button" onClick={submitTransferReceipt} disabled={submitLoading || !receiveForm.lines.length || hasQuantityError}>
               {submitLoading ? 'Saving receipt...' : 'Post Lot Receipt'}
             </Button>
           </DialogFooter>

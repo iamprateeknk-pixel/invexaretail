@@ -34,6 +34,41 @@ test('warehouse dashboard leads to picking and supports keyboard navigation', as
   await expect.poll(() => currentSection(page)).toBe('picking');
 });
 
+test('a warehouse picker can open an assigned task on a phone without scrolling sideways', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  const transferId = 'transfer-with-a-long-warehouse-reference-123456';
+  await mockApi(page, 'WAREHOUSE_PICKER');
+  await page.route('**/api/v1/picker-tasks', (route) => route.fulfill({ json: { tasks: [{
+    transferId, locationId: 'loc-1', status: 'WAITING_PICKER', assignedToMe: true,
+    lines: [{ itemId: 'item-1', lotId: 'lot-1', quantity: 3 }],
+  }] } }));
+  const lines = Array.from({ length: 6 }, (_, index) => ({
+    lineId: `line-${index}`, itemId: `item-${index}`, lotId: `lot-${index}`,
+    itemCode: `SKU-${index}`, itemName: `Rice ${index}`, lotNo: `LOT-${index}`, unit: 'PCS',
+    lotAvailable: 3, remainingQty: 3, requestedQty: 3, pickedQty: 0,
+  }));
+  await page.route(`**/api/v1/picker/transfers/${transferId}`, (route) => route.fulfill({ json: {
+    transfer: { id: transferId, lines },
+  } }));
+  await page.goto('/');
+  await submitSignIn(page);
+  const tasks = page.getByRole('list', { name: 'Picking tasks' });
+  await expect(tasks.getByText('Assigned to you')).toBeVisible();
+  const open = tasks.getByRole('button', { name: 'Open picker' });
+  await expect(open).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+  await open.click();
+  const dialog = page.getByRole('dialog', { name: /Picker session/ });
+  await expect(dialog).toBeVisible();
+  const firstLot = dialog.getByRole('group', { name: /SKU-0/ });
+  await firstLot.getByLabel('Scan item or lot code').fill('lot-0');
+  await expect(firstLot.getByLabel('Scan item or lot code')).toHaveValue('LOT-0');
+  await firstLot.getByLabel('Pick quantity').fill('2');
+  await dialog.getByRole('group', { name: /SKU-5/ }).getByLabel('Pick quantity').focus();
+  await expect(dialog.getByRole('button', { name: 'Save partial slip' })).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByRole('button', { name: 'Finish for admin' })).toBeInViewport({ ratio: 1 });
+});
+
 test('stock overview and navigation fit a narrow mobile viewport', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await signIn(page, 'STORE_USER');
@@ -52,6 +87,9 @@ test('stock overview and navigation fit a narrow mobile viewport', async ({ page
 test('a mobile transfer exposes receiving without horizontal scrolling', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await mockApi(page, 'STORE_USER');
+  await page.route('**/api/v1/qc-templates', (route) => route.fulfill({ json: { templates: [{
+    id: 'template-1', label: 'Receiving inspection', checks: [{ key: 'SEAL_INTACT', label: 'Seal intact' }],
+  }] } }));
   await page.route('**/api/v1/transfers/list', (route) => route.fulfill({ json: { transfers: [{
     id: 'transfer-1',
     sourceLocationId: 'warehouse-1',
@@ -70,6 +108,20 @@ test('a mobile transfer exposes receiving without horizontal scrolling', async (
   await card.getByRole('button', { name: 'Receive', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Receive Transfer by Lot' });
   await expect(dialog).toBeVisible();
+  const post = dialog.getByRole('button', { name: 'Post Lot Receipt' });
+  const good = dialog.getByRole('spinbutton', { name: 'Good stock' });
+  await good.fill('13');
+  await expect(dialog.getByRole('status')).toContainText('exceed the remaining quantity');
+  await expect(post).toBeDisabled();
+  await good.fill('10');
+  await dialog.getByRole('spinbutton', { name: 'Damaged' }).fill('2');
+  await expect(post).toBeEnabled();
+  const inspection = dialog.getByRole('group', { name: 'Seal intact' });
+  await inspection.getByRole('radio', { name: 'Fail' }).check();
+  await expect(inspection.getByRole('radio', { name: 'Fail' })).toBeChecked();
+  await expect(inspection.getByRole('radio', { name: 'Pass' })).not.toBeChecked();
+  const footer = await post.boundingBox();
+  expect(footer.y + footer.height).toBeLessThanOrEqual(800);
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
 
