@@ -236,7 +236,8 @@ jobs:
   api:
     name: API build tests and startup smoke
     needs: [api_build, api_postgres, compose_smoke]
-    if: ${{ always() }}
+    # Superseded workflow runs must stop rather than report a failed API gate.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - name: Require the API build and every PostgreSQL shard to pass
@@ -245,7 +246,7 @@ jobs:
           POSTGRES_RESULT: ${{ needs.api_postgres.result }}
           COMPOSE_RESULT: ${{ needs.compose_smoke.result }}
         run: |
-          printf 'API build and image checks: %s\nPostgreSQL suites: %s\n' "$BUILD_RESULT" "$POSTGRES_RESULT"
+          printf 'API build and image checks: %s\nPostgreSQL suites: %s\nCompose smoke: %s\n' "$BUILD_RESULT" "$POSTGRES_RESULT" "$COMPOSE_RESULT"
           test "$BUILD_RESULT" = success
           test "$POSTGRES_RESULT" = success
           test "$COMPOSE_RESULT" = success
