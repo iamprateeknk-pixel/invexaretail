@@ -502,7 +502,7 @@ jobs:
 
       - name: Test mobile app
         working-directory: mobile
-        run: flutter test
+        run: bash scripts/flutter-with-asset-retry.sh test
 
   mobile-native-platform-builds:
     name: Mobile native target build (${{ matrix.platform }})

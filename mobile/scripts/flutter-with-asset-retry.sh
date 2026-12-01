@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+log=$(mktemp)
+trap 'rm -f -- "$log"' EXIT
+
+for attempt in 1 2 3; do
+  if flutter "$@" 2>&1 | tee "$log"; then
+    exit 0
+  else
+    statuses=("${PIPESTATUS[@]}")
+  fi
+  if (( statuses[1] != 0 )); then exit "${statuses[1]}"; fi
+  if (( attempt == 3 )) ||
+    ! grep -Eq 'Hash of downloaded file libsqlite3mc\.[^ ]+ is [0-9a-f]{64}, expected [0-9a-f]{64}\.|Received status code 429 from server' "$log"; then
+    exit "${statuses[0]}"
+  fi
+  # The SQLite hook verifies each download before promoting its temporary file.
+  echo "Native dependency download failed verification or was rate-limited. Retrying ($attempt of 2)." >&2
+  sleep "$((attempt * 30))"
+done
