@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import bcrypt from 'bcryptjs';
-import { hashPassword, verifyPassword } from './otp-auth.js';
+import { upgradeVerifiedPasswordHash, verifyPassword } from './otp-auth.js';
 import { executeRaw, prisma, queryRaw, resolveDatabaseUrl } from './db.js';
 import { saveImportedCustomValues } from './import-custom-values.js';
 import type { CompanyProfileRecord, CountAssignmentRecord, CountRecord, ItemRecord, LocationRecord, TransferRecord, UserRecord } from './repository.js';
@@ -73,11 +73,13 @@ export async function authenticateUser(email: string, password: string, requeste
   if (user.passwordHash.startsWith('$2')) {
     if (!(await bcrypt.compare(password, user.passwordHash))) throw new Error('Invalid email or password.');
   } else {
-    // Legacy sha256 hash: verify-only (see lib/otp-auth.ts). A success
-    // upgrades the stored hash to bcrypt, so the weak format is never
-    // accepted for this account again - migrate-on-login.
+    // Upgrade only if bcrypt can verify the full legacy password.
     if (!verifyPassword(password, user.passwordHash)) throw new Error('Invalid email or password.');
-    await prisma.user.update({ where: { id: user.id }, data: { passwordHash: hashPassword(password) } });
+    const upgradedHash = upgradeVerifiedPasswordHash(password, user.passwordHash);
+    if (upgradedHash) await prisma.user.updateMany({
+      where: { id: user.id, passwordHash: user.passwordHash },
+      data: { passwordHash: upgradedHash },
+    });
   }
   return {
     id: user.id,

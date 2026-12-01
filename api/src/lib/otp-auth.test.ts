@@ -11,6 +11,7 @@ import {
   resolveOtpDeliveryChannel,
   sendOtpEmail,
   setOtpSmtpSender,
+  upgradeVerifiedPasswordHash,
   verifyJWT,
   verifyPassword,
   verifyPin,
@@ -44,9 +45,10 @@ test('migrate-on-login contract: legacy verify, re-hash, upgraded hash verifies 
   // Mirrors the /login and authenticateUser flows: the stored value starts
   // as a legacy sha256 hex; after a successful verify it is replaced with
   // hashPassword() output, which then verifies through the bcrypt branch.
-  let stored = createHash('sha256').update('OldPass123').digest('hex');
-  assert.equal(verifyPassword('OldPass123', stored), true);
-  if (isLegacyPasswordHash(stored)) stored = hashPassword('OldPass123');
+  const legacy = createHash('sha256').update('OldPass123').digest('hex');
+  assert.equal(verifyPassword('OldPass123', legacy), true);
+  const stored = upgradeVerifiedPasswordHash('OldPass123', legacy);
+  assert.ok(stored);
   assert.equal(isLegacyPasswordHash(stored), false);
   assert.equal(verifyPassword('OldPass123', stored), true);
   assert.equal(verifyPassword('OldPass124', stored), false);

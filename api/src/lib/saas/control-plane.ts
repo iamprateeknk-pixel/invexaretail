@@ -1,5 +1,5 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
-import { hashPassword, isLegacyPasswordHash, verifyPassword } from '../otp-auth.js';
+import { hashPassword, upgradeVerifiedPasswordHash, verifyPassword } from '../otp-auth.js';
 import { DEFAULT_TENANT_ID, PLAN_PRICES } from './tenant-scope.js';
 import { profileKey, type ImportKind, type ImportProfile } from '../import-profile.js';
 import { FormulaError, STOCK_FORMULA_FIELDS, validateFormula } from '../formula.js';
@@ -660,10 +660,8 @@ export class ControlPlane {
     if (!user || user.status !== 'active' || !verifyPassword(password, user.passwordHash)) {
       throw new ControlPlaneError('Invalid credentials', 'INVALID_CREDENTIALS', 401);
     }
-    // An overlong legacy password needs a reset because bcrypt truncates at 72 bytes.
-    if (isLegacyPasswordHash(user.passwordHash) && Buffer.byteLength(password, 'utf8') <= 72) {
-      user.passwordHash = hashPassword(password);
-    }
+    const upgradedHash = upgradeVerifiedPasswordHash(password, user.passwordHash);
+    if (upgradedHash) user.passwordHash = upgradedHash;
     const token = signControlToken({
       platformUserId: user.id,
       userId: user.id,

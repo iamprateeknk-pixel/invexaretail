@@ -3,12 +3,12 @@
 // outbox together, idempotent). Skipped unless TEST_DATABASE_URL is set.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import { prisma } from './db.js';
-import { persistConfirmedPickAllocations, persistCount, persistCountBatch, persistCountReview, persistTransfer } from './persistence.js';
+import { authenticateUser, persistConfirmedPickAllocations, persistCount, persistCountBatch, persistCountReview, persistTransfer } from './persistence.js';
 import { createOrderWithReservation, fulfillOrder } from './orders.js';
 import { drainStudioAutomationRuns, listStudioAutomationRuns } from './saas/studio-automation-worker.js';
 import { queueStudioBusinessEvent } from './saas/studio-business-events.js';
@@ -27,6 +27,26 @@ import { enforceMobilePermit } from './saas/mobile-offline-permits.js';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? test : test.skip;
+
+integration('database login only upgrades passwords bcrypt can verify in full', async () => {
+  const company = await prisma.companyProfile.create({ data: { id: randomUUID(), name: 'Legacy login company' } });
+  for (const password of [randomUUID(), 'é'.repeat(36) + randomUUID()]) {
+    const email = `${randomUUID()}@test.invexa.local`;
+    const legacyHash = createHash('sha256').update(password).digest('hex');
+    const user = await prisma.user.create({ data: {
+      name: 'Legacy login fixture', email, passwordHash: legacyHash, role: 'ADMIN', assignedLocations: '[]', companyId: company.id,
+    } });
+    assert.equal((await authenticateUser(email, password)).id, user.id);
+    const saved = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
+    if (Buffer.byteLength(password, 'utf8') > 72) {
+      assert.equal(saved.passwordHash, legacyHash);
+      await assert.rejects(authenticateUser(email, 'é'.repeat(36)), /Invalid email or password/);
+    } else {
+      assert.match(saved.passwordHash, /^\$2[aby]\$12\$/);
+      assert.equal((await authenticateUser(email, password)).id, user.id);
+    }
+  }
+});
 
 async function fixture(onHand: number | null) {
   const companyId = `pcp-co-${randomUUID()}`;

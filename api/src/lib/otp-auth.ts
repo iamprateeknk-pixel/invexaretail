@@ -12,6 +12,13 @@ export function isLegacyPasswordHash(hash: string): boolean {
   return !hash.startsWith('$2');
 }
 
+/** Call only after the legacy credential has been verified. */
+export function upgradeVerifiedPasswordHash(password: string, hash: string): string | undefined {
+  // A reset is needed when bcrypt would truncate the verified password.
+  if (!isLegacyPasswordHash(hash) || Buffer.byteLength(password, 'utf8') > 72) return undefined;
+  return hashPassword(password);
+}
+
 export function verifyPassword(password: string, hash: string): boolean {
   if (hash.startsWith('$2')) {
     return bcrypt.compareSync(password, hash);

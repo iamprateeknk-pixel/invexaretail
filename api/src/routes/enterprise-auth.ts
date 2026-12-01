@@ -3,9 +3,8 @@ import { runWithCompanyTimezone } from '../lib/timezone-context.js';
 import { type Request, type Response, type NextFunction, Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import {
-  hashPassword,
   verifyPassword,
-  isLegacyPasswordHash,
+  upgradeVerifiedPasswordHash,
   hashPin,
   verifyPin,
   pinHashNeedsUpgrade,
@@ -433,8 +432,8 @@ router.post('/login', loginLimiter, async (req: Request, res: Response) => {
     // replaced with bcrypt and saved, so the weak format disappears account
     // by account without locking anyone out. A failed save only postpones
     // the upgrade to the next login; it never fails this one.
-    if (isLegacyPasswordHash(user.passwordHash ?? '')) {
-      const upgradedHash = hashPassword(password);
+    const upgradedHash = upgradeVerifiedPasswordHash(password, user.passwordHash);
+    if (upgradedHash) {
       user.passwordHash = upgradedHash;
       try {
         const { persistUserPasswordHash } = await import('../lib/persistence.js');
