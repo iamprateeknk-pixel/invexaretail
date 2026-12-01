@@ -94,7 +94,8 @@ jobs:
         run: bash scripts/flutter-with-asset-retry.sh test
       - name: Build release
         working-directory: mobile
-        run: flutter build windows --release --build-name=$env:BUILD_NAME --build-number=$env:BUILD_NUMBER --dart-define-from-file="$env:RUNNER_TEMP/invexa-build-defines.json"
+        shell: bash
+        run: bash scripts/flutter-with-asset-retry.sh build windows --release --build-name="$BUILD_NAME" --build-number="$BUILD_NUMBER" --dart-define-from-file="$RUNNER_TEMP/invexa-build-defines.json"
       - name: Sign executable (when a certificate is configured)
         if: env.WINDOWS_CERTIFICATE_PFX_BASE64 != ''
         run: |

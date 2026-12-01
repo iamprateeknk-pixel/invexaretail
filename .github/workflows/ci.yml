@@ -516,10 +516,10 @@ jobs:
         include:
           - platform: windows
             runner: windows-latest
-            build-command: flutter build windows --release --dart-define=INVEXA_ENV=development
+            build-command: bash scripts/flutter-with-asset-retry.sh build windows --release --dart-define=INVEXA_ENV=development
           - platform: ios-simulator
             runner: macos-latest
-            build-command: flutter build ios --simulator --dart-define=INVEXA_ENV=development
+            build-command: bash scripts/flutter-with-asset-retry.sh build ios --simulator --dart-define=INVEXA_ENV=development
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -537,6 +537,7 @@ jobs:
 
       - name: Build native target
         working-directory: mobile
+        shell: bash
         run: ${{ matrix.build-command }}
 
       - name: Launch the Windows development build
