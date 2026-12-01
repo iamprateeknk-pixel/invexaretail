@@ -937,7 +937,7 @@ export class ControlPlane {
     const user = this.companyUsers.get(userId);
     if (!user) throw new ControlPlaneError('User not found', 'USER_NOT_FOUND', 404);
     if (scope.companyId) this.assertCompanyScope(scope, user.companyId);
-    const temporaryPassword = `Invexa${randomBytes(3).toString('hex')}9A`;
+    const temporaryPassword = `Invexa${randomBytes(16).toString('hex')}9A`;
     user.passwordHash = hashPassword(temporaryPassword);
     this.auditEvent({
       actorUserId: scope.actorId,

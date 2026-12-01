@@ -41,7 +41,7 @@ export class ControlPlaneBilling {
     if (!plan) throw new ControlPlaneError('Unknown plan', 'PLAN_NOT_FOUND', 404);
     const id = `company-${randomBytes(4).toString('hex')}`;
     const adminId = `user-${randomBytes(4).toString('hex')}`;
-    const temporaryPassword = `Invexa${randomBytes(3).toString('hex')}9A`;
+    const temporaryPassword = `Invexa${randomBytes(16).toString('hex')}9A`;
     const company: CompanyRecord = {
       id,
       tenantId: this.store.tenantId,

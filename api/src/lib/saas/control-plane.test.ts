@@ -90,7 +90,7 @@ test('P3: primary admin is protected and passwords are never retrieved', () => {
   const scope = locked(plane);
   const staff = plane.createCompanyUser(scope, { email: 'picker@retail.local', name: 'Picker', role: 'WAREHOUSE_PICKER' });
   const reset = plane.resetPassword(scope, staff.id);
-  assert.match(reset.temporaryPassword, /Invexa/);
+  assert.match(reset.temporaryPassword, /^Invexa[0-9a-f]{32}9A$/);
   assert.equal('passwordHash' in staff, false);
   assert.throws(
     () => plane.deleteCompanyUser(scope, 'user-admin-1'),
@@ -447,7 +447,7 @@ test('platform onboarding creates a company with a one-time admin password', () 
   });
   assert.equal(created.company.name, 'Kota Fresh');
   assert.equal(created.company.status, 'active');
-  assert.match(created.temporaryPassword, /^Invexa/);
+  assert.match(created.temporaryPassword, /^Invexa[0-9a-f]{32}9A$/);
   assert.throws(
     () => plane.createCompany(platform, { name: 'Kota Two', planId: 'starter', adminEmail: 'admin@kota.local', adminName: 'Dup' }),
     (error: unknown) => error instanceof ControlPlaneError && error.code === 'EMAIL_IN_USE' && error.status === 409,
