@@ -1,4 +1,5 @@
 // Enterprise-grade repository with multi-organization support, OTP, biometrics, and audit logging
+import { randomUUID } from 'node:crypto';
 
 // ADMIN, not COMPANY_ADMIN: the Prisma enum, lib/inventory.ts and the web app
 // all name the admin role this way, and a second spelling silently produced
@@ -353,7 +354,7 @@ export function createEnhancedUser(
 ): EnhancedUserRecord {
   const { id, ...rest } = input;
   const user: EnhancedUserRecord = {
-    id: id ?? `user-${Math.random().toString(36).slice(2, 9)}`,
+    id: id ?? `user-${randomUUID()}`,
     ...rest,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),

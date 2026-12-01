@@ -63,11 +63,9 @@ stale-snapshot refresh check), not large result sets.
 
 ## Release checklist (staging)
 
-1. `npm run db:migrate && npm run db:verify` against staging (Render runs both as
-   `preDeployCommand`).
-2. `API_URL=<staging> LOAD_PASSWORD=<...> npm run load:test -- --duration 30
-   --concurrency 20 --p95-budget-ms 500`, with `API_RATE_LIMIT_PER_MINUTE`
-   raised on staging only.
+1. Run the migration and verification steps in the [deployment runbook](PRODUCTION_RUNBOOK.md).
+2. Follow the runbook's release-pinned staging probe. Record the agreed
+   staging request limit alongside its JSON result.
 3. Confirm `GET /ops/metrics` shows `slo.breached: false` (outbox lag, poison rows).
 4. Set `TOTP_ENCRYPTION_KEY` if two-factor should be offered (Phase 5).
 5. Web: `npm run build`; confirm no chunk-size warning.

@@ -3,9 +3,8 @@ import { runWithCompanyTimezone } from '../lib/timezone-context.js';
 import { type Request, type Response, type NextFunction, Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import {
-  hashPassword,
   verifyPassword,
-  isLegacyPasswordHash,
+  upgradeVerifiedPasswordHash,
   hashPin,
   verifyPin,
   pinHashNeedsUpgrade,
@@ -434,12 +433,14 @@ router.post('/login', loginLimiter, async (req: Request, res: Response) => {
     // replaced with bcrypt and saved, so the weak format disappears account
     // by account without locking anyone out. A failed save only postpones
     // the upgrade to the next login; it never fails this one.
-    if (isLegacyPasswordHash(user.passwordHash ?? '')) {
-      const upgradedHash = hashPassword(password);
-      user.passwordHash = upgradedHash;
+    const verifiedHash = user.passwordHash;
+    const upgradedHash = upgradeVerifiedPasswordHash(password, verifiedHash);
+    if (upgradedHash) {
       try {
-        const { persistUserPasswordHash } = await import('../lib/persistence.js');
-        await persistUserPasswordHash(user.id, upgradedHash);
+        const { upgradeUserPasswordHash } = await import('../lib/persistence.js');
+        if (await upgradeUserPasswordHash(user.id, verifiedHash, upgradedHash) && user.passwordHash === verifiedHash) {
+          user.passwordHash = upgradedHash;
+        }
       } catch (error) {
         console.error('Legacy password hash upgrade failed:', error);
       }
@@ -580,8 +581,8 @@ router.post('/2fa/disable', extractToken, requireAuth, loginLimiter, async (req:
 // second login. The app now asks for a code (authenticated), loads the workspace at
 // `#/handoff?code=...` (a URL fragment: never sent to a server or a referrer), and the web app trades
 // the code for its own session. The access token itself is never placed in a URL.
-router.post('/web-handoff', extractToken, requireAuth, loginLimiter, (req: Request, res: Response) => {
-  const { code, expiresInSeconds } = createHandoff({ userId: req.user!.id }, Date.now(), 'web');
+router.post('/web-handoff', extractToken, requireAuth, loginLimiter, async (req: Request, res: Response) => {
+  const { code, expiresInSeconds } = await createHandoff({ userId: req.user!.id }, Date.now(), 'web');
   res.setHeader('Cache-Control', 'no-store');
   res.status(201).json({ success: true, code, expiresInSeconds });
 });
@@ -654,7 +655,7 @@ router.post('/control-link/handoff', extractToken, requireAuth, loginLimiter, as
 router.post('/web-handoff/exchange', loginLimiter, async (req: Request, res: Response) => {
   try {
     if (rejectCrossSiteOrigin(req, res)) return;
-    const redeemed = redeemHandoff(String(req.body?.code ?? ''), Date.now(), 'web') as { userId?: string } | null;
+    const redeemed = await redeemHandoff(String(req.body?.code ?? ''), Date.now(), 'web') as { userId?: string } | null;
     const user = redeemed?.userId ? repo.findUserById(redeemed.userId) : undefined;
     if (!user || user.status !== 'active') {
       return res.status(401).json({ error: 'Handoff code is invalid or expired', code: 'HANDOFF_INVALID' });

@@ -15,19 +15,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  api:
-    name: API build tests and startup smoke
+  api_build:
+    name: API build, migration and image smoke
     runs-on: ubuntu-latest
-    # Was 15 - the real-Postgres suite count has grown (37 *.postgres.test.ts files as of this
-    # change) and every one of them was, until this change, run TWICE: once by the find-based loop
-    # below (which discovers and runs every *.postgres.test.ts automatically) and again by a list
-    # of individually-named steps that had drifted into being a complete duplicate of that same
-    # loop. Removing the duplicate steps should bring this comfortably back under 15 minutes: this
-    # bump is headroom for continued suite growth, not a workaround for the duplication itself.
-    # Raised from 20 to 45: the suite is now 59 real-Postgres files, each its own process against a shared
-    # database (they cannot run in parallel), and the job hit the 20-minute limit and was cancelled on the
-    # commit that added the legacy-import journal tests. A fresh run takes roughly 22 minutes. If it keeps
-    # growing, split the loop into shards with one Postgres service container each rather than raising this again.
     timeout-minutes: 45
     services:
       postgres:
@@ -64,6 +54,26 @@ jobs:
       - name: Build API exactly as production does
         run: npm run build
 
+      - name: Test migration ownership and image verifier packaging
+        run: node --test scripts/deployment-config.test.cjs
+
+      - name: Validate the Compose deployment configuration
+        working-directory: .
+        env:
+          JWT_SECRET: invexa-ci-only-secret-1234567890-abcdefghijklmnopqrstuvwxyz
+          SEED_PASSWORD: InvexaCiOnly123
+          VITE_API_BASE: https://api.example.test
+          VITE_WEB_APP_URL: https://workspace.example.test
+        run: docker compose config --quiet
+
+      - name: Build the final API runtime image
+        run: docker build --tag invexa-api:ci .
+
+      - name: Migrate and verify Postgres from the final API image
+        env:
+          DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/invexa_ci
+        run: docker run --rm --network host --env DATABASE_URL invexa-api:ci sh -ec 'npm run db:migrate && npm run db:verify'
+
       - name: Check architecture rules (AGENTS.md / ADR-001..006)
         run: npm run lint:arch
 
@@ -81,13 +91,13 @@ jobs:
       - name: Typecheck the generated contract client compiles standalone (Week 8)
         run: npm run contract:typecheck
 
-      - name: Deploy migrations to real Postgres
-        run: npm run db:migrate
+      - name: Migration matrix - fresh database, upgrade, and backup restore
         env:
-          DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/invexa_ci
-
-      - name: Migration matrix - fresh database and upgrade from the previous release (Plan Area J)
-        run: node scripts/migration-matrix.mjs --admin-url postgresql://ci:ci@127.0.0.1:5432/postgres --behind 3
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          test -n "$POSTGRES_CONTAINER"
+          node scripts/migration-matrix.mjs --admin-url postgresql://ci:ci@127.0.0.1:5432/postgres \
+            --behind 3 --docker "$POSTGRES_CONTAINER" --docker-user ci
 
       - name: Seed Postgres for readiness smoke
         run: npm run db:seed
@@ -95,57 +105,58 @@ jobs:
           DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/invexa_ci
           SEED_PASSWORD: InvexaCiOnly123
 
-      - name: Run Postgres integration coverage
-        run: npx tsx --test src/lib/postgres.integration.test.ts
-        env:
-          DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/invexa_ci
-          TEST_DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/invexa_ci
-
-      # Every *.postgres.test.ts is discovered and run as its own process (they
-      # share database state, so they must not run together). New suites are
-      # picked up automatically - a fixed list drifted before: twelve suites
-      # (imports, reporting, outbox retention and the bare-id remediation
-      # slices) existed but were never run in CI.
-      - name: Run every real-Postgres suite (ADR-001..006, Weeks 5-11, tenant remediation)
-        run: |
-          failed=0
-          for file in $(find src -name '*.postgres.test.ts' | sort); do
-            echo "::group::$file"
-            if ! npx tsx --test "$file"; then
-              echo "::error file=$file::real-Postgres suite failed"
-              failed=1
-            fi
-            echo "::endgroup::"
-          done
-          exit $failed
-        env:
-          DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/invexa_ci
-          TEST_DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/invexa_ci
-
       - name: Test dependency-free startup diagnostics
         run: node --test startup.test.cjs
 
       - name: Run API tests
         run: npm test
 
-      - name: Test the load probe's statistics (Phase 6)
-        run: node --test scripts/load-test.test.mjs
+      - name: Test load and reconnect probes
+        run: node --test scripts/load-test.test.mjs scripts/sse-reconnect-harness.test.mjs
 
       - name: Test the one-command verify script (Phase 7)
         run: node --test ../scripts/verify.test.mjs
 
       - name: Test the migration matrix and dependency audit gate helpers (Plan Area J)
-        run: node --test scripts/migration-matrix.test.mjs ../scripts/audit-gate.test.mjs
+        run: node --test scripts/migration-matrix.test.mjs scripts/offline-rollback-rehearsal.test.mjs ../scripts/audit-gate.test.mjs
 
-      - name: Start API and verify health endpoint
+      - name: Check out the permit-aware rollback fixture
+        uses: actions/checkout@v7
+        with:
+          ref: f863b6efd36cc3fef73ed3f70a3a0ffe6fa71907
+          path: rollback-fixture
+          persist-credentials: false
+
+      - name: Rehearse API and worker image rollback and roll-forward against disposable PostgreSQL
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/invexa_rollback_ci
+          JWT_SECRET: invexa-ci-only-secret-1234567890-abcdefghijklmnopqrstuvwxyz
+          SEED_PASSWORD: InvexaCiOnly123
+          CANDIDATE_API_IMAGE: invexa-api:ci
+          ROLLBACK_API_IMAGE: invexa-api:ci-rollback-fixture
+        run: |
+          docker build --tag "$ROLLBACK_API_IMAGE" ../rollback-fixture/api
+          docker exec "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U ci -d postgres -c 'CREATE DATABASE invexa_rollback_ci'
+          docker run --rm --network host --env DATABASE_URL "$CANDIDATE_API_IMAGE" sh -ec 'npm run db:migrate && npm run db:verify'
+          npm run db:seed
+          node scripts/offline-rollback-rehearsal.mjs
+
+      - name: Start API from the final image and verify health endpoints
         env:
           DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/invexa_ci
+          JWT_SECRET: invexa-ci-only-secret-1234567890-abcdefghijklmnopqrstuvwxyz
           SEED_PASSWORD: InvexaCiOnly123
-          PORT: 4100
         run: |
-          npm start > /tmp/invexa-api.log 2>&1 &
-          api_pid=$!
-          trap 'kill $api_pid 2>/dev/null || true; cat /tmp/invexa-api.log' EXIT
+          docker run --detach --name invexa-api-image-ci --network host \
+            --env NODE_ENV=production \
+            --env REQUIRE_DATABASE=true \
+            --env DATABASE_URL \
+            --env JWT_SECRET \
+            --env SEED_PASSWORD \
+            --env PORT=4100 \
+            invexa-api:ci
+          trap 'docker rm --force invexa-api-image-ci >/dev/null 2>&1 || true' EXIT
           for attempt in 1 2 3 4 5 6 7 8 9 10; do
             if curl --fail --silent --show-error http://127.0.0.1:4100/health \
               && curl --fail --silent --show-error http://127.0.0.1:4100/ready \
@@ -154,6 +165,7 @@ jobs:
             fi
             sleep 1
           done
+          docker logs invexa-api-image-ci
           exit 1
 
       - name: Verify API entry file (app.js) boots without a database
@@ -172,6 +184,221 @@ jobs:
           done
           exit 1
 
+
+  api_postgres:
+    name: API PostgreSQL suites (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/4', '2/4', '3/4', '4/4']
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: invexa_ci
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U ci -d invexa_ci"
+          --health-interval=10s --health-timeout=5s --health-retries=10
+    defaults:
+      run:
+        working-directory: api
+    env:
+      DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/invexa_ci
+      TEST_DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/invexa_ci
+      SEED_PASSWORD: InvexaCiOnly123
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Install API dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Generate Prisma client and prepare isolated database
+        run: |
+          npx prisma generate
+          npm run db:migrate
+          npm run db:seed
+      - name: Run assigned PostgreSQL suites sequentially
+        shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          mapfile -d '' suites < <(find src -name '*.postgres.test.ts' -print0 | LC_ALL=C sort -z)
+          test "${#suites[@]}" -gt 0
+          node --import tsx --test --test-concurrency=1 --test-shard="$SHARD" src/lib/postgres.integration.test.ts "${suites[@]}"
+
+  api:
+    name: API build tests and startup smoke
+    needs: [api_build, api_postgres, compose_smoke]
+    # Superseded workflow runs must stop rather than report a failed API gate.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require the API build and every PostgreSQL shard to pass
+        env:
+          BUILD_RESULT: ${{ needs.api_build.result }}
+          POSTGRES_RESULT: ${{ needs.api_postgres.result }}
+          COMPOSE_RESULT: ${{ needs.compose_smoke.result }}
+        run: |
+          printf 'API build and image checks: %s\nPostgreSQL suites: %s\nCompose smoke: %s\n' "$BUILD_RESULT" "$POSTGRES_RESULT" "$COMPOSE_RESULT"
+          test "$BUILD_RESULT" = success
+          test "$POSTGRES_RESULT" = success
+          test "$COMPOSE_RESULT" = success
+
+  compose_smoke:
+    name: Self-hosted Compose routing smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    env:
+      INVEXA_ENV: staging
+      JWT_SECRET: invexa-compose-ci-only-abcdefghijklmnopqrstuvwxyz
+      SEED_PASSWORD: InvexaComposeCiOnly123
+      VITE_API_BASE: https://api.example.test
+      VITE_WEB_APP_URL: https://workspace.example.test
+      PUBLIC_CONTROL_URL: https://control.example.test
+      ALLOWED_ORIGINS: https://workspace.example.test,https://control.example.test
+      ALERT_WEBHOOK_URL: http://invexa-alert-receiver:4319/alerts
+      ALERT_SWEEP_MINUTES: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Install seed tooling
+        working-directory: api
+        run: npm ci --ignore-scripts --no-audit --no-fund && npm run db:generate
+      - name: Start and verify the Compose services
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'docker logs --tail=50 invexa-handoff-replica 2>/dev/null || true; docker stop invexa-handoff-replica invexa-alert-receiver >/dev/null 2>&1 || true; docker compose logs --tail=50; docker compose down' EXIT
+          docker compose up -d --wait postgres
+          docker compose build api worker web admin
+          docker compose run --rm api sh -ec 'npm run db:migrate && npm run db:verify'
+          DATABASE_URL=postgresql://retail:retail_password@127.0.0.1:5432/retail_inventory npm --prefix api run db:seed
+          docker compose run --rm --detach --no-deps --name invexa-alert-receiver \
+            --publish 127.0.0.1:4319:4319 --volume "$PWD/scripts/compose-alert-sink.mjs:/tmp/alert-sink.mjs:ro" \
+            --entrypoint node api /tmp/alert-sink.mjs
+          docker compose up -d --no-build api web admin
+          for attempt in {1..20}; do
+            if curl --fail --silent --show-error http://127.0.0.1:5173/ready | jq -e '.ok and .persistence == "database"' >/dev/null; then
+              break
+            fi
+            if [ "$attempt" -eq 20 ]; then exit 1; fi
+            sleep 2
+          done
+          curl --fail --silent http://127.0.0.1:5173/health | jq -e --arg release "${GITHUB_SHA:0:12}" '.release == $release'
+          curl --fail --silent http://127.0.0.1:18181/health | jq -e '.ok and .panel == "control-plane"'
+          status=$(curl --silent --show-error --output /tmp/invexa-worker.json --write-out '%{http_code}' http://127.0.0.1:5173/ready/worker)
+          test "$status" = 503
+          jq -e '.ok == false and .state == "missing"' /tmp/invexa-worker.json
+          docker compose up -d --no-build worker
+          for attempt in {1..30}; do
+            if curl --fail --silent --show-error http://127.0.0.1:5173/ready/worker | jq -e --arg release "${GITHUB_SHA:0:12}" '.ok and .release == $release' >/dev/null; then
+              break
+            fi
+            if [ "$attempt" -eq 30 ]; then exit 1; fi
+            sleep 2
+          done
+          API_URL=http://127.0.0.1:5173 E2E_EXPECTED_RELEASE="${GITHUB_SHA:0:12}" \
+            LOAD_EMAIL=admin@retail.local LOAD_PASSWORD="$SEED_PASSWORD" \
+            node api/scripts/sse-reconnect-harness.mjs --subscribers 3 --pollers 1 --duration 45 \
+            --require-heartbeats --max-error-rate 0 --out "$RUNNER_TEMP/compose-reconnect.json"
+          for path in /api/v1/items /control/v1/companies /studio/v1/versions /sync/v1/status; do
+            status=$(curl --silent --show-error --output /tmp/invexa-route.json --write-out '%{http_code}' "http://127.0.0.1:5173$path")
+            test "$status" = 401
+            jq -e 'type == "object"' /tmp/invexa-route.json
+          done
+          for origin in "$VITE_WEB_APP_URL" "$PUBLIC_CONTROL_URL"; do
+            curl --fail --silent --dump-header - --output /dev/null -X OPTIONS -H "Origin: $origin" \
+              -H 'Access-Control-Request-Method: POST' http://127.0.0.1:5173/control/v1/auth/login \
+              | tr -d '\r' | grep -Fxi "Access-Control-Allow-Origin: $origin"
+          done
+          curl --silent --show-error --dump-header /tmp/invexa-origin.headers --output /dev/null -X OPTIONS \
+            -H 'Origin: https://invexaretail.com' -H 'Access-Control-Request-Method: POST' http://127.0.0.1:5173/control/v1/auth/login
+          if grep -qi '^Access-Control-Allow-Origin:' /tmp/invexa-origin.headers; then
+            echo 'Staging sent CORS permission to a production origin' >&2
+            exit 1
+          fi
+          docker compose run --rm --detach --no-deps --name invexa-handoff-replica --publish 127.0.0.1:4101:4000 -e ALERT_WEBHOOK_URL= api
+          for attempt in {1..20}; do
+            if curl --fail --silent --show-error http://127.0.0.1:4101/ready | jq -e --arg release "${GITHUB_SHA:0:12}" '.ok and .release == $release' >/dev/null; then
+              break
+            fi
+            if [ "$attempt" -eq 20 ]; then exit 1; fi
+            sleep 2
+          done
+          node scripts/compose-sign-in-smoke.mjs http://127.0.0.1:5173 http://127.0.0.1:4101
+          # Age just the report poll on this disposable CI database. A fresh
+          # process heartbeat and fresh progress from the other pools must
+          # not hide a stalled report worker.
+          docker compose stop worker
+          aged=$(docker compose exec -T postgres psql -X -qAt -v ON_ERROR_STOP=1 \
+            -U retail -d retail_inventory -v release="${GITHUB_SHA:0:12}" <<'SQL'
+          UPDATE "WorkerHealth"
+          SET "heartbeatAt" = now() AT TIME ZONE 'UTC',
+              "outboxAt" = now() AT TIME ZONE 'UTC',
+              "importsAt" = now() AT TIME ZONE 'UTC',
+              "automationsAt" = now() AT TIME ZONE 'UTC',
+              "studioReleasesAt" = now() AT TIME ZONE 'UTC',
+              "studioReportsAt" = (now() AT TIME ZONE 'UTC') - interval '4 minutes'
+          WHERE "release" = :'release'
+          RETURNING "release";
+          SQL
+          )
+          test "$aged" = "${GITHUB_SHA:0:12}"
+          status=$(curl --silent --show-error --output /tmp/invexa-worker.json --write-out '%{http_code}' http://127.0.0.1:5173/ready/worker)
+          test "$status" = 503
+          jq -e --arg release "${GITHUB_SHA:0:12}" '.ok == false and .state == "degraded" and .release == $release' /tmp/invexa-worker.json
+          docker compose up -d --no-build worker
+          for attempt in {1..30}; do
+            if curl --fail --silent --show-error http://127.0.0.1:5173/ready/worker | jq -e --arg release "${GITHUB_SHA:0:12}" '.ok and .state == "ready" and .release == $release' >/dev/null; then
+              break
+            fi
+            if [ "$attempt" -eq 30 ]; then exit 1; fi
+            sleep 2
+          done
+
+          docker compose stop worker
+          aged=$(docker compose exec -T postgres psql -X -qAt -v ON_ERROR_STOP=1 \
+            -U retail -d retail_inventory -v release="${GITHUB_SHA:0:12}" <<'SQL'
+          UPDATE "WorkerHealth"
+          SET "heartbeatAt" = (now() AT TIME ZONE 'UTC') - interval '4 minutes'
+          WHERE "release" = :'release'
+          RETURNING "release";
+          SQL
+          )
+          test "$aged" = "${GITHUB_SHA:0:12}"
+          for attempt in {1..52}; do
+            if curl --fail --silent --show-error http://127.0.0.1:4319/state | jq -e '.fired and (.resolved | not)' >/dev/null; then
+              break
+            fi
+            if [ "$attempt" -eq 52 ]; then echo 'Missing worker heartbeat page' >&2; exit 1; fi
+            sleep 5
+          done
+          docker compose up -d --no-build worker
+          for attempt in {1..26}; do
+            if curl --fail --silent --show-error http://127.0.0.1:4319/state | jq -e '.fired and .resolved' >/dev/null; then
+              break
+            fi
+            if [ "$attempt" -eq 26 ]; then echo 'Missing worker heartbeat resolution' >&2; exit 1; fi
+            sleep 5
+          done
+
+      - name: Upload Compose reconnect evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: compose-reconnect-${{ github.sha }}
+          path: ${{ runner.temp }}/compose-reconnect.json
+          if-no-files-found: ignore
+          retention-days: 30
 
   web:
     name: Web lint and production build
@@ -202,6 +429,8 @@ jobs:
         run: npm run lint
 
       - name: Build web
+        env:
+          VITE_API_BASE: https://api.example.test
         run: npm run build
 
       - name: Bundle size budget
@@ -237,7 +466,8 @@ jobs:
 
       - name: Build Control Plane assets
         env:
-          VITE_API_BASE: https://invexaretail.com
+          VITE_API_BASE: https://api.example.test
+          VITE_WEB_APP_URL: https://workspace.example.test
         run: npm run build
 
       - name: Confirm login ships in dist and the Nginx image config
@@ -250,6 +480,8 @@ jobs:
     name: Mobile static analysis
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      FLUTTER_VERSION: "3.47.2"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -258,11 +490,12 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
 
       - name: Install mobile dependencies
         working-directory: mobile
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
 
       - name: Analyze mobile app
         working-directory: mobile
@@ -270,4 +503,115 @@ jobs:
 
       - name: Test mobile app
         working-directory: mobile
-        run: flutter test
+        run: bash scripts/flutter-with-asset-retry.sh test
+
+  mobile-native-platform-builds:
+    name: Mobile native target build (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      FLUTTER_VERSION: "3.47.2"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            runner: windows-latest
+            build-command: bash scripts/flutter-with-asset-retry.sh build windows --release --dart-define=INVEXA_ENV=development
+          - platform: ios-simulator
+            runner: macos-latest
+            build-command: bash scripts/flutter-with-asset-retry.sh build ios --simulator --dart-define=INVEXA_ENV=development
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Install mobile dependencies
+        working-directory: mobile
+        run: flutter pub get --enforce-lockfile
+
+      - name: Build native target
+        working-directory: mobile
+        shell: bash
+        run: ${{ matrix.build-command }}
+
+      - name: Launch the Windows development build
+        if: matrix.platform == 'windows'
+        working-directory: mobile
+        shell: pwsh
+        run: |
+          $appPath = (Resolve-Path 'build/windows/x64/runner/Release/InvexaRetail.exe').Path
+          $app = Start-Process -FilePath $appPath -WorkingDirectory (Split-Path $appPath) -WindowStyle Hidden -PassThru
+          try {
+            if ($app.WaitForExit(8000)) {
+              throw "Windows app exited during startup with code $($app.ExitCode)."
+            }
+            $stores = @(Get-ChildItem -LiteralPath $env:APPDATA -Filter 'invexa_drift_*.sqlite' -File -Recurse -ErrorAction SilentlyContinue)
+            if ($stores.Count -ne 1) { throw 'Windows app did not create exactly one offline store.' }
+            $header = Get-Content -LiteralPath $stores[0].FullName -AsByteStream -TotalCount 16
+            if ($header.Count -ne 16 -or [Text.Encoding]::ASCII.GetString([byte[]]$header).StartsWith('SQLite format 3')) {
+              throw 'Windows offline store did not have an encrypted header.'
+            }
+            Write-Output 'Windows development build ran for eight seconds.'
+          } finally {
+            if (!$app.HasExited) {
+              [void]$app.CloseMainWindow()
+              if (!$app.WaitForExit(3000)) { Stop-Process -Id $app.Id }
+            }
+          }
+
+      - name: Install and launch on an iPhone simulator
+        if: matrix.platform == 'ios-simulator'
+        working-directory: mobile
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=build/ios/iphonesimulator/Runner.app
+          bundle_id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
+          test "$(/usr/libexec/PlistBuddy -c 'Print BGTaskSchedulerPermittedIdentifiers:0' "$app/Info.plist")" = 'com.invexaretail.offline-queue'
+          test "$(/usr/libexec/PlistBuddy -c 'Print UIBackgroundModes:0' "$app/Info.plist")" = 'processing'
+          device=$(xcrun simctl list devices available --json | jq -er '
+            [.devices | to_entries[] | select(.key | contains(".iOS-")) |
+              .value[] | select(.name | startswith("iPhone")) | .udid][0]')
+          trap 'xcrun simctl shutdown "$device" >/dev/null 2>&1 || true' EXIT
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" "$app"
+          stdout="$RUNNER_TEMP/invexa-simulator.stdout"
+          stderr="$RUNNER_TEMP/invexa-simulator.stderr"
+          if ! launch=$(xcrun simctl launch --stdout="$stdout" --stderr="$stderr" "$device" "$bundle_id"); then
+            xcrun simctl spawn "$device" log show --last 3m --style compact \
+              --predicate "eventMessage CONTAINS '$bundle_id'" | tail -30 || true
+            exit 1
+          fi
+          pid=$(printf '%s\n' "$launch" | awk '/: [0-9]+$/ {print $NF}')
+          test -n "$pid"
+          sleep 8
+          kill -0 "$pid"
+          data=$(xcrun simctl get_app_container "$device" "$bundle_id" data)
+          if ! python3 - "$data" <<'PY'
+          import pathlib
+          import sys
+          import time
+          library = pathlib.Path(sys.argv[1]) / 'Library'
+          for _ in range(15):
+              stores = [store for store in library.rglob('invexa_drift_*.sqlite') if store.stat().st_size >= 16]
+              if stores:
+                  break
+              time.sleep(2)
+          assert len(stores) == 1, 'iPhone app did not create exactly one offline store'
+          with stores[0].open('rb') as store:
+              header = store.read(16)
+          assert len(header) == 16 and header != b'SQLite format 3\x00', 'iPhone offline store did not have an encrypted header'
+          PY
+          then
+            grep -F 'Offline store startup failed' "$stdout" "$stderr" || true
+            exit 1
+          fi
+          echo 'iPhone simulator verified the encrypted offline store.'
+          echo "iPhone simulator installed and ran $bundle_id for eight seconds."

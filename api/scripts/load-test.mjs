@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+import { writeFile } from 'node:fs/promises';
+import { verifyStagingTarget } from '../../web/e2e/staging-preflight.js';
+
 // Phase 6: dependency-free load probe for a running API. It signs in once, then
 // drives each endpoint with a fixed number of concurrent workers and reports
 // latency percentiles and errors. Not a replacement for a proper load-testing
@@ -23,6 +26,7 @@ const CONCURRENCY = Number(flag('concurrency', '20'));
 const MAX_ERROR_RATE = Number(flag('max-error-rate', '0.01'));
 const P95_BUDGET_MS = flag('p95-budget-ms') === undefined ? null : Number(flag('p95-budget-ms'));
 const customPath = flag('path');
+const OUT = flag('out');
 
 const DEFAULT_PATHS = [
   '/api/v1/items/search?limit=25',
@@ -52,10 +56,23 @@ export function summarize(samples, elapsedMs) {
   };
 }
 
+export async function verifyLoadTarget(apiUrl, expectedRelease) {
+  const origin = URL.parse(apiUrl);
+  if (!origin || !['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password
+    || origin.pathname !== '/' || origin.search || origin.hash) {
+    throw new Error('API_URL must be an HTTP or HTTPS origin.');
+  }
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname);
+  if (!loopback && origin.protocol !== 'https:') throw new Error('A remote load target requires HTTPS staging.');
+  if (!loopback || expectedRelease) await verifyStagingTarget(origin.origin, expectedRelease);
+}
+
 async function signIn() {
   if (!PASSWORD) throw new Error('Set LOAD_PASSWORD (or SEED_PASSWORD) to sign in.');
   const response = await fetch(`${API_URL}/api/v1/auth/login`, {
     method: 'POST',
+    redirect: 'error',
+    signal: AbortSignal.timeout(10_000),
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email: EMAIL, password: PASSWORD }),
   });
@@ -72,7 +89,10 @@ async function probe(path, token) {
     while (Date.now() < deadline) {
       const t0 = performance.now();
       try {
-        const response = await fetch(`${API_URL}${path}`, { headers: { Authorization: `Bearer ${token}`, 'Accept-Encoding': 'gzip' } });
+        const response = await fetch(`${API_URL}${path}`, {
+          headers: { Authorization: `Bearer ${token}`, 'Accept-Encoding': 'gzip' },
+          redirect: 'error', signal: AbortSignal.timeout(10_000),
+        });
         await response.arrayBuffer();
         samples.push({ ok: response.ok, ms: performance.now() - t0 });
       } catch {
@@ -84,17 +104,37 @@ async function probe(path, token) {
 }
 
 async function main() {
+  if (!Number.isFinite(DURATION_S) || DURATION_S <= 0 || !Number.isInteger(CONCURRENCY) || CONCURRENCY < 1) {
+    throw new Error('Use a positive duration and a positive whole number of workers.');
+  }
+  if (!Number.isFinite(MAX_ERROR_RATE) || MAX_ERROR_RATE < 0 || MAX_ERROR_RATE > 1
+    || (P95_BUDGET_MS !== null && (!Number.isFinite(P95_BUDGET_MS) || P95_BUDGET_MS <= 0))) {
+    throw new Error('Use an error rate between zero and one and a positive p95 budget.');
+  }
+  if (customPath && (/[\\#]/.test(customPath) || !customPath.startsWith('/api/v1/')
+    || !new URL(customPath, API_URL).pathname.startsWith('/api/v1/'))) {
+    throw new Error('--path must select a relative /api/v1/ endpoint.');
+  }
+  const release = process.env.E2E_EXPECTED_RELEASE;
+  await verifyLoadTarget(API_URL, release);
   const token = await signIn();
   const paths = customPath ? [customPath] : DEFAULT_PATHS;
   console.log(`Load probe: ${API_URL}  duration=${DURATION_S}s  concurrency=${CONCURRENCY}`);
   console.log('path'.padEnd(44), 'req'.padStart(7), 'err'.padStart(5), 'rps'.padStart(7), 'p50'.padStart(7), 'p95'.padStart(7), 'p99'.padStart(7), 'max'.padStart(7));
   let failed = false;
+  const endpoints = [];
   for (const path of paths) {
     const r = await probe(path, token);
+    endpoints.push({ path, ...r });
     console.log(path.padEnd(44), String(r.requests).padStart(7), String(r.errors).padStart(5), r.rps.toFixed(0).padStart(7), r.p50.toFixed(0).padStart(7), r.p95.toFixed(0).padStart(7), r.p99.toFixed(0).padStart(7), r.max.toFixed(0).padStart(7));
     if (r.errorRate > MAX_ERROR_RATE) { console.error(`  FAIL: error rate ${(r.errorRate * 100).toFixed(1)}% > ${(MAX_ERROR_RATE * 100).toFixed(1)}%`); failed = true; }
     if (P95_BUDGET_MS !== null && r.p95 > P95_BUDGET_MS) { console.error(`  FAIL: p95 ${r.p95.toFixed(0)}ms > budget ${P95_BUDGET_MS}ms`); failed = true; }
+    if (!r.requests || r.errors === r.requests) { console.error('  FAIL: no successful requests were measured.'); failed = true; }
   }
+  if (OUT) await writeFile(OUT, JSON.stringify({
+    release: release ?? null, durationS: DURATION_S, concurrency: CONCURRENCY,
+    p95BudgetMs: P95_BUDGET_MS, maxErrorRate: MAX_ERROR_RATE, endpoints, passed: !failed,
+  }, null, 2) + '\n');
   process.exit(failed ? 1 : 0);
 }
 

@@ -21,6 +21,12 @@ export function countReviewNoteIsValid(value) {
   return String(value ?? '').trim().length >= MIN_COUNT_REVIEW_NOTE;
 }
 
+export function parsePhysicalCount(value) {
+  if (!String(value ?? '').trim()) return null;
+  const quantity = Number(value);
+  return Number.isFinite(quantity) && quantity >= 0 ? quantity : null;
+}
+
 export function displayCountStatus(status) {
   const value = String(status ?? '');
   if (value === 'APPROVED' || value === 'Approved') return 'Approved';

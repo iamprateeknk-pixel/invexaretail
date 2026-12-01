@@ -27,15 +27,112 @@ QueuedCount _count(String id) => QueuedCount(
       createdAt: '2026-11-27T00:00:00Z',
     );
 
-SessionController _controller(LocalStore store, Future<http.Response> Function(http.Request) handler) {
-  final controller = SessionController(api: InvexaApi(baseUrl: 'http://api.test', httpClient: MockClient(handler)), store: store)
+SessionController _controller(LocalStore store, Future<http.Response> Function(http.Request) handler, {bool scheduled = false}) {
+  final controller = SessionController(
+    api: InvexaApi(baseUrl: 'http://api.test', httpClient: MockClient(handler)),
+    store: store,
+    scheduleQueue: scheduled ? () async {} : null,
+  )
     ..restoring = false
     ..user = alice;
   controller.api.token = 'jwt';
   return controller;
 }
 
+class _PausedQueueRead extends MemoryStore {
+  final started = Completer<void>();
+  final resume = Completer<void>();
+
+  @override
+  Future<List<QueuedCount>> loadQueuedCounts(String companyId, String userId) async {
+    final rows = await super.loadQueuedCounts(companyId, userId);
+    if (!started.isCompleted) {
+      started.complete();
+      await resume.future;
+    }
+    return rows;
+  }
+}
+
 void main() {
+  test('foreground skips work removed by the previous background replay', () async {
+    final store = MemoryStore();
+    final item = _count('already-sent');
+    await store.saveQueuedCounts([item], 'co-a', 'alice');
+    final controller = _controller(store, (_) async {
+      fail('The foreground must not send a command already removed from the queue');
+    }, scheduled: true)..queuedCounts = [item];
+    await store.removeQueuedOperation(item.localId, isCount: true, companyId: 'co-a', userId: 'alice');
+
+    await controller.flushQueue();
+    expect(controller.queuedCounts, isEmpty);
+  });
+
+  test('a queue reload cannot overwrite an operation captured while reading', () async {
+    final store = _PausedQueueRead();
+    final item = _count('existing');
+    await store.saveQueuedCounts([item], 'co-a', 'alice');
+    final controller = _controller(store, (_) async {
+      fail('Replay must defer after the queue changes during its reload');
+    }, scheduled: true)..queuedCounts = [item];
+    final replay = controller.flushQueue();
+    await store.started.future;
+    await controller.enqueueCount(itemId: 'new-item', locationId: 'loc-1', physicalQuantity: 2);
+    store.resume.complete();
+    await replay;
+
+    expect(controller.queuedCounts.map((row) => row.itemId), ['item-existing', 'new-item']);
+    expect((await store.loadQueuedCounts('co-a', 'alice')).map((row) => row.itemId), ['item-existing', 'new-item']);
+  });
+
+  test('foreground replay retries after backoff without sending the next count out of order', () async {
+    final sent = <String>[];
+    final completed = Completer<void>();
+    final controller = _controller(MemoryStore(), (request) async {
+      if (request.method == 'POST') {
+        sent.add(jsonDecode(request.body)['requestId'] as String);
+        if (sent.length == 1) return _json({'error': 'temporary'}, 503);
+        if (sent.length == 3) completed.complete();
+        return _json({'count': {'id': 'srv'}});
+      }
+      return _json({'counts': [], 'dashboard': {}});
+    })..queuedCounts = [_count('c-1'), _count('c-2')];
+    controller.setQueueForeground(true);
+    addTearDown(() => controller.setQueueForeground(false));
+
+    // Advance the first replay's clock back so the real timer is already due.
+    await controller.flushQueue(now: DateTime.now().subtract(const Duration(minutes: 1)));
+    expect(sent, ['req-c-1']);
+    await completed.future.timeout(const Duration(seconds: 1));
+    await controller.flushQueue();
+    expect(sent, ['req-c-1', 'req-c-1', 'req-c-2']);
+    expect(controller.queuedCounts, isEmpty);
+  });
+
+  for (final signOut in [false, true]) {
+    test('an armed retry is cancelled on ${signOut ? 'sign-out' : 'backgrounding'}', () async {
+      var posts = 0;
+      final store = MemoryStore();
+      final controller = _controller(store, (request) async {
+        if (request.method == 'POST') posts++;
+        return _json({'error': 'temporary'}, 503);
+      })..queuedCounts = [_count('c-1')];
+      await store.saveQueuedCounts(controller.queuedCounts, 'co-a', 'alice');
+      controller.setQueueForeground(true);
+      addTearDown(() => controller.setQueueForeground(false));
+      await controller.flushQueue(now: DateTime.now().subtract(const Duration(minutes: 1)));
+
+      if (signOut) {
+        await controller.logout();
+      } else {
+        controller.setQueueForeground(false);
+      }
+      await Future<void>.delayed(Duration.zero);
+      expect(posts, 1);
+      expect((await store.loadQueuedCounts('co-a', 'alice')).single.localId, 'c-1');
+    });
+  }
+
   test('a count queued while a sync is waiting on the network is kept, in memory and on disk', () async {
     final store = MemoryStore();
     final release = Completer<void>();

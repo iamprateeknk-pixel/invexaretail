@@ -1,5 +1,6 @@
 import { expect, request, test } from '@playwright/test';
-import { PASSWORD, apiLogin, guardStaging, signInViaUi } from './staging-support.js';
+import { PASSWORD, apiLogin, guardStaging, openStagingWorkspace, signInViaUi } from './staging-support.js';
+import { measureWorkspaceStartup } from '../workspace-startup.js';
 
 // Golden journey 1 — login (audit R10).
 // Proves, against the REAL staging stack (no mocks):
@@ -12,7 +13,7 @@ import { PASSWORD, apiLogin, guardStaging, signInViaUi } from './staging-support
 guardStaging(test);
 
 test('API: wrong password is rejected, right password returns a token and a company', async () => {
-  const ctx = await request.newContext({ baseURL: process.env.E2E_API_URL });
+  const ctx = await request.newContext({ baseURL: process.env.E2E_API_URL, maxRedirects: 0 });
   try {
     const bad = await ctx.post('/api/v1/auth/login', {
       data: { email: process.env.E2E_EMAIL, password: `${PASSWORD}-wrong` },
@@ -39,12 +40,42 @@ test('browser: a person can sign in with the staging credentials', async ({ page
   expect(stored.refreshToken).toBeUndefined();
 });
 
+test('browser: authenticated startup renders the command center', async ({ page }, testInfo) => {
+  await signInViaUi(page);
+  const elapsed = await measureWorkspaceStartup(page);
+  testInfo.annotations.push({ type: 'authenticated-startup-ms', description: String(elapsed) });
+  if (process.env.E2E_ENFORCE_STARTUP_BUDGET === 'true') expect(elapsed).toBeLessThanOrEqual(2500);
+});
+
 test('browser: a wrong password keeps the person on the login form', async ({ page }) => {
-  await page.goto('/');
+  await openStagingWorkspace(page);
   await page.getByLabel('Email').fill(process.env.E2E_EMAIL);
   await page.getByLabel('Password').fill(`${PASSWORD}-wrong`);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   // Still on the form: sign-in is offered again and no session chrome appears.
   await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Account menu' })).toHaveCount(0);
+});
+
+test('browser: a stale access token refreshes the same user and company on reload', async ({ page }) => {
+  await signInViaUi(page);
+  const expired = 'header.' + Buffer.from(JSON.stringify({ exp: 1, tokenType: 'access' })).toString('base64url') + '.sig';
+  const identity = await page.evaluate((expiredToken) => {
+    const key = 'invexaretail_session';
+    const session = JSON.parse(localStorage.getItem(key));
+    localStorage.setItem(key, JSON.stringify({ ...session, token: expiredToken }));
+    return { id: session.user.id, companyId: session.user.companyId };
+  }, expired);
+  expect(identity.id).toBeTruthy();
+  expect(identity.companyId).toBeTruthy();
+
+  const refresh = page.waitForResponse((response) => response.url() === `${process.env.E2E_API_URL}/api/v1/auth/refresh-token`);
+  await page.reload();
+  expect((await refresh).status()).toBe(200);
+  await expect(page.getByRole('button', { name: 'Account menu' })).toBeVisible();
+  await expect.poll(() => page.evaluate(({ expected, expiredToken }) => {
+    const session = JSON.parse(localStorage.getItem('invexaretail_session'));
+    return Boolean(session?.token && session.token !== expiredToken && session.user?.id === expected.id &&
+      session.user.companyId === expected.companyId && session.refreshToken === undefined);
+  }, { expected: identity, expiredToken: expired })).toBe(true);
 });

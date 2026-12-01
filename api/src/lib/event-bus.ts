@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { Prisma } from '@prisma/client';
 import { databaseEnabled } from './persistence.js';
 import { prisma } from './db.js';
 
@@ -88,7 +89,16 @@ export function deliverPersistedEvent(event: DomainEvent): void {
   }
 }
 export function subscriberCount(): number { return subscribers.size; }
-export function latestEventId(): number { return sequence; }
+type EventScope = Pick<EventSubscriber, 'companyId' | 'locationIds'>;
+
+export function latestEventId(scope?: EventScope): number {
+  if (!scope) return sequence;
+  for (let index = buffer.length - 1; index >= 0; index -= 1) {
+    const event = buffer[index];
+    if (canReceive(scope, event)) return event.id;
+  }
+  return 0;
+}
 export type ReplayResult = { kind: 'replay'; events: DomainEvent[] } | { kind: 'reset' };
 export function eventsSince(lastEventId: number, subscriber: Pick<EventSubscriber, 'companyId' | 'locationIds'>, clientEpoch?: string): ReplayResult {
   if (clientEpoch && clientEpoch !== SERVER_EPOCH) return { kind: 'reset' };
@@ -103,18 +113,29 @@ function locations(value: unknown): string[] | undefined {
   if (typeof value !== 'string') return undefined;
   try { const parsed = JSON.parse(value); return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : undefined; } catch { return undefined; }
 }
-export async function durableEventsSince(lastEventId: number, subscriber: Pick<EventSubscriber, 'companyId' | 'locationIds'>): Promise<DomainEvent[]> {
+function durableEventScope(scope: EventScope): Prisma.DomainEventOutboxWhereInput {
+  return {
+    companyId: scope.companyId,
+    ...(scope.locationIds === null ? {} : { OR: [
+      { locationIds: { equals: Prisma.AnyNull } },
+      { locationIds: { equals: [] } },
+      ...scope.locationIds.map((id) => ({ locationIds: { array_contains: [id] } })),
+    ] }),
+  };
+}
+
+export async function durableEventsSince(lastEventId: number, subscriber: EventScope): Promise<DomainEvent[]> {
   if (!databaseEnabled) return eventsSince(lastEventId, subscriber).kind === 'replay' ? (eventsSince(lastEventId, subscriber) as { events: DomainEvent[] }).events : [];
   const rows = await prisma.domainEventOutbox.findMany({
-    where: { id: { gt: BigInt(lastEventId) }, companyId: subscriber.companyId },
+    where: { ...durableEventScope(subscriber), id: { gt: BigInt(lastEventId) } },
     orderBy: { id: 'asc' },
     take: 500,
   });
   return rows.map((row) => ({ id: Number(row.id), topic: row.topic as EventTopic, companyId: row.companyId, ...(locations(row.locationIds)?.length ? { locationIds: locations(row.locationIds) } : {}), ...(row.actorId ? { actorId: row.actorId } : {}), ...(row.requestId ? { requestId: row.requestId } : {}), at: new Date(row.occurredAt).toISOString() })).filter((event) => canReceive(subscriber, event));
 }
-export async function durableLatestEventId(): Promise<number> {
-  if (!databaseEnabled) return latestEventId();
-  const row = await prisma.domainEventOutbox.aggregate({ _max: { id: true } });
+export async function durableLatestEventId(scope: EventScope): Promise<number> {
+  if (!databaseEnabled) return latestEventId(scope);
+  const row = await prisma.domainEventOutbox.aggregate({ where: durableEventScope(scope), _max: { id: true } });
   return Number(row._max.id ?? 0);
 }
 export function resetEventBusForTests(): void { sequence = 0; buffer.length = 0; subscribers.clear(); }

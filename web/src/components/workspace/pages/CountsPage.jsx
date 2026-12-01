@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { countsBlind, isCountWorker } from '@/lib/count-review';
+import { countsBlind, isCountWorker, parsePhysicalCount } from '@/lib/count-review';
 import { CycleCountPlanner } from '../../counts/CycleCountPlanner';
 import { ItemSearchSelect } from '../../ItemSearchSelect';
 import { StockTakeCampaigns } from '../../counts/StockTakeCampaigns';
@@ -29,7 +29,7 @@ const EXPORT_COLUMNS = [
 
 export function CountsPage() {
   const {
-        activeSection, countStatusFilter, setCountStatusFilter, countTaskRows, canManageCounts,
+    activeSection, countStatusFilter, setCountStatusFilter, countTaskRows, canManageCounts,
     setModalOpen, setBulkCountForm, locationId, storeUsers, cycleCountPlan, currentLocationName,
     cycleCountStoreUserId, setCycleCountStoreUserId, cycleCountClasses, setCycleCountClasses,
     submitCycleCountAssign, submitLoading, role, countForm, setCountForm, submitBlindCount,
@@ -58,6 +58,8 @@ export function CountsPage() {
     () => (items ?? []).filter((item) => assignedItemIds.has(item.id)),
     [items, assignedItemIds],
   );
+  const canSubmitCount = authToken && !loading && !submitLoading && assignedItemIds.has(countForm?.itemId)
+    && countForm.lotNo.trim() && parsePhysicalCount(countForm.physicalQuantity) !== null;
   const queue = activeSection === 'approvals' && countStatusFilter === 'all'
     ? countTaskRows.filter((task) => String(task.status).toLowerCase().includes('pending'))
     : countTaskRows;
@@ -103,20 +105,20 @@ export function CountsPage() {
             </> : null}
           />
 
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+          {canManageCounts && <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
             <OpsMetricCard label="Count tasks" value={countMetrics.total} helper={currentLocationName} icon={ListChecks} tone="blue" />
             <OpsMetricCard label="Pending review" value={countMetrics.pending} helper="Needs action" icon={Clock3} tone="amber" onClick={() => setCountStatusFilter('pending')} />
             <OpsMetricCard label="Overdue" value={countMetrics.overdue} helper="Past due time" icon={TriangleAlert} tone={countMetrics.overdue ? 'rose' : 'neutral'} onClick={() => setCountStatusFilter('overdue')} />
             <OpsMetricCard label="Approved" value={countMetrics.approved} helper="Verified counts" icon={CheckCircle2} tone="emerald" onClick={() => setCountStatusFilter('approved')} />
             <OpsMetricCard label="Average progress" value={String(countMetrics.averageProgress) + '%'} helper="Across visible tasks" icon={ListChecks} tone="violet" />
-          </div>
+          </div>}
 
-          <OpsWorkflowStepper steps={[
+          {canManageCounts && <OpsWorkflowStepper steps={[
             { label: 'Plan', caption: 'Scope & users', state: countMetrics.total ? 'done' : 'active' },
             { label: 'Count', caption: 'Physical work', state: countMetrics.total ? 'active' : 'waiting' },
             { label: 'Review', caption: String(countMetrics.pending) + ' pending', state: countMetrics.pending ? 'active' : (countMetrics.approved ? 'done' : 'waiting') },
             { label: 'Verify', caption: String(countMetrics.approved) + ' approved', state: countMetrics.total > 0 && countMetrics.approved === countMetrics.total ? 'done' : 'waiting' },
-          ]} />
+          ]} />}
         </>
       )}
 
@@ -162,19 +164,24 @@ export function CountsPage() {
             <CardTitle className="text-base">{countsBlind(role) ? 'Blind count entry' : 'My assigned counts'}</CardTitle>
             <p className="text-xs text-muted-foreground">{countsBlind(role) ? 'System quantity stays hidden until submission.' : 'Items assigned to you for counting. Another manager or admin reviews what you submit.'}</p>
           </CardHeader>
-          <CardContent className="grid gap-3 md:grid-cols-[1fr_1fr_1fr_auto] md:items-end">
+          <CardContent>
+            <form className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] md:items-end" onSubmit={(event) => { event.preventDefault(); if (canSubmitCount) submitBlindCount(); }}>
             <div className="grid gap-2">
               <Label>Item</Label>
               <ItemSearchSelect
                 items={assignedItems}
                 value={countForm.itemId}
-                onChange={(itemId) => setCountForm({ ...countForm, itemId })}
+                onChange={(itemId) => {
+                  const lots = assignedItems.find((item) => item.id === itemId)?.lots ?? [];
+                  setCountForm({ itemId, lotNo: lots.length === 1 ? lots[0].lotNo : '', physicalQuantity: '' });
+                }}
                 placeholder={assignedItems.length ? 'Select assigned item…' : 'No items assigned to you here'}
               />
             </div>
-            <div className="grid gap-2"><Label>Lot number</Label><Input value={countForm.lotNo} onChange={(event) => setCountForm({ ...countForm, lotNo: event.target.value })} /></div>
-            <div className="grid gap-2"><Label>Physical quantity</Label><Input type="number" value={countForm.physicalQuantity} onChange={(event) => setCountForm({ ...countForm, physicalQuantity: Number(event.target.value) })} /></div>
-            <Button onClick={submitBlindCount} disabled={!authToken || loading}>Submit count</Button>
+            <div className="grid gap-2"><Label htmlFor="count-lot">Lot number</Label><Input id="count-lot" autoComplete="off" required value={countForm.lotNo} onChange={(event) => setCountForm({ ...countForm, lotNo: event.target.value })} /></div>
+            <div className="grid gap-2"><Label htmlFor="count-quantity">Physical quantity</Label><Input id="count-quantity" type="number" inputMode="decimal" min="0" step="any" required value={countForm.physicalQuantity} onChange={(event) => setCountForm({ ...countForm, physicalQuantity: event.target.value })} /></div>
+            <Button type="submit" disabled={!canSubmitCount}>{submitLoading ? 'Submitting…' : 'Submit count'}</Button>
+            </form>
           </CardContent>
         </Card>
       )}
@@ -187,9 +194,9 @@ export function CountsPage() {
             <TableHeader><TableRow>{canManageCounts && <TableHead className="w-12"><Checkbox checked={allVisibleSelected || (someVisibleSelected && 'indeterminate')} onCheckedChange={toggleAllVisible} aria-label="Select all visible tasks" /></TableHead>}<TableHead>Task</TableHead><TableHead>Location</TableHead><TableHead>Assigned to</TableHead><TableHead>Created</TableHead><TableHead>Due</TableHead><TableHead>Priority</TableHead><TableHead>Status</TableHead><TableHead className="text-right">Progress</TableHead></TableRow></TableHeader>
             <TableBody>
               {view.visible.length ? view.visible.map((task) => (
-                <TableRow key={task.id} className={`cursor-pointer ${view.compact ? '[&_td]:py-1' : ''}`} onClick={() => setSelectedCountTask(task)}>
-                  <TableCell><p className="font-medium">{task.item ?? task.itemId}</p><p className="text-xs text-muted-foreground">{task.id} · {task.lot}</p></TableCell>
-                  {canManageCounts && <TableCell onClick={(event) => event.stopPropagation()}><Checkbox checked={selectedTaskIds.includes(task.id)} onCheckedChange={(checked) => toggleTaskSelection(task.id, checked === true)} aria-label={`Select ${task.item ?? task.itemId}`} /></TableCell>}
+                <TableRow key={task.id} className={view.compact ? '[&_td]:py-1' : undefined}>
+                  {canManageCounts && <TableCell><Checkbox checked={selectedTaskIds.includes(task.id)} onCheckedChange={(checked) => toggleTaskSelection(task.id, checked === true)} aria-label={`Select ${task.item ?? task.itemId}`} /></TableCell>}
+                  <TableCell><Button type="button" variant="link" className="h-auto whitespace-normal p-0 text-left" onClick={() => setSelectedCountTask(task)}>{task.item ?? task.itemId}</Button>{task.lot && <p className="text-xs text-muted-foreground">{task.lot}</p>}</TableCell>
                   <TableCell>{task.locationName}</TableCell><TableCell>{task.assignedToName}</TableCell>
                   <TableCell>{formatDateTime(task.createdAt)}</TableCell><TableCell className={task.overdue ? 'font-medium text-destructive' : ''}>{formatDateTime(task.dueAt)}</TableCell>
                   <TableCell><Badge variant={task.priority === 'Urgent' ? 'destructive' : 'outline'}>{task.priority}</Badge></TableCell>
@@ -233,10 +240,14 @@ export function CountsPage() {
                   <p className="text-sm font-medium">{request.entityType} {request.entityId.slice(-6)} · ₹{Number(request.valueAtStake).toLocaleString('en-IN')}</p>
                   <p className="text-xs text-muted-foreground">{request.rule?.label} · requires {request.rule?.requiredApproverRole} · requested by {request.requestedBy?.name} · {formatDateTime(request.createdAt)}</p>
                 </div>
-                <div className="flex gap-2">
-                  <Button size="sm" disabled={submitLoading} onClick={() => decideApprovalRequest(request.id, 'APPROVED')}>Approve</Button>
-                  <Button size="sm" variant="outline" disabled={submitLoading} onClick={() => decideApprovalRequest(request.id, 'REJECTED')}>Reject</Button>
-                </div>
+                {session?.user?.id && (request.requestedBy?.id ?? request.requestedById) === session.user.id ? (
+                  <p className="text-sm text-muted-foreground">Waiting for another reviewer</p>
+                ) : (
+                  <div className="flex gap-2">
+                    <Button size="sm" disabled={submitLoading} onClick={() => decideApprovalRequest(request.id, 'APPROVED')}>Approve</Button>
+                    <Button size="sm" variant="outline" disabled={submitLoading} onClick={() => decideApprovalRequest(request.id, 'REJECTED')}>Reject</Button>
+                  </div>
+                )}
               </div>
             )) : <p className="text-sm text-muted-foreground">No value approvals are waiting.</p>}
           </CardContent>

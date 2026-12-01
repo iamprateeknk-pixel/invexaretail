@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { currentSection, signIn } from './support.js';
+import { currentSection, mockApi, signIn, submitSignIn, token } from './support.js';
+import { measureWorkspaceStartup } from './workspace-startup.js';
 
 // Plan Phase 6 exit ("role journeys pass"): each role signs in, lands on the page that answers "what do I
 // do now?", sees a short primary rail (5-8 destinations, the rest under More) and can move around by
@@ -8,13 +9,190 @@ import { currentSection, signIn } from './support.js';
 const EXPECTED = {
   STORE_USER: { landing: 'counts', primary: ['Stock counts', 'Transfers'], more: ['Jobs & projects'] },
   WAREHOUSE_PICKER: { landing: 'picking', primary: ['Picking & receiving', 'Bins & putaway'], more: ['Purchase orders'] },
-  BRANCH_MANAGER: { landing: '', primary: ['Approvals', 'Reports'], more: ['Quality control'] },
-  ADMIN: { landing: '', primary: ['Channel orders', 'Reports'], more: ['Administration', 'SaaS & tenants'] },
+  BRANCH_MANAGER: { landing: 'counts', primary: ['Approvals', 'Reports'], more: ['Quality control'] },
+  ADMIN: { landing: 'command-center', primary: ['Command center', 'Channel orders', 'Reports'], more: ['Administration', 'SaaS & tenants'] },
+  ADMIN_USER: { landing: 'command-center', primary: ['Command center', 'Reports'], more: ['Administration'] },
   AUDITOR: { landing: 'reports', primary: ['Reports', 'Approvals'], more: ['Intelligence'] },
 };
 
 const rail = (page) => page.getByRole('navigation', { name: 'Primary navigation' });
 const primaryButtons = (page) => rail(page).locator('button:not(details button)');
+
+test('warehouse dashboard leads to picking and supports keyboard navigation', async ({ page }) => {
+  await signIn(page, 'WAREHOUSE_PICKER');
+  await page.evaluate(() => { window.location.hash = '/dashboard'; });
+  await expect(page.getByRole('heading', { name: 'Operations overview' })).toBeVisible();
+  const main = page.getByRole('main');
+  await expect(main.getByRole('button', { name: /approvals/i })).toHaveCount(0);
+  await expect(main.getByRole('button', { name: 'Start count' })).toHaveCount(0);
+  const skip = page.getByRole('button', { name: 'Skip to content' });
+  await skip.focus();
+  await page.keyboard.press('Enter');
+  await expect(main).toBeFocused();
+  await expect.poll(() => currentSection(page)).toBe('dashboard');
+  await main.getByRole('button', { name: /picking/i }).click();
+  await expect.poll(() => currentSection(page)).toBe('picking');
+});
+
+test('stock overview and navigation fit a narrow mobile viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await signIn(page, 'STORE_USER');
+  await page.evaluate(() => { window.location.hash = '/dashboard'; });
+  await expect(page.getByRole('heading', { name: 'Operations overview' })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('button', { name: 'Stock count tasks' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  const drawer = page.getByRole('dialog');
+  await expect(drawer.getByRole('navigation', { name: 'Primary navigation' })).toBeVisible();
+  await drawer.getByRole('button', { name: 'Transfers', exact: true }).click();
+  await expect(drawer).toHaveCount(0);
+  await expect.poll(() => currentSection(page)).toBe('transfers');
+});
+
+test('a mobile transfer exposes receiving without horizontal scrolling', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await mockApi(page, 'STORE_USER');
+  await page.route('**/api/v1/transfers/list', (route) => route.fulfill({ json: { transfers: [{
+    id: 'transfer-1',
+    sourceLocationId: 'warehouse-1',
+    destinationLocationId: 'loc-1',
+    status: 'DISPATCHED',
+    lines: [{ id: 'line-1', itemId: 'item-1', lotId: 'lot-1', quantity: 12 }],
+  }] } }));
+  await page.goto('/#/transfers');
+  await submitSignIn(page);
+
+  const card = page.getByRole('list', { name: 'Transfers' }).getByRole('listitem');
+  await expect(card.getByText('Rice 5kg')).toBeVisible();
+  await expect(card.getByText('12 units')).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Photos' })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+  await card.getByRole('button', { name: 'Receive', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Receive Transfer by Lot' });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+
+  const search = page.getByRole('searchbox', { name: 'Search transfers' });
+  await search.fill('nonexistent');
+  await expect(page.getByText('No transfers match this search.')).toBeVisible();
+  await search.clear();
+  await expect(card.getByRole('button', { name: 'Receive', exact: true })).toBeVisible();
+});
+
+test('mobile blind counting requires an explicit quantity and retries the same submission', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await mockApi(page, 'STORE_USER');
+  await page.route('**/api/v1/count-assignments/mine', (route) => route.fulfill({ json: { assignments: [{
+    id: 'assignment-1', itemId: 'item-1', locationId: 'loc-1', assignedToId: 'u-STORE_USER', status: 'ASSIGNED',
+  }] } }));
+  const submissions = [];
+  await page.route('**/api/v1/stock-counts', (route) => {
+    submissions.push(route.request().postDataJSON());
+    return submissions.length === 1 ? route.abort('connectionrefused') : route.fulfill({ status: 201, json: { count: { id: 'count-1' } } });
+  });
+  await page.goto('/');
+  await submitSignIn(page);
+
+  const submit = page.getByRole('button', { name: 'Submit count' });
+  const quantity = page.getByRole('spinbutton', { name: 'Physical quantity' });
+  await page.getByRole('button', { name: 'Select assigned item…' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: /Rice 5kg/ }).click();
+  await expect(page.getByLabel('Lot number')).toHaveValue('LOT-01');
+  await expect(quantity).toHaveValue('');
+  await expect(submit).toBeDisabled();
+
+  await quantity.fill('0');
+  await quantity.press('Enter');
+  await expect.poll(() => submissions.length).toBe(1);
+  await expect(submit).toBeEnabled();
+  await expect(quantity).toHaveValue('0');
+  await submit.click();
+  await expect.poll(() => submissions.length).toBe(2);
+  expect(submissions[0].physicalQuantity).toBe(0);
+  expect(submissions[0].requestId).toBeTruthy();
+  expect(submissions[1]).toEqual(submissions[0]);
+  await expect(quantity).toHaveValue('');
+  await expect(submit).toBeDisabled();
+});
+
+test('authenticated startup reaches a loaded command center', async ({ page }, testInfo) => {
+  await signIn(page);
+  const elapsed = await measureWorkspaceStartup(page);
+  expect(elapsed).toBeGreaterThan(0);
+  testInfo.annotations.push({ type: 'authenticated-startup-ms', description: String(elapsed) });
+});
+
+test('background refresh keeps the workspace open through a lost connection and recovers', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.clock.install();
+  await signIn(page);
+
+  const sessionKey = 'invexaretail_session';
+  const staleToken = 'header.' + Buffer.from(JSON.stringify({ exp: 1, tokenType: 'access' })).toString('base64url') + '.sig';
+  const user = await page.evaluate(({ sessionKey, staleToken }) => {
+    const session = JSON.parse(localStorage.getItem(sessionKey));
+    localStorage.setItem(sessionKey, JSON.stringify({ ...session, token: staleToken }));
+    return session.user;
+  }, { sessionKey, staleToken });
+  let attempts = 0;
+  await page.route('**/api/v1/auth/refresh-token', (route) => {
+    attempts += 1;
+    return attempts === 1 ? route.abort('connectionrefused') : route.fulfill({ json: { token, user } });
+  });
+
+  await page.clock.fastForward(60_000);
+  await expect.poll(() => attempts).toBe(1);
+  await expect(page.getByRole('button', { name: 'Account menu' })).toBeVisible();
+  await expect.poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key))?.token, sessionKey)).toBe(staleToken);
+
+  await page.clock.fastForward(60_000);
+  await expect.poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key))?.token, sessionKey)).toBe(token);
+  expect(errors).toEqual([]);
+});
+
+test.describe('workspace asset recovery', () => {
+  test.use({ serviceWorkers: 'block' });
+
+  test('a missing reports asset leaves navigation usable and offers a manual reload', async ({ page }) => {
+    await page.route(/\/assets\/ReportsPage-[^/]+\.js$/, (route) => route.fulfill({ status: 404 }), { times: 1 });
+    await signIn(page);
+    await rail(page).getByRole('button', { name: 'Reports', exact: true }).click();
+
+    await expect(page.getByText('Could not open this page')).toBeVisible();
+    await expect(rail(page)).toBeVisible();
+    await expect.poll(() => currentSection(page)).toBe('reports');
+
+    await page.getByRole('button', { name: 'Reload workspace' }).click();
+    await expect(page.getByRole('heading', { name: 'Reports', exact: true })).toBeVisible();
+    await expect.poll(() => currentSection(page)).toBe('reports');
+  });
+});
+
+test('sign-in keeps the form usable when the API is unreachable and recovers on retry', async ({ page }) => {
+  await mockApi(page);
+  await page.route('**/api/v1/auth/login', (route) => route.abort('connectionrefused'), { times: 1 });
+  await page.goto('/');
+
+  const email = page.getByLabel('Email');
+  const password = page.getByLabel('Password');
+  const submit = page.getByRole('button', { name: 'Sign in', exact: true });
+  const account = page.getByRole('button', { name: 'Account menu' });
+  await email.fill('user@example.com');
+  await password.fill('password');
+  await submit.click();
+
+  await expect(page.getByRole('alert')).toContainText('Cannot reach the Invexa API');
+  await expect(email).toHaveValue('user@example.com');
+  await expect(password).toHaveValue('password');
+  await expect(submit).toBeEnabled();
+  await expect(account).toHaveCount(0);
+
+  await submit.click();
+  await expect(account).toBeVisible();
+  await expect.poll(() => currentSection(page)).toBe('command-center');
+});
 
 for (const [role, expected] of Object.entries(EXPECTED)) {
   test(`${role}: lands on the right page, short primary rail, everything else under More`, async ({ page }) => {
@@ -34,6 +212,61 @@ for (const [role, expected] of Object.entries(EXPECTED)) {
     for (const label of expected.more) await expect(rail(page).getByRole('button', { name: label })).toBeVisible();
   });
 }
+
+test('the initial route waits for company navigation, independently of slow operational data', async ({ page }) => {
+  await mockApi(page, 'WAREHOUSE_PICKER');
+  let openProfile;
+  const profileReady = new Promise((resolve) => { openProfile = resolve; });
+  await page.route('**/api/v1/workspace/profile', async (route) => {
+    await profileReady;
+    await route.fulfill({ json: { pack: { hide: ['picking'] } } });
+  });
+  await page.route('**/api/v1/items', (route) => route.abort());
+  await page.goto('/');
+  await submitSignIn(page);
+  await expect(page.getByText('Loading your workspace…')).toBeVisible();
+  expect(await currentSection(page)).toBe('');
+  openProfile();
+  await expect.poll(() => currentSection(page)).toBe('putaway');
+  await expect(rail(page).getByRole('button', { name: 'Picking & receiving' })).toHaveCount(0);
+});
+
+test('an explicit deep link survives sign-in and still enforces route permission', async ({ page }) => {
+  await signIn(page, 'STORE_USER', '/#/approvals');
+  await expect(page.getByText('Access restricted')).toBeVisible();
+  expect(await currentSection(page)).toBe('approvals');
+  await page.getByRole('button', { name: 'Return to my workspace' }).click();
+  await expect.poll(() => currentSection(page)).toBe('counts');
+});
+
+test('on the same browser tab a new account starts from its own queue', async ({ page }) => {
+  await signIn(page, 'STORE_USER');
+  await expect.poll(() => currentSection(page)).toBe('counts');
+  await page.getByRole('button', { name: 'Account menu' }).click();
+  await page.getByRole('menuitem', { name: 'Log out' }).click();
+  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+  await mockApi(page, 'WAREHOUSE_PICKER');
+  await submitSignIn(page);
+  await expect.poll(() => currentSection(page)).toBe('picking');
+});
+
+test('the admin queue stays usable when metrics are slow and offers an in-place retry', async ({ page }) => {
+  await mockApi(page, 'ADMIN');
+  let calls = 0;
+  await page.route('**/api/v1/command-center', (route) => {
+    if (++calls === 1) return route.fulfill({ status: 503, json: { error: 'Command center temporarily unavailable.' } });
+    return route.fallback();
+  });
+  await page.route('**/api/v1/ops/metrics', () => {});
+  await page.goto('/');
+  await submitSignIn(page);
+  const retry = page.getByRole('button', { name: 'Try again' });
+  await expect(retry).toBeVisible();
+  await retry.focus();
+  await retry.press('Enter');
+  await expect(page.getByText('Nothing is blocked or overdue.', { exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Review approvals' })).toBeVisible();
+});
 
 test('keyboard only: Tab reaches the rail, Enter opens a page, Ctrl+K opens the command palette', async ({ page }) => {
   await signIn(page, 'STORE_USER');

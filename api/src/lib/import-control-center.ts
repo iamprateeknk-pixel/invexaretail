@@ -1,4 +1,4 @@
-import { endOfLocalDayIso, localDateString } from './stock-take-campaign.js';
+import { localDateString, startOfLocalDayIso } from './stock-take-campaign.js';
 
 // Blueprint v4 §10.1 Import Control Center: is each branch's daily sales /
 // purchase data in, missing or only partly in? Pure so the rules are testable;
@@ -41,14 +41,14 @@ export type ControlCenterReport = {
   purchases: SourceDay;
 };
 
-/** The UTC instants that bound one local calendar day. */
+/** Inclusive start and exclusive end of one local calendar day. */
 export function dayWindow(date: string, timezone: string): { from: string; to: string } {
-  const previous = new Date(`${date}T00:00:00Z`);
-  previous.setUTCDate(previous.getUTCDate() - 1);
-  const previousDate = previous.toISOString().slice(0, 10);
-  const from = new Date(new Date(endOfLocalDayIso(previousDate, timezone)).getTime() + 1000).toISOString();
-  const to = new Date(new Date(endOfLocalDayIso(date, timezone)).getTime() + 1000).toISOString();
-  return { from, to };
+  const next = new Date(`${date}T00:00:00Z`);
+  next.setUTCDate(next.getUTCDate() + 1);
+  return {
+    from: startOfLocalDayIso(date, timezone),
+    to: startOfLocalDayIso(next.toISOString().slice(0, 10), timezone),
+  };
 }
 
 export function todayFor(timezone: string, now = new Date()): string {

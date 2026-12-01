@@ -2,8 +2,9 @@
 // verbatim from operations-extension.ts; the composer mounts this
 // router at the cluster's original position.
 import { Router } from 'express';
+import { randomUUID } from 'node:crypto';
 import { prisma, queryRaw } from '../lib/db.js';
-import { recordAudit } from '../lib/audit.js';
+import { recordAudit, rememberPersistedAudit } from '../lib/audit.js';
 import { DomainError, isDomainError, sendError, statusForErrorCode } from '../lib/errors.js';
 import { parseBody } from '../lib/validate.js';
 import { returnCreateSchema, returnDispositionSchema, returnRefundSchema } from '../lib/validation-schemas.js';
@@ -355,15 +356,34 @@ router.patch('/returns/:id/refund', async (req, res) => {
   if (parseBody(req, res, returnRefundSchema) === null) return;
   const decision = parseRefundDecision(req.body.status);
   if (!decision) return sendError(res, 400, 'VALIDATION_FAILED', 'Refund status must be REFUNDED or DENIED.');
-  const returnRequest = await prisma.returnRequest.findFirst({ where: { id: req.params.id, companyId: req.companyId ?? DEFAULT_COMPANY_ID } });
-  if (!returnRequest) return sendError(res, 404, 'NOT_FOUND', 'Return request not found.');
-  if (!['RECEIVED', 'CLOSED'].includes(returnRequest.status)) return sendError(res, 409, 'INVALID_TRANSITION', 'A refund can be decided once the goods have been received.');
-  const updated = await prisma.returnRequest.update({
-    where: { id: returnRequest.id, companyId: returnRequest.companyId },
-    data: { refundStatus: decision, refundNote: typeof req.body.note === 'string' ? req.body.note.slice(0, 2000) : null, refundedAt: new Date(), refundedById: req.user!.id },
+  const companyId = req.companyId ?? DEFAULT_COMPANY_ID;
+  const where = { id: req.params.id, companyId };
+  const note = typeof req.body.note === 'string' ? req.body.note.slice(0, 2000) : null;
+  const actor = req.user!;
+  const result = await prisma.$transaction(async (tx) => {
+    const found = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM "ReturnRequest" WHERE id = ${where.id} AND "companyId" = ${companyId} FOR UPDATE
+    `;
+    if (!found.length) return { kind: 'missing' } as const;
+    const current = await tx.returnRequest.findFirstOrThrow({ where });
+    if (!['RECEIVED', 'CLOSED'].includes(current.status)) return { kind: 'invalid' } as const;
+    if (current.refundStatus === decision && current.refundNote === note) {
+      return { kind: 'saved', returnRequest: current, audit: null } as const;
+    }
+    const returnRequest = await tx.returnRequest.update({
+      where,
+      data: { refundStatus: decision, refundNote: note, refundedAt: new Date(), refundedById: actor.id },
+    });
+    const audit = await tx.auditLog.create({ data: {
+      id: randomUUID(), actorId: actor.id, actorRole: actor.role, action: `RETURN_REFUND_${decision}`,
+      entityType: 'ReturnRequest', entityId: returnRequest.id,
+    } });
+    return { kind: 'saved', returnRequest, audit } as const;
   });
-  await persistAudit(recordAudit({ actorId: req.user!.id, actorRole: req.user!.role, action: `RETURN_REFUND_${decision}`, entityType: 'ReturnRequest', entityId: returnRequest.id }));
-  return res.json({ returnRequest: updated });
+  if (result.kind === 'missing') return sendError(res, 404, 'NOT_FOUND', 'Return request not found.');
+  if (result.kind === 'invalid') return sendError(res, 409, 'INVALID_TRANSITION', 'A refund can be decided once the goods have been received.');
+  if (result.audit) rememberPersistedAudit({ ...result.audit, metadata: undefined, createdAt: result.audit.createdAt.toISOString() });
+  return res.json({ returnRequest: result.returnRequest });
 });
 
 // Manual trigger for visibility/testing - GET /orders and every order

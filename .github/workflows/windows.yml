@@ -9,6 +9,16 @@ name: Build Invexa Retail Windows release
 
 on:
   workflow_dispatch:
+    inputs:
+      build_target:
+        description: API and workspace target
+        type: choice
+        default: production
+        options: [production, staging]
+      require_signing:
+        description: Require signing for a manual production build (staging always requires signing)
+        type: boolean
+        default: true
   pull_request:
     branches: [main]
     paths:
@@ -34,11 +44,27 @@ jobs:
       run:
         shell: pwsh
     env:
-      WINDOWS_CERTIFICATE_PFX_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_PFX_BASE64 }}
-      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+      INVEXA_BUILD_TARGET: ${{ inputs.build_target || 'production' }}
+      STAGING_ARTIFACT_SUFFIX: ${{ inputs.build_target == 'staging' && '-staging' || '' }}
+      WINDOWS_CERTIFICATE_PFX_BASE64: ${{ github.event_name != 'pull_request' && secrets.WINDOWS_CERTIFICATE_PFX_BASE64 || '' }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.WINDOWS_CERTIFICATE_PASSWORD || '' }}
+      REQUIRE_SIGNING: ${{ github.event_name == 'workflow_dispatch' && (inputs.build_target == 'staging' || inputs.require_signing) }}
     steps:
+      - name: Check Windows signing configuration
+        run: |
+          $hasCertificate = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_PFX_BASE64)
+          $hasPassword = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_PASSWORD)
+          if (($hasCertificate -ne $hasPassword) -or ($env:REQUIRE_SIGNING -eq 'true' -and !$hasCertificate)) {
+            throw 'Configure both Windows signing secrets documented in mobile/SETUP.md.'
+          }
       - name: Checkout source
         uses: actions/checkout@v7
+      - name: Set up Node for release metadata
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Test release manifest
+        run: node --test mobile/scripts/release-manifest.test.mjs
       - name: Read app version from pubspec.yaml
         run: |
           $line = Select-String -Path mobile/pubspec.yaml -Pattern '^version:\s*(\d+\.\d+\.\d+)\+(\d+)\s*$' | Select-Object -First 1
@@ -54,12 +80,22 @@ jobs:
       - name: Install dependencies from the committed lockfile
         working-directory: mobile
         run: flutter pub get --enforce-lockfile
+      - name: Validate and write build target
+        working-directory: mobile
+        env:
+          INVEXA_STAGING_API_ORIGIN: ${{ vars.INVEXA_STAGING_API_ORIGIN }}
+          INVEXA_STAGING_WEB_ORIGIN: ${{ vars.INVEXA_STAGING_WEB_ORIGIN }}
+          INVEXA_STAGING_CONTROL_ORIGIN: ${{ vars.INVEXA_STAGING_CONTROL_ORIGIN }}
+        # This configuration-only script does not need native build hooks.
+        run: dart --disable-dart-dev scripts/write_build_defines.dart "$env:RUNNER_TEMP/invexa-build-defines.json"
       - name: Test
         working-directory: mobile
-        run: flutter test
+        shell: bash
+        run: bash scripts/flutter-with-asset-retry.sh test
       - name: Build release
         working-directory: mobile
-        run: flutter build windows --release --build-name=$env:BUILD_NAME --build-number=$env:BUILD_NUMBER
+        shell: bash
+        run: bash scripts/flutter-with-asset-retry.sh build windows --release --build-name="$BUILD_NAME" --build-number="$BUILD_NUMBER" --dart-define-from-file="$RUNNER_TEMP/invexa-build-defines.json"
       - name: Sign executable (when a certificate is configured)
         if: env.WINDOWS_CERTIFICATE_PFX_BASE64 != ''
         run: |
@@ -82,17 +118,33 @@ jobs:
             $env:PATH = "${env:ProgramFiles(x86)}\Inno Setup 6;$env:PATH"
           }
           $source = (Resolve-Path mobile\build\windows\x64\runner\Release).Path
-          iscc /Q "/DAppVersion=$env:BUILD_NAME" "/DSourceDir=$source" "/O$((Resolve-Path dist).Path)" mobile\windows\installer\InvexaRetail.iss
+          iscc /Q "/DAppVersion=$env:BUILD_NAME" "/DAppBuildNumber=$env:BUILD_NUMBER" "/DSourceDir=$source" "/O$((Resolve-Path dist).Path)" mobile\windows\installer\InvexaRetail.iss
           if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
       - name: Sign installer (when a certificate is configured)
         if: env.WINDOWS_CERTIFICATE_PFX_BASE64 != ''
         run: |
           & $env:SIGNTOOL sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /f $env:INVEXA_PFX /p $env:WINDOWS_CERTIFICATE_PASSWORD "dist\InvexaRetail-Setup-$env:BUILD_NAME.exe"
           if ($LASTEXITCODE -ne 0) { throw 'Signing the installer failed' }
+      - name: Verify the portable ZIP and exercise silent install and uninstall
+        run: |
+          ./mobile/scripts/verify-windows-package.ps1 `
+            -ReleaseDirectory "mobile/build/windows/x64/runner/Release" `
+            -PortableArchive "dist/InvexaRetail-Windows-$env:BUILD_NAME-portable.zip" `
+            -BuildName $env:BUILD_NAME -BuildNumber $env:BUILD_NUMBER `
+            -Installer "dist/InvexaRetail-Setup-$env:BUILD_NAME.exe"
+      - name: Record release artifact checksums
+        run: |
+          if ($env:SIGNTOOL) {
+            $installer = "dist\InvexaRetail-Setup-$env:BUILD_NAME.exe"
+            & $env:SIGNTOOL verify /pa /tw "mobile\build\windows\x64\runner\Release\InvexaRetail.exe" $installer
+            if ($LASTEXITCODE -ne 0) { throw 'Windows signature or timestamp verification failed' }
+          }
+          $mode = if ($env:SIGNTOOL) { 'release' } else { 'unsigned' }
+          node mobile/scripts/release-manifest.mjs windows $mode dist/release-manifest.json "dist/InvexaRetail-Windows-$env:BUILD_NAME-portable.zip" "dist/InvexaRetail-Setup-$env:BUILD_NAME.exe"
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: InvexaRetail-Windows-${{ env.BUILD_NAME }}
+          name: InvexaRetail-Windows-${{ env.BUILD_NAME }}${{ env.STAGING_ARTIFACT_SUFFIX }}
           path: dist/*
           if-no-files-found: error
           retention-days: 30

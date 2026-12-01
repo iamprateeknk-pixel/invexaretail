@@ -20,8 +20,8 @@ class DriftStore implements LocalStore {
     return DriftStore.native(file == null ? NativeDatabase.memory() : NativeDatabase.file(file));
   }
 
-  static Future<DriftStore> open() async {
-    return DriftStore.native(await NativeDatabase.openApp());
+  static Future<DriftStore> open({String? scope}) async {
+    return DriftStore.native(await NativeDatabase.openApp(scope: scope));
   }
 
   final NativeDatabase _db;
@@ -29,6 +29,16 @@ class DriftStore implements LocalStore {
   bool get isMemory => _db.isMemory;
 
   void close() => _db.close();
+
+  @override
+  Future<QueueReplayLease?> acquireQueueReplayLease() async {
+    final owner = newDeviceId();
+    if (!_db.acquireQueueReplayLease(owner)) return null;
+    return QueueReplayLease(
+      renew: () async => _db.renewQueueReplayLease(owner),
+      release: () async => _db.releaseQueueReplayLease(owner),
+    );
+  }
 
   // Refresh credentials and access tokens are never written to SQLite: they
   // belong to Keychain/Keystore-backed secure storage (see SecureLocalStore).
@@ -54,8 +64,6 @@ class DriftStore implements LocalStore {
   bool _mineAction(Map<String, dynamic> json, String companyId, String userId) =>
       asString(json['userId']) == userId && asString(json['companyId']) == companyId;
 
-  bool _legacy(Map<String, dynamic> json) => asString(json['userId']).isEmpty;
-
   @override
   Future<List<QueuedCount>> loadQueuedCounts(String companyId, String userId) async {
     return _db
@@ -70,11 +78,7 @@ class DriftStore implements LocalStore {
 
   @override
   Future<void> saveQueuedCounts(List<QueuedCount> items, String companyId, String userId) async {
-    final others = _db.loadCounts(companyId).where((raw) {
-      final json = _decode(raw);
-      return json != null && !_mine(json, userId);
-    });
-    _db.replaceCounts(companyId, [...others, ...items.map((item) => jsonEncode(item.toJson()))]);
+    _db.replaceCounts(companyId, items.map((item) => jsonEncode(item.toJson())).toList(), actorId: userId);
   }
 
   @override
@@ -91,41 +95,52 @@ class DriftStore implements LocalStore {
 
   @override
   Future<void> saveQueuedActions(List<QueuedAction> items, String companyId, String userId) async {
-    final others = _db.loadActions().where((raw) {
-      final json = _decode(raw);
-      return json != null && !_mineAction(json, companyId, userId);
-    });
-    _db.replaceActions([...others, ...items.map((item) => jsonEncode(item.toJson()))]);
+    _db.replaceActions(items.map((item) => jsonEncode(item.toJson())).toList(), companyId: companyId, actorId: userId);
+  }
+
+  @override
+  Future<void> appendQueuedOperation(QueuedOperation item, String companyId, String userId) async {
+    if (item.userId != userId || (item is QueuedAction && item.companyId != companyId)) {
+      throw StateError('Queue payload does not match its owner');
+    }
+    final isCount = item is QueuedCount;
+    final type = isCount ? 'COUNT' : 'ACTION';
+    final inserted = _db.enqueueCommand(SyncCommandRow(
+      commandId: NativeDatabase.queueCommandId(type, companyId, userId, item.localId),
+      companyId: companyId,
+      actorId: userId,
+      type: type,
+      entityType: isCount ? 'count' : 'action',
+      entityId: item.localId,
+      baseVersion: 0,
+      occurredAt: item.createdAt,
+      payload: item.toJson(),
+    ));
+    if (!inserted) throw StateError('This offline operation is already saved');
+  }
+
+  @override
+  Future<void> updateQueuedOperation(QueuedOperation item, String companyId, String userId) async {
+    if (item.userId != userId || (item is QueuedAction && item.companyId != companyId)) {
+      throw StateError('Queue payload does not match its owner');
+    }
+    _db.updateQueuedOperation(item is QueuedCount ? 'COUNT' : 'ACTION', companyId, userId, item.localId, jsonEncode(item.toJson()));
+  }
+
+  @override
+  Future<void> removeQueuedOperation(String localId, {required bool isCount, required String companyId, required String userId}) async {
+    _db.removeQueuedOperation(isCount ? 'COUNT' : 'ACTION', companyId, userId, localId);
   }
 
   @override
   Future<void> adoptLegacyQueues(String companyId, String userId) async {
     final deviceId = await this.deviceId();
-    final countRows = _db.loadCounts(companyId);
-    final adoptedCounts = <String>[];
-    final keptCounts = <String>[];
-    for (final raw in countRows) {
-      final json = _decode(raw);
-      if (json != null && _legacy(json)) {
-        adoptedCounts.add(jsonEncode(stampCount(QueuedCount.fromJson(json), userId, deviceId: deviceId).toJson()));
-      } else {
-        keptCounts.add(raw);
-      }
-    }
-    if (adoptedCounts.isNotEmpty) _db.replaceCounts(companyId, [...keptCounts, ...adoptedCounts]);
-
-    final actionRows = _db.loadActions();
-    final adoptedActions = <String>[];
-    final keptActions = <String>[];
-    for (final raw in actionRows) {
-      final json = _decode(raw);
-      if (json != null && _legacy(json)) {
-        adoptedActions.add(jsonEncode(stampAction(QueuedAction.fromJson(json), companyId, userId, deviceId: deviceId).toJson()));
-      } else {
-        keptActions.add(raw);
-      }
-    }
-    if (adoptedActions.isNotEmpty) _db.replaceActions([...keptActions, ...adoptedActions]);
+    _db.adoptLegacyQueues(
+      companyId,
+      userId,
+      stampCount: (raw) => jsonEncode(stampCount(QueuedCount.fromJson(asMap(jsonDecode(raw))), userId, deviceId: deviceId).toJson()),
+      stampAction: (raw) => jsonEncode(stampAction(QueuedAction.fromJson(asMap(jsonDecode(raw))), companyId, userId, deviceId: deviceId).toJson()),
+    );
   }
 
   @override
@@ -142,4 +157,10 @@ class DriftStore implements LocalStore {
 
   @override
   Future<void> clearReadModel(String scope) async => _db.clearReadModel(scope);
+
+  @override
+  Future<String?> loadMobilePolicy(String scope) async => _db.loadMobilePolicy(scope);
+
+  @override
+  Future<void> saveMobilePolicy(String scope, String? policy) async => _db.saveMobilePolicy(scope, policy);
 }

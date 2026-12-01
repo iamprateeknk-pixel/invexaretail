@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 import { hashPassword, generateJWT } from '../lib/otp-auth.js';
 import { seedEnhancedUsersForMemoryMode, findUserByEmail } from '../lib/enterprise-repository.js';
 import { seedUsers } from '../lib/seed.js';
@@ -23,6 +24,7 @@ async function withServer(run: (call: Api) => Promise<void>): Promise<void> {
   seedEnhancedUsersForMemoryMode(seedUsers, hashPassword(process.env.SEED_PASSWORD ?? 'ChangeMe123!'));
   const app = express();
   app.use(express.json());
+  app.use('/api/v1', rateLimit({ windowMs: 60_000, limit: 1_000 }));
   app.use('/api/v1', extractToken, enforceOperationalCompanyScope);
   app.use('/api/v1', logisticsRouter);
   app.use('/api/v1', transfersRouter);
@@ -231,6 +233,11 @@ test('a partial receipt keeps the transfer open and a retry of it still posts on
     assert.equal(first.body.receipt.status, 'PARTIAL_RECEIVED');
     const retry = await call('POST', `/transfers/${id}/receive`, store, partial);
     assert.equal(retry.body.duplicate, true);
+    const changed = await call('POST', `/transfers/${id}/receive`, store, {
+      ...partial, lines: [{ ...partial.lines[0], receivedQty: 4 }],
+    });
+    assert.equal(changed.status, 409);
+    assert.equal(changed.body.code, 'DUPLICATE_REQUEST');
     assert.equal(findStockLedgerEntry('item-1001', 'lot-1001', 'loc-1')?.onHand, before + 3);
     assert.equal(listTransfers().find((row) => row.id === id)?.status, 'PARTIAL_RECEIVED');
   });

@@ -51,8 +51,8 @@ test('local dates and due times follow the campaign timezone, not the server clo
   // 20:00 UTC on 18 Sep is already 19 Sep 01:30 in India.
   assert.equal(localDateString(new Date('2026-09-18T20:00:00Z'), 'Asia/Kolkata'), '2026-09-19');
   assert.equal(localDateString(new Date('2026-09-18T20:00:00Z'), 'UTC'), '2026-09-18');
-  assert.equal(endOfLocalDayIso('2026-09-18', 'Asia/Kolkata'), '2026-09-18T18:29:59.000Z');
-  assert.equal(endOfLocalDayIso('2026-09-18', 'UTC'), '2026-09-18T23:59:59.000Z');
+  assert.equal(endOfLocalDayIso('2026-09-18', 'Asia/Kolkata'), '2026-09-18T18:29:59.999Z');
+  assert.equal(endOfLocalDayIso('2026-09-18', 'UTC'), '2026-09-18T23:59:59.999Z');
 });
 
 test('prioritisation: never counted, then oldest counted, then ABC, then expiry - deterministic', () => {

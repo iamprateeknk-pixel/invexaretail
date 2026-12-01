@@ -81,8 +81,8 @@ workers, 15 s per endpoint, enterprise plan (the default "pro" plan meters 20,00
 | `GET /reports/exceptions` | 7,893 | 0 | 526 | 34 | 56 | 75 | 295 |
 
 All four are inside the 500 ms p95 budget. This is a read-path probe on one machine, **not** a production-like run:
-mutation latency, a managed database and real network distance are not measured. Re-run with
-`API_URL=<staging> npm run load:test` on the staging stack before relying on it.
+mutation latency, a managed database and real network distance are not measured.
+The [deployment runbook](../PRODUCTION_RUNBOOK.md) specifies the release-pinned staging probe.
 
 The load test found a real bug, fixed in this change: the "daily API request" cap never reset, so a company on a
 20,000/day plan was locked out for good after 20,000 lifetime requests (`company-access.test.ts` proves the rollover).
@@ -116,6 +116,22 @@ and **writes** through it (a purchase order with a unit cost and freight, an app
 succeeded; the new release then read those rows back correctly as numbers (`totalAmount 12.75`, `freightCost 10.5`,
 `price 19.99`). So "roll the application back first, do not run a down-migration" holds for this change set.
 A staged production rollback (Railway previous deployment + Worker previous version) is **not done**.
+
+#### Offline receiving rollback rehearsal
+
+The candidate API built from `def5cc1` and the permit-aware rollback API built from `f863b6e` ran in separate processes against one freshly migrated and seeded local PostgreSQL 17 database. The candidate posted five units through the shared sync endpoint. The rollback API recovered that receipt through the receiving endpoint and accepted three more units using the original queued permit and revision. After Studio revoked offline receiving, a new command returned HTTP 403 on both builds. The restored candidate still recovered the three-unit receipt. The fixture ended with two receipts, two journal movements, eight units in destination stock and 58 unchanged migration records.
+
+The same rehearsal passed with candidate `6435b01` and rollback build `f863b6e`. Both API builds were rebuilt from source. The roll-forward recovered the rollback receipt, kept the revocation active, and verified two receipts, two journal movements, eight destination units, and 63 unchanged migration records. The [hosted migration job](https://github.com/iamprateeknk-pixel/invexaretail/actions/runs/46263620999/job/141348573598) separately verified a dump-and-restore with 120 tables, 78 fixture rows, matching migration checksums, and zero schema drift.
+
+To reproduce, build both API checkouts with `npm run build`. In the candidate `api/` directory, point `DATABASE_URL` at a new local PostgreSQL database named `invexa_rollback_<run>`. Use fixture-only `SEED_PASSWORD` and `JWT_SECRET` values. Run `npm run db:migrate` and `npm run db:seed`. Set `ROLLBACK_API_DIR` to the other checkout's built `api/` directory and run `node scripts/offline-rollback-rehearsal.mjs`. The runner uses an unused seeded transfer, restarts the builds in order, and checks that the migration records stay unchanged. Use a fresh database for each run.
+
+Managed staging backup and restore, deployed API and worker image rollback, and the physical-device receiving journey remain release gates.
+
+CI also runs the API rehearsal with two Docker images and a dedicated
+`invexa_rollback_ci` database. It builds the candidate image and the pinned
+permit-aware fallback, migrates and seeds the disposable database once, then
+swaps images without changing the schema. This exercises the API image path
+before any staged rollout.
 
 ### Open-risk list
 

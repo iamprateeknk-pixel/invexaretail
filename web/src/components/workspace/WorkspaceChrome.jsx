@@ -20,7 +20,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { AccountSecurityDialog } from '@/components/auth/AccountSecurityDialog';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import {
   Bell,
@@ -132,11 +132,15 @@ export function WorkspaceChrome({ children }) {
     liveStatus,
   } = useWorkspace();
   const [securityOpen, setSecurityOpen] = useState(false);
+  const mainRef = useRef(null);
   const workspaceName = workspaceProfile.name || 'Invexa Retail';
   const workspaceIndustry = workspaceProfile.industry || 'Inventory operations';
 
   return (
     <div className="flex min-h-svh">
+      <Button type="button" onClick={() => mainRef.current?.focus()} className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50">
+        Skip to content
+      </Button>
       <aside className={`sticky top-0 hidden h-svh shrink-0 border-r bg-sidebar lg:flex lg:flex-col ${sidebarCompact ? 'w-[76px]' : 'w-[264px]'}`}>
         <div className={`flex h-16 items-center border-b px-4 ${sidebarCompact ? 'justify-center' : 'gap-3'}`}>
           <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary shadow-sm shadow-primary/25">
@@ -159,6 +163,8 @@ export function WorkspaceChrome({ children }) {
         <div className="border-t p-3">
           <button
             type="button"
+            aria-label={sidebarCompact ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-expanded={!sidebarCompact}
             onClick={() => setSidebarCompact((value) => !value)}
             className="flex h-9 w-full items-center justify-center gap-2 rounded-lg text-xs font-medium text-muted-foreground hover:bg-accent hover:text-accent-foreground"
           >
@@ -263,7 +269,7 @@ export function WorkspaceChrome({ children }) {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-8">
+        <main ref={mainRef} tabIndex={-1} className="mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-8">
           <div className="mb-6 flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
             <div>
               <div className="mb-2 flex flex-wrap items-center gap-2 text-xs font-medium text-muted-foreground">

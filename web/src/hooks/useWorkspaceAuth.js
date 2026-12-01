@@ -233,7 +233,16 @@ export function useWorkspaceAuth({ loadAppData, onLogout, setLoading, addNotific
         await loadAppData(token, session.user?.role ?? role);
       } catch (error) {
         if (cancelled) return;
-        const refreshed = Number(error?.status) === 401 ? await refreshSessionAccessToken() : null;
+        let refreshed = null;
+        if (Number(error?.status) === 401) {
+          try {
+            refreshed = await refreshSessionAccessToken();
+          } catch {
+            // A temporary refresh failure does not establish that the session is invalid.
+            return;
+          }
+        }
+        if (cancelled) return;
         if (refreshed && !cancelled) {
           try {
             await loadAppData(refreshed, session.user?.role ?? role);
@@ -261,7 +270,8 @@ export function useWorkspaceAuth({ loadAppData, onLogout, setLoading, addNotific
     const timer = window.setInterval(() => {
       const current = readPersistedSession();
       if (current?.token && accessTokenNeedsRefresh(current.token)) {
-        refreshSessionAccessToken();
+        // Leave the session in place and retry on the next interval if the API is down.
+        void refreshSessionAccessToken().catch(() => {});
       }
     }, 60_000);
     return () => window.clearInterval(timer);

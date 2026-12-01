@@ -47,6 +47,48 @@ SessionController _controller(LocalStore store, Future<http.Response> Function(h
 
 void main() {
   group('stores bind queued work to the user who queued it (P0-SYNC-001)', () {
+    test('DriftStore keeps independent queues when local IDs coincide across identities', () async {
+      final directory = Directory.systemTemp.createTempSync('invexa-queue-owners-');
+      final file = File('${directory.path}/queue.sqlite');
+      final key = List.filled(64, 'a').join();
+      final store = DriftStore.native(NativeDatabase.encryptedFile(file, key));
+      final second = DriftStore.native(NativeDatabase.encryptedFile(file, key));
+      addTearDown(() {
+        second.close();
+        store.close();
+        directory.deleteSync(recursive: true);
+      });
+      await store.saveQueuedActions([_action('same')], 'co-a', 'alice');
+      await second.saveQueuedActions([_action('same', user: 'bob')], 'co-a', 'bob');
+      await store.saveQueuedActions([_action('same', company: 'co-b')], 'co-b', 'alice');
+      QueuedCount count(String user) => QueuedCount(
+        localId: 'same', userId: user, itemId: 'i', locationId: 'l', physicalQuantity: 1, createdAt: 'x',
+      );
+      await store.saveQueuedCounts([count('alice')], 'co-a', 'alice');
+      await second.saveQueuedCounts([count('bob')], 'co-a', 'bob');
+
+      expect((await store.loadQueuedActions('co-a', 'alice')).single.userId, 'alice');
+      expect((await store.loadQueuedActions('co-a', 'bob')).single.userId, 'bob');
+      expect((await store.loadQueuedActions('co-b', 'alice')).single.companyId, 'co-b');
+
+      final staleView = await store.loadQueuedActions('co-a', 'alice');
+      await second.appendQueuedOperation(_action('new'), 'co-a', 'alice');
+      staleView.single.status = 'conflict';
+      await store.updateQueuedOperation(staleView.single, 'co-a', 'alice');
+      expect((await second.loadQueuedActions('co-a', 'alice')).map((row) => row.status), ['conflict', 'pending']);
+      await store.removeQueuedOperation(staleView.single.localId, isCount: false, companyId: 'co-a', userId: 'alice');
+      await second.updateQueuedOperation(staleView.single, 'co-a', 'alice');
+      expect((await second.loadQueuedActions('co-a', 'alice')).single.localId, 'new');
+      expect((await store.loadQueuedCounts('co-a', 'alice')).single.userId, 'alice');
+      expect((await store.loadQueuedCounts('co-a', 'bob')).single.userId, 'bob');
+      await expectLater(store.saveQueuedActions([_action('wrong', user: 'bob')], 'co-a', 'alice'), throwsStateError);
+      expect((await second.loadQueuedActions('co-a', 'alice')).single.localId, 'new');
+      await second.saveQueuedActions([], 'co-a', 'bob');
+      expect(await store.loadQueuedActions('co-a', 'bob'), isEmpty);
+      expect((await store.loadQueuedActions('co-a', 'alice')).single.userId, 'alice');
+      expect((await store.loadQueuedActions('co-b', 'alice')).single.companyId, 'co-b');
+    });
+
     for (final entry in <String, LocalStore Function()>{'MemoryStore': MemoryStore.new, 'DriftStore': DriftStore.inMemory}.entries) {
       test('${entry.key}: another user on the same phone never sees or loses my queue', () async {
         final store = entry.value();
@@ -141,34 +183,76 @@ void main() {
   });
 
   group('exactly-once replay: one stable X-Mutation-Id across retries (P0-SYNC-003)', () {
-    test('the queued action keeps its mutation id from the first try through every retry and a restart', () async {
-      final store = MemoryStore();
+    test('a disk-backed action survives restart and conflict without changing its mutation id', () async {
+      final directory = Directory.systemTemp.createTempSync('invexa-replay-');
+      final file = File('${directory.path}${Platform.pathSeparator}queue.sqlite');
+      final stores = <DriftStore>[];
+      DriftStore openStore() {
+        final store = DriftStore.native(NativeDatabase.file(file));
+        stores.add(store);
+        return store;
+      }
+
+      void closeStore(DriftStore store) {
+        store.close();
+        stores.remove(store);
+      }
+
+      addTearDown(() {
+        for (final store in stores.reversed) {
+          store.close();
+        }
+        for (final path in [file.path, '${file.path}-wal', '${file.path}-shm', '${file.path}-journal']) {
+          final sqliteFile = File(path);
+          if (sqliteFile.existsSync()) sqliteFile.deleteSync();
+        }
+        directory.deleteSync();
+      });
       final seen = <String?>[];
       var online = false;
+      var serverConflict = true;
       http.Response handler(http.Request request) {
         if (request.method == 'POST') {
           seen.add(request.headers['X-Mutation-Id']);
           if (!online) throw const SocketException('offline');
+          if (serverConflict) return _json({'message': 'Bin temporarily blocked'}, 409);
           return _json({'ok': true}, 200);
         }
         return _json({'counts': [], 'dashboard': {}});
       }
 
-      final first = _controller(store, (request) async => handler(request), alice);
+      final firstStore = openStore();
+      final first = _controller(firstStore, (request) async => handler(request), alice);
       await first.runOrQueue(type: 'PUTAWAY', method: 'POST', path: '/api/v1/putaway-tasks/t1/confirm', body: {'scannedBinCode': 'B'});
       final original = seen.single;
       expect(original, isNotNull);
 
-      // the app is killed and restarted: a new controller reads the queue from the store
-      final second = _controller(store, (request) async => handler(request), alice);
+      first.dispose();
+      closeStore(firstStore);
+      final secondStore = openStore();
+      final second = _controller(secondStore, (request) async => handler(request), alice);
       await second.loadQueuesForTest();
       await second.flushQueue();
       expect(seen.length, 2);
       expect(seen.last, original, reason: 'the retry after a restart reuses the SAME idempotency key');
       online = true;
       await second.flushQueue(now: DateTime.now().add(const Duration(hours: 1)));
-      expect(seen.last, original);
-      expect(second.queuedActions, isEmpty, reason: 'removed only after confirmed success');
+      expect(second.queuedActions.single.status, 'conflict');
+      final localId = second.queuedActions.single.localId;
+
+      second.dispose();
+      closeStore(secondStore);
+      final thirdStore = openStore();
+      final third = _controller(thirdStore, (request) async => handler(request), alice);
+      await third.loadQueuesForTest();
+      expect(third.queuedActions.single.status, 'conflict');
+      await third.flushQueue();
+      expect(seen, hasLength(3), reason: 'a conflict must not replay automatically');
+      serverConflict = false;
+      await third.retryQueuedAction(localId);
+      expect(seen, [original, original, original, original]);
+      expect(await thirdStore.loadQueuedActions('co-a', 'alice'), isEmpty, reason: 'removed only after confirmed success');
+      third.dispose();
     });
 
     test('a pick or receive uses its own requestId as the mutation id', () async {
@@ -200,6 +284,8 @@ void main() {
       expect(classifySyncFailure(isOffline: true), SyncOutcome.retry);
       expect(classifySyncFailure(isOffline: false, statusCode: 401), SyncOutcome.retry);
       expect(classifySyncFailure(isOffline: false, statusCode: 409), SyncOutcome.conflict);
+      expect(classifySyncFailure(isOffline: false, statusCode: 409, code: 'MUTATION_IN_PROGRESS'), SyncOutcome.retry);
+      expect(classifySyncFailure(isOffline: false, statusCode: 409, code: 'PUTAWAY_TASK_CHANGED'), SyncOutcome.conflict);
       for (final status in [400, 403, 404, 422]) {
         expect(classifySyncFailure(isOffline: false, statusCode: status), SyncOutcome.rejected, reason: '$status');
       }

@@ -5,13 +5,14 @@ import {
   writePersistedSession,
 } from './session.js';
 
-export const API_BASE = import.meta.env?.VITE_API_BASE || 'https://invexaretail.com';
+export const API_BASE = import.meta.env?.VITE_API_BASE ?? '';
 
 export class ApiError extends Error {
-  constructor(message, status) {
+  constructor(message, status, code) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -21,19 +22,25 @@ export async function refreshSessionAccessToken() {
   if (refreshInFlight) return refreshInFlight;
   refreshInFlight = (async () => {
     const session = readPersistedSession();
+    if (!session?.token) return null;
     const response = await fetch(`${API_BASE}/api/v1/auth/refresh-token`, {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({}),
     });
+    if (response.status === 429 || response.status >= 500) {
+      throw new ApiError('Session refresh is temporarily unavailable. Please retry.', response.status);
+    }
     if (!response.ok) return null;
     const payload = await response.json().catch(() => ({}));
-    if (!payload?.token) return null;
+    if (!payload?.token || readPersistedSession()?.token !== session.token) return null;
+    // The refresh cookie is shared across tabs, even when the initiating tab has older session state.
+    if (!session.user?.id || payload.user?.id !== session.user.id || payload.user.companyId !== session.user.companyId) return null;
     writePersistedSession({
       ...session,
       token: payload.token,
-      user: payload.user ?? session.user,
+      user: payload.user,
     });
     return payload.token;
   })().finally(() => {
@@ -72,19 +79,25 @@ export async function apiRequest(path, options = {}, attempt = 0) {
 
     if (!response.ok) {
       if (response.status === 401 && attempt === 0 && !isAuthSessionPath(path)) {
-        const nextToken = await refreshSessionAccessToken();
-        if (nextToken) {
+        const [authorizationKey, authorization] = Object.entries(requestHeaders)
+          .find(([key]) => key.toLowerCase() === 'authorization') ?? [];
+        const sessionToken = readPersistedSession()?.token;
+        // A late 401 must never resubmit a previous operator's request with the current session.
+        const nextToken = sessionToken && authorization === `Bearer ${sessionToken}`
+          ? await refreshSessionAccessToken()
+          : null;
+        if (nextToken && readPersistedSession()?.token === nextToken) {
           return apiRequest(path, {
             ...options,
             headers: {
               ...(options.headers ?? {}),
-              Authorization: `Bearer ${nextToken}`,
+              [authorizationKey]: `Bearer ${nextToken}`,
             },
           }, 1);
         }
       }
       const errorBody = await response.json().catch(() => ({}));
-      throw new ApiError(errorBody.message ?? errorBody.error ?? `Request failed with ${response.status}`, response.status);
+      throw new ApiError(errorBody.message ?? errorBody.error ?? `Request failed with ${response.status}`, response.status, errorBody.code);
     }
 
     return response.json();

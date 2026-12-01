@@ -1,6 +1,6 @@
-import { lazy, Suspense } from 'react';
+import { Component, lazy, Suspense } from 'react';
 import { useWorkspace } from './WorkspaceContext';
-import { canAccessSection } from '../../lib/permissions';
+import { canAccessSection, getRoleHome } from '../../lib/permissions';
 import { DashboardPage } from './pages/DashboardPage';
 const StockUpdatePage = lazy(() => import('./pages/StockUpdatePage').then((module) => ({ default: module.StockUpdatePage })));
 const InventoryPage = lazy(() => import('./pages/InventoryPage').then((module) => ({ default: module.InventoryPage })));
@@ -29,7 +29,7 @@ const AdminPage = lazy(() => import('./pages/AdminPage').then((module) => ({ def
 const ImportWizardPage = lazy(() => import('./pages/ImportWizardPage').then((module) => ({ default: module.ImportWizardPage })));
 const Entity360Page = lazy(() => import('./pages/Entity360Page').then((module) => ({ default: module.Entity360Page })));
 const InventoryHealthPage = lazy(() => import('./pages/InventoryHealthPage').then((module) => ({ default: module.InventoryHealthPage })));
-import { EmptyState, LoadingState, PermissionDeniedState } from '@/components/ui/feedback-states';
+import { EmptyState, ErrorState, LoadingState, PermissionDeniedState } from '@/components/ui/feedback-states';
 
 const SECTION_PAGES = {
   dashboard: DashboardPage,
@@ -63,10 +63,31 @@ const SECTION_PAGES = {
   entity: Entity360Page,
 };
 
+class WorkspacePageBoundary extends Component {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <ErrorState
+        title="Could not open this page"
+        description="Open another section or reload the workspace if the page is still unavailable. Reloading discards unsaved changes."
+        retryLabel="Reload workspace"
+        onRetry={() => window.location.reload()}
+      />
+    );
+  }
+}
+
 export function Workspace() {
-  const { activeSection, role, navigateTo, hiddenModules } = useWorkspace();
+  const { activeSection, role, navigateTo, hiddenModules, landingPending } = useWorkspace();
+  if (landingPending) return <LoadingState label="Loading your workspace…" />;
   if (!canAccessSection(activeSection, { role, hiddenModules })) {
-    return <PermissionDeniedState onReturn={() => navigateTo('dashboard')} />;
+    return <PermissionDeniedState returnLabel="Return to my workspace" onReturn={() => navigateTo(getRoleHome(role, { hiddenModules }))} />;
   }
   const Page = SECTION_PAGES[activeSection];
   if (!Page) {
@@ -79,8 +100,10 @@ export function Workspace() {
   }
   // Every page except the dashboard is its own chunk, fetched when first opened.
   return (
-    <Suspense fallback={<LoadingState label="Loading…" />}>
-      <Page />
-    </Suspense>
+    <WorkspacePageBoundary key={Page === CountsPage ? 'counts' : activeSection}>
+      <Suspense fallback={<LoadingState label="Loading…" />}>
+        <Page />
+      </Suspense>
+    </WorkspacePageBoundary>
   );
 }

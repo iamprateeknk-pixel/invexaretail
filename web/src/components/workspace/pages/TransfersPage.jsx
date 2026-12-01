@@ -75,25 +75,92 @@ export function TransfersPage() {
     setPendingDelete([]);
   }
 
+  function transferActions(transfer, compact = false) {
+    const actions = transferQueueActions(role, transfer.status);
+    const editable = canModify(transfer);
+    const secondary = (
+      <div className="flex flex-wrap gap-2">
+        {editable && transfer.lines?.length === 1 && <Button variant="outline" size="sm" onClick={() => openTransferEditor(transfer)}><Pencil className="size-3.5" />Edit</Button>}
+        {editable && <Button variant="outline" size="sm" className="text-destructive hover:text-destructive" onClick={() => setPendingDelete([transfer.id])}><Trash2 className="size-3.5" />Delete</Button>}
+        <Button variant="outline" size="sm" onClick={() => setEvidenceTransfer(transfer)}>Photos</Button>
+        {['ADMIN', 'ADMIN_USER', 'AUDITOR'].includes(role) && <Button variant="outline" size="sm" onClick={() => exportTransferExcel(transfer.id)}>Excel</Button>}
+        {['CONFIRMED', 'DISPATCHED', 'IN_TRANSIT', 'RECEIVED'].includes(transfer.status) && <Button variant="outline" size="sm" onClick={() => generateTransferPDF(transfer)}>Print</Button>}
+      </div>
+    );
+    return (
+      <div className={compact ? 'space-y-2' : 'flex flex-wrap justify-end gap-2'}>
+        <div className="flex flex-wrap gap-2">
+          {actions.assignPicker && <Button variant="outline" size="sm" onClick={() => setPickerTransfer(transfer)}><UserCheck className="size-3.5" />{transfer.assignedPickerId ? 'Change picker' : 'Assign picker'}</Button>}
+          {actions.confirm && <Button size="sm" onClick={() => confirmPickedTransfer(transfer.id)}>Review & confirm</Button>}
+          {(actions.dispatch || (['ADMIN', 'ADMIN_USER', 'BRANCH_MANAGER', 'WAREHOUSE_PICKER'].includes(role) && ['READY_FOR_ADMIN', 'PARTIAL', 'CONFIRMED'].includes(transfer.status))) && <Button variant="outline" size="sm" onClick={() => setPackingTransfer(transfer)}>Pack & dispatch</Button>}
+          {actions.inTransit && <Button variant="outline" size="sm" onClick={() => changeTransferStatus(transfer.id, 'IN_TRANSIT')}>In transit</Button>}
+          {actions.receive && <Button size="sm" onClick={() => openTransferReceipt(transfer)}>Receive</Button>}
+        </div>
+        {compact ? (
+          <details>
+            <summary className="cursor-pointer rounded-md py-2 text-sm font-medium text-muted-foreground">More actions</summary>
+            {secondary}
+          </details>
+        ) : secondary}
+      </div>
+    );
+  }
+
+  function transferStatus(transfer) {
+    const logistics = logisticsLabel(transfer);
+    return (
+      <div className="flex flex-wrap gap-1">
+        <Badge variant={statusBadgeVariant(transfer.status)}>{transfer.status.replaceAll('_', ' ')}</Badge>
+        {logistics && <Badge variant={transfer.delayed ? 'destructive' : 'outline'}>{logistics}</Badge>}
+      </div>
+    );
+  }
+
+  const emptyMessage = filteredTransfers.length ? 'No transfers match this search.' : 'No transfers at this location.';
+
   return (
     <>
       <TableToolbar tableId="transfers" userId={session?.user?.id} state={view.state} onChange={view.setState} defaults={DEFAULT_TABLE_STATE} searchLabel="Search transfers" columns={COLUMNS} exportCsv={{ filename: 'transfers', columns: EXPORT_COLUMNS, rows: view.visible }} />
       <Card>
         <CardHeader className="flex-row flex-wrap items-center justify-between gap-3 space-y-0">
-          <div><CardTitle className="text-base">Transfer queue</CardTitle><p className="mt-1 text-xs text-muted-foreground">Import → assign picker → FEFO pick slips → admin confirm → dispatch → receive</p></div>
+          <CardTitle className="text-base">Transfer queue</CardTitle>
           <div className="flex flex-wrap gap-2">
             {selectedIds.size > 0 && <Button variant="destructive" onClick={() => setPendingDelete([...selectedIds])}><Trash2 className="size-4" />Delete selected ({selectedIds.size})</Button>}
             {['ADMIN', 'ADMIN_USER'].includes(role) && <Button variant="outline" onClick={() => { setTransferImportForm((current) => ({ ...current, sourceLocationId: locations.find((entry) => entry.type === 'warehouse')?.id || locationId, destinationLocationId: locations.find((entry) => entry.type === 'store')?.id || locationId })); setModalOpen('transferImport'); }}>Import transfer</Button>}
             {canCreateTransfer(role) && <Button onClick={() => setModalOpen('transfer')}>{role === 'STORE_USER' ? 'Request transfer' : 'Create transfer'}</Button>}
           </div>
         </CardHeader>
-        <CardContent className="p-0 tv-transfers">
+        {view.visible.length ? <>
+        <CardContent className="px-3 pb-3 md:hidden">
+            <ul className="space-y-3" aria-label="Transfers">
+              {view.visible.map((transfer) => (
+                <li key={transfer.id} className="space-y-3 rounded-lg border p-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="break-words font-semibold">{transfer.item}</p>
+                      <a href={entityHref('transfer', transfer.id)} className="break-all text-xs text-muted-foreground underline underline-offset-2" aria-label={`Open the full story of transfer ${transfer.id}`}>{transfer.id}</a>
+                    </div>
+                    {canModify(transfer) && <Checkbox aria-label={`Select transfer ${transfer.id}`} checked={selectedIds.has(transfer.id)} onCheckedChange={(checked) => toggleSelected(transfer.id, checked === true)} />}
+                  </div>
+                  {transferStatus(transfer)}
+                  <dl className="grid grid-cols-2 gap-2 text-sm">
+                    <div className="min-w-0"><dt className="text-xs text-muted-foreground">From</dt><dd className="break-words">{transfer.fromName}</dd></div>
+                    <div className="min-w-0"><dt className="text-xs text-muted-foreground">To</dt><dd className="break-words">{transfer.toName}</dd></div>
+                    <div><dt className="text-xs text-muted-foreground">Quantity</dt><dd>{transfer.qty} units</dd></div>
+                    {transfer.cartonCount > 0 && <div><dt className="text-xs text-muted-foreground">Cartons</dt><dd>{transfer.cartonCount}</dd></div>}
+                    {transfer.assignedPickerId && <div className="min-w-0"><dt className="text-xs text-muted-foreground">Picker</dt><dd className="break-words">{transfer.assignedPickerName ?? transfer.assignedPickerId}</dd></div>}
+                  </dl>
+                  {transferActions(transfer, true)}
+                </li>
+              ))}
+            </ul>
+        </CardContent>
+        <CardContent className="tv-transfers hidden p-0 md:block">
           <style>{hiddenColumnCss('tv-transfers', COLUMNS.map((column) => column.id), hiddenColumnIds(view.state), 1)}</style>
           <Table>
             <TableHeader><TableRow><TableHead className="w-10"><Checkbox aria-label="Select all editable transfers" checked={allSelected} onCheckedChange={(checked) => toggleAll(checked === true)} disabled={!selectableIds.length} /></TableHead><TableHead>Transfer</TableHead><TableHead>Route</TableHead><TableHead>Quantity</TableHead><TableHead>Cartons</TableHead><TableHead>Status</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader>
             <TableBody>
               {view.visible.map((transfer) => {
-                const actions = transferQueueActions(role, transfer.status);
                 const editable = canModify(transfer);
                 return (
                   <TableRow key={transfer.id} data-state={selectedIds.has(transfer.id) ? 'selected' : undefined} className={view.compact ? '[&_td]:py-1' : ''}>
@@ -102,26 +169,15 @@ export function TransfersPage() {
                     <TableCell>{transfer.fromName} <ArrowRight className="mx-1 inline size-3" /> {transfer.toName}</TableCell>
                     <TableCell>{transfer.qty} units</TableCell>
                     <TableCell>{transfer.cartonCount || '—'}{(transfer.cartons ?? []).length > 0 && <p className="text-xs text-muted-foreground">{transfer.cartons.map((carton) => carton.packageId).join(', ')}</p>}</TableCell>
-                    <TableCell><Badge variant={statusBadgeVariant(transfer.status)}>{transfer.status.replaceAll('_', ' ')}</Badge>{logisticsLabel(transfer) && <Badge className="ml-1" variant={transfer.delayed ? 'destructive' : 'outline'}>{logisticsLabel(transfer)}</Badge>}{transfer.assignedPickerId && <p className="mt-1 text-xs text-muted-foreground">Picker: {transfer.assignedPickerName ?? transfer.assignedPickerId}</p>}{transfer.dispatch && <p className="mt-1 text-xs text-muted-foreground">{[transfer.dispatch.carrier, transfer.dispatch.vehicleNo, transfer.dispatch.awb].filter(Boolean).join(' · ')}</p>}</TableCell>
-                    <TableCell><div className="flex flex-wrap justify-end gap-1">
-                      {editable && transfer.lines?.length === 1 && <Button variant="outline" size="sm" onClick={() => openTransferEditor(transfer)}><Pencil className="size-3.5" />Edit</Button>}
-                      {editable && <Button variant="outline" size="sm" className="text-destructive hover:text-destructive" onClick={() => setPendingDelete([transfer.id])}><Trash2 className="size-3.5" />Delete</Button>}
-                      <Button variant="outline" size="sm" onClick={() => setEvidenceTransfer(transfer)}>Photos</Button>
-                      {actions.assignPicker && <Button variant="outline" size="sm" onClick={() => setPickerTransfer(transfer)}><UserCheck className="size-3.5" />{transfer.assignedPickerId ? 'Change picker' : 'Assign picker'}</Button>}
-                      {actions.confirm && <Button size="sm" onClick={() => confirmPickedTransfer(transfer.id)}>Review & confirm</Button>}
-                      {(actions.dispatch || (['ADMIN', 'ADMIN_USER', 'BRANCH_MANAGER', 'WAREHOUSE_PICKER'].includes(role) && ['READY_FOR_ADMIN', 'PARTIAL', 'CONFIRMED'].includes(transfer.status))) && <Button variant="outline" size="sm" onClick={() => setPackingTransfer(transfer)}>Pack & dispatch</Button>}
-                      {actions.inTransit && <Button variant="outline" size="sm" onClick={() => changeTransferStatus(transfer.id, 'IN_TRANSIT')}>In transit</Button>}
-                      {['ADMIN', 'ADMIN_USER', 'AUDITOR'].includes(role) && <Button variant="outline" size="sm" onClick={() => exportTransferExcel(transfer.id)}>Excel</Button>}
-                      {['CONFIRMED', 'DISPATCHED', 'IN_TRANSIT', 'RECEIVED'].includes(transfer.status) && <Button variant="outline" size="sm" onClick={() => generateTransferPDF(transfer)}>Print</Button>}
-                      {actions.receive && <Button size="sm" onClick={() => openTransferReceipt(transfer)}>Receive</Button>}
-                    </div></TableCell>
+                    <TableCell>{transferStatus(transfer)}{transfer.assignedPickerId && <p className="mt-1 text-xs text-muted-foreground">Picker: {transfer.assignedPickerName ?? transfer.assignedPickerId}</p>}{transfer.dispatch && <p className="mt-1 text-xs text-muted-foreground">{[transfer.dispatch.carrier, transfer.dispatch.vehicleNo, transfer.dispatch.awb].filter(Boolean).join(' · ')}</p>}</TableCell>
+                    <TableCell>{transferActions(transfer)}</TableCell>
                   </TableRow>
                 );
               })}
-              {!filteredTransfers.length && <TableRow><TableCell colSpan={7} className="h-24 text-center text-sm text-muted-foreground">No transfers found.</TableCell></TableRow>}
             </TableBody>
           </Table>
         </CardContent>
+        </> : <p role="status" className="border-t p-6 text-center text-sm text-muted-foreground">{emptyMessage}</p>}
       </Card>
 
       <Dialog open={pendingDelete.length > 0} onOpenChange={(open) => !open && setPendingDelete([])}>

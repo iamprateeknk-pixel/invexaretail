@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../config/platform_caps.dart';
@@ -68,16 +69,27 @@ class _KeyboardScanScreenState extends State<KeyboardScanScreen> {
                   style: TextStyle(fontSize: 16),
                 ),
                 const SizedBox(height: 20),
-                TextField(
-                  key: const ValueKey('keyboard-scan-field'),
-                  controller: _code,
-                  autofocus: true,
-                  textInputAction: TextInputAction.done,
-                  decoration: const InputDecoration(
-                    labelText: 'Barcode, item code or lot',
-                    prefixIcon: Icon(Icons.qr_code_2),
+                Focus(
+                  canRequestFocus: false,
+                  onKeyEvent: (_, event) {
+                    if (event.logicalKey != LogicalKeyboardKey.enter &&
+                        event.logicalKey != LogicalKeyboardKey.numpadEnter) {
+                      return KeyEventResult.ignored;
+                    }
+                    if (event is KeyDownEvent) _accept(_code.text);
+                    return KeyEventResult.handled;
+                  },
+                  child: TextField(
+                    key: const ValueKey('keyboard-scan-field'),
+                    controller: _code,
+                    autofocus: true,
+                    textInputAction: TextInputAction.done,
+                    decoration: const InputDecoration(
+                      labelText: 'Barcode, item code or lot',
+                      prefixIcon: Icon(Icons.qr_code_2),
+                    ),
+                    onSubmitted: _accept,
                   ),
-                  onSubmitted: _accept,
                 ),
                 const SizedBox(height: 16),
                 SizedBox(

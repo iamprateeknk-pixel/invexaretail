@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
@@ -137,19 +139,20 @@ class NativeDatabase {
     return db;
   }
 
-  /// Opens (creating if needed) a SQLite file. A file left by the earlier JSON
-  /// "sqlite" layer is migrated in place: queued counts/actions are kept, and
-  /// everything else (plaintext sessions, sealed envelopes that can no longer be
-  /// opened) is discarded, then the legacy file is deleted.
+  /// Opens a SQLite file, upgrading the former JSON store only after its queue
+  /// has been imported successfully into a separate database.
   factory NativeDatabase.file(File file) {
     file.parent.createSync(recursive: true);
+    final source = File('${file.path}.legacy-upgrade');
+    // Recover an interruption between moving the original and installing SQLite.
+    if (source.existsSync() && !file.existsSync()) source.renameSync(file.path);
     final legacy = _readLegacyJson(file);
-    if (legacy != null) file.deleteSync();
+    if (legacy != null) _upgradeLegacy(file, source, legacy);
     final db = NativeDatabase._(sqlite.sqlite3.open(file.path), file: file);
     try {
       db._db.execute('PRAGMA journal_mode = WAL');
       db._migrate();
-      if (legacy != null) db._importLegacy(legacy);
+      if (source.existsSync()) source.deleteSync();
     } catch (_) {
       db.close(); // never leak the file handle when a migration/open is refused
       rethrow;
@@ -157,9 +160,127 @@ class NativeDatabase {
     return db;
   }
 
-  static Future<NativeDatabase> openApp() async {
+  /// Opens the app's encrypted store, converting existing SQLite in place and
+  /// importing JSON directly into an encrypted replacement.
+  factory NativeDatabase.encryptedFile(File file, String key) {
+    if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(key) || key.length != 64) {
+      throw const FormatException('Invalid offline store key');
+    }
+    file.parent.createSync(recursive: true);
+    final source = File('${file.path}.legacy-upgrade');
+    if (source.existsSync() && !file.existsSync()) source.renameSync(file.path);
+    final head = _header(file);
+    final legacy = _legacyCandidate(file, head);
+    if (legacy != null) _upgradeLegacy(file, source, legacy, key: key);
+    if (head == _sqliteHeader) _encryptExisting(file, key);
+
+    final db = NativeDatabase._(sqlite.sqlite3.open(file.path), file: file);
+    try {
+      db._selectCipher();
+      db._applyKey('hexkey', key);
+      db._db.execute('PRAGMA temp_store = MEMORY');
+      db._db.execute('PRAGMA busy_timeout = 250');
+      db._migrate();
+      if (source.existsSync()) source.deleteSync();
+      return db;
+    } catch (_) {
+      db.close();
+      rethrow;
+    }
+  }
+
+  static void _encryptExisting(File file, String key) {
+    final db = NativeDatabase._(sqlite.sqlite3.open(file.path), file: file);
+    try {
+      db._selectCipher();
+      db._checkSchemaVersion();
+      db._db.execute('PRAGMA temp_store = MEMORY');
+      final mode = db._db.select('PRAGMA journal_mode = DELETE').single.values.single;
+      if (mode != 'delete') throw StateError('Could not checkpoint the offline store for encryption');
+      db._applyKey('hexrekey', key);
+    } finally {
+      db.close();
+    }
+    if (_header(file) == _sqliteHeader) throw StateError('Offline store encryption was not applied');
+  }
+
+  void _selectCipher() {
+    _db.execute("PRAGMA cipher = 'chacha20'");
+    final cipher = _db.select('PRAGMA cipher');
+    if (cipher.isEmpty || cipher.single.values.single != 'chacha20') {
+      throw StateError('Offline store encryption is unavailable');
+    }
+  }
+
+  void _applyKey(String pragma, String key) {
+    try {
+      _db.execute("PRAGMA $pragma = '$key'");
+    } on sqlite.SqliteException {
+      // SQLite errors can include the SQL statement, which contains the key.
+      throw StateError('Could not configure the offline store key');
+    }
+  }
+
+  static void _upgradeLegacy(File file, File source, Map<String, dynamic> legacy, {String? key}) {
+    final scratch = file.parent.createTempSync('.offline-upgrade-');
+    final candidate = File(p.join(scratch.path, 'queue.sqlite'));
+    try {
+      final db = NativeDatabase._(sqlite.sqlite3.open(candidate.path), file: candidate);
+      try {
+        if (key != null) {
+          db._selectCipher();
+          db._applyKey('hexkey', key);
+          db._db.execute('PRAGMA temp_store = MEMORY');
+        }
+        db._migrate();
+        db._importLegacy(legacy);
+      } finally {
+        db.close();
+      }
+      if (source.existsSync()) throw StateError('An offline store upgrade is already pending');
+      file.renameSync(source.path);
+      candidate.renameSync(file.path);
+    } finally {
+      // This directory is generated beside the original solely for the new database.
+      scratch.deleteSync(recursive: true);
+    }
+  }
+
+  static Future<NativeDatabase> openApp({String? scope}) async {
     final dir = await getApplicationSupportDirectory();
-    return NativeDatabase.file(File(p.join(dir.path, 'invexa_drift.sqlite')));
+    final filename = scope == null ? 'invexa_drift.sqlite' : 'invexa_drift_$scope.sqlite';
+    final file = File(p.join(dir.path, filename));
+    await dir.create(recursive: true);
+    // Serialize key creation and migration across simultaneous app launches.
+    final lock = await File('${file.path}.open-lock').open(mode: FileMode.append);
+    try {
+      await lock.lock(FileLock.exclusive);
+      final key = await _loadAppKey(file, scope);
+      return NativeDatabase.encryptedFile(file, key);
+    } finally {
+      await lock.close();
+    }
+  }
+
+  static Future<String> _loadAppKey(File file, String? scope) async {
+    final source = File('${file.path}.legacy-upgrade');
+    final previous = !file.existsSync() && source.existsSync() ? source : file;
+    const storage = FlutterSecureStorage(
+      iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock_this_device),
+    );
+    final keyName = 'invexa.offline.database.v1${scope == null ? '' : '.$scope'}';
+    var key = await storage.read(key: keyName);
+    if (key == null) {
+      final head = _header(previous);
+      if (head.isNotEmpty && head != _sqliteHeader && _legacyCandidate(previous, head) == null) {
+        throw StateError('The offline store key is unavailable');
+      }
+      final random = Random.secure();
+      key = List.generate(32, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+      await storage.write(key: keyName, value: key);
+      if (await storage.read(key: keyName) != key) throw StateError('Could not save the offline store key');
+    }
+    return key;
   }
 
   final sqlite.Database _db;
@@ -173,11 +294,16 @@ class NativeDatabase {
       .map((row) => row['name'] as String)
       .toList();
 
-  void _migrate() {
-    var version = schemaVersion;
+  int _checkSchemaVersion() {
+    final version = schemaVersion;
     if (version > _migrations.length) {
       throw StateError('DATABASE_NEWER_THAN_APP: schema $version > ${_migrations.length}');
     }
+    return version;
+  }
+
+  void _migrate() {
+    var version = _checkSchemaVersion();
     while (version < _migrations.length) {
       _transaction(() {
         _db.execute(_migrations[version]);
@@ -198,35 +324,61 @@ class NativeDatabase {
     }
   }
 
-  static Map<String, dynamic>? _readLegacyJson(File file) {
-    if (!file.existsSync() || file.lengthSync() == 0) return null;
-    final head = file.openSync()..setPositionSync(0);
-    final bytes = head.readSync(16);
-    head.closeSync();
-    if (utf8.decode(bytes, allowMalformed: true).startsWith('SQLite format 3')) return null;
+  static const _sqliteHeader = 'SQLite format 3\u0000';
+
+  static String _header(File file) {
+    if (!file.existsSync()) return '';
+    final head = file.openSync();
     try {
-      final decoded = jsonDecode(file.readAsStringSync());
-      return decoded is Map<String, dynamic> ? decoded : <String, dynamic>{};
-    } catch (_) {
-      return <String, dynamic>{}; // unreadable legacy file: start empty.
+      return utf8.decode(head.readSync(16), allowMalformed: true);
+    } finally {
+      head.closeSync();
     }
   }
 
+  static Map<String, dynamic>? _legacyCandidate(File file, String head) {
+    if (!head.trimLeft().startsWith('{')) return null;
+    try {
+      return _readLegacyJson(file);
+    } on FormatException {
+      return null;
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  static Map<String, dynamic>? _readLegacyJson(File file) {
+    final head = _header(file);
+    if (head.isEmpty || head == _sqliteHeader) return null;
+    final decoded = jsonDecode(file.readAsStringSync());
+    if (decoded is! Map<String, dynamic> || decoded['tables'] is! Map) {
+      throw const FormatException('Unrecognized offline store format');
+    }
+    return decoded;
+  }
+
   void _importLegacy(Map<String, dynamic> legacy) {
-    final tables = legacy['tables'];
-    if (tables is! Map) return;
+    final tables = legacy['tables'] as Map;
     final countsByCompany = <String, List<String>>{};
-    final counts = tables['queued_counts'];
-    if (counts is List) {
-      for (final row in counts.whereType<Map>()) {
-        final company = row['company_id']?.toString() ?? '';
-        (countsByCompany[company] ??= []).add(row['payload_json'].toString());
-      }
+    for (final row in _legacyQueueRows(tables['queued_counts'])) {
+      final company = row['company_id'];
+      if (company is! String || company.isEmpty) throw const FormatException('Invalid legacy count owner');
+      (countsByCompany[company] ??= []).add(row['payload_json'] as String);
     }
     countsByCompany.forEach(replaceCounts);
-    final actions = tables['queued_actions'];
-    if (actions is List) {
-      replaceActions([for (final row in actions.whereType<Map>()) row['payload_json'].toString()]);
+    replaceActions([for (final row in _legacyQueueRows(tables['queued_actions'])) row['payload_json'] as String]);
+  }
+
+  static Iterable<Map> _legacyQueueRows(Object? rows) sync* {
+    if (rows == null) return;
+    if (rows is! List) throw const FormatException('Invalid legacy queue');
+    for (final row in rows) {
+      if (row is! Map) throw const FormatException('Invalid legacy queue row');
+      final payload = row['payload_json'];
+      if (payload is! String || jsonDecode(payload) is! Map) {
+        throw const FormatException('Invalid legacy queue payload');
+      }
+      yield row;
     }
   }
 
@@ -269,13 +421,76 @@ class NativeDatabase {
 
   void clearReadModel(String scope) => _db.execute('DELETE FROM read_model WHERE scope = ?', [scope]);
 
+  String? loadMobilePolicy(String scope) {
+    final rows = _db.select('SELECT value FROM device_meta WHERE key = ?', ['mobile_policy:$scope']);
+    return rows.isEmpty ? null : rows.first['value'] as String;
+  }
+
+  void saveMobilePolicy(String scope, String? policy) {
+    final key = 'mobile_policy:$scope';
+    if (policy == null) {
+      _db.execute('DELETE FROM device_meta WHERE key = ?', [key]);
+    } else {
+      _db.execute('INSERT OR REPLACE INTO device_meta (key, value) VALUES (?, ?)', [key, policy]);
+    }
+  }
+
+  // One replay per on-device database, across independent Flutter engines.
+  // Expiry permits recovery when the OS kills the engine before release.
+  bool acquireQueueReplayLease(String owner) {
+    _db.execute('''
+      INSERT INTO device_meta (key, value) VALUES ('queue_replay_lease', json_object('owner', ?, 'until', unixepoch() + 120))
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+      WHERE json_extract(value, '\$.until') <= unixepoch()
+    ''', [owner]);
+    return _db.updatedRows == 1;
+  }
+
+  bool renewQueueReplayLease(String owner) {
+    _db.execute('''
+      UPDATE device_meta SET value = json_set(value, '\$.until', unixepoch() + 120)
+      WHERE key = 'queue_replay_lease' AND json_extract(value, '\$.owner') = ? AND json_extract(value, '\$.until') > unixepoch()
+    ''', [owner]);
+    return _db.updatedRows == 1;
+  }
+
+  void releaseQueueReplayLease(String owner) => _db.execute(
+    "DELETE FROM device_meta WHERE key = 'queue_replay_lease' AND json_extract(value, '\$.owner') = ?", [owner],
+  );
+
   // ---- count / action queues (stored as sync_commands of type COUNT / ACTION) ----------------
 
   int _nextSeq() => _db.select('SELECT COALESCE(MAX(created_seq), 0) + 1 AS next FROM sync_commands').first['next'] as int;
 
-  void _replaceQueue(String type, String entityType, String? companyId, List<String> payloads) {
+  // Compatibility rows from older schemas can have owner fields only in the payload.
+  static const _payloadActor = "CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '\$.userId') END";
+  static const _payloadCompany = "CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '\$.companyId') END";
+
+  static String queueCommandId(String type, String companyId, String actorId, String localId) =>
+      'QUEUE:${jsonEncode([type, companyId, actorId, localId])}';
+
+  void removeQueuedOperation(String type, String companyId, String actorId, String localId) {
+    final owner = type == 'COUNT' ? 'company_id' : _payloadCompany;
+    _db.execute(
+      'DELETE FROM sync_commands WHERE type = ? AND ($owner) = ? AND ($_payloadActor) = ? AND entity_id = ?',
+      [type, companyId, actorId, localId],
+    );
+  }
+
+  void updateQueuedOperation(String type, String companyId, String actorId, String localId, String payload) {
+    final owner = type == 'COUNT' ? 'company_id' : _payloadCompany;
+    _db.execute(
+      'UPDATE sync_commands SET payload_json = ? WHERE type = ? AND ($owner) = ? AND ($_payloadActor) = ? AND entity_id = ?',
+      [payload, type, companyId, actorId, localId],
+    );
+  }
+
+  void _replaceQueue(String type, String entityType, String? companyId, List<String> payloads, {String? actorId}) {
     _transaction(() {
-      if (companyId == null) {
+      if (actorId != null) {
+        final owner = type == 'COUNT' ? 'company_id' : _payloadCompany;
+        _db.execute('DELETE FROM sync_commands WHERE type = ? AND ($owner) = ? AND ($_payloadActor) = ?', [type, companyId, actorId]);
+      } else if (companyId == null) {
         _db.execute('DELETE FROM sync_commands WHERE type = ?', [type]);
       } else {
         _db.execute('DELETE FROM sync_commands WHERE type = ? AND company_id = ?', [type, companyId]);
@@ -286,9 +501,12 @@ class NativeDatabase {
         final localId = decoded is Map ? decoded['localId']?.toString() ?? '$entityType-$index' : '$entityType-$index';
         final owner = type == 'COUNT' ? companyId! : (decoded is Map ? decoded['companyId']?.toString() ?? '' : '');
         final actor = decoded is Map ? decoded['userId']?.toString() ?? '' : '';
-        final commandId = type == 'COUNT' ? 'COUNT:$owner:$localId' : 'ACTION:$localId';
+        if (actorId != null && (actor != actorId || owner != companyId)) {
+          throw StateError('Queue payload does not match its owner');
+        }
+        final commandId = queueCommandId(type, owner, actor, localId);
         _db.execute(
-          'INSERT OR REPLACE INTO sync_commands (command_id, company_id, actor_id, type, entity_type, entity_id, base_version, occurred_at, payload_json, created_seq) '
+          'INSERT INTO sync_commands (command_id, company_id, actor_id, type, entity_type, entity_id, base_version, occurred_at, payload_json, created_seq) '
           'VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)',
           [commandId, owner, actor, type, entityType, localId, DateTime.now().toUtc().toIso8601String(), payloads[index], seq],
         );
@@ -302,14 +520,39 @@ class NativeDatabase {
       .map((row) => row['payload_json'] as String)
       .toList();
 
-  void replaceCounts(String companyId, List<String> payloads) => _replaceQueue('COUNT', 'count', companyId, payloads);
+  void replaceCounts(String companyId, List<String> payloads, {String? actorId}) =>
+      _replaceQueue('COUNT', 'count', companyId, payloads, actorId: actorId);
 
   List<String> loadActions() => _db
       .select("SELECT payload_json FROM sync_commands WHERE type = 'ACTION' ORDER BY created_seq")
       .map((row) => row['payload_json'] as String)
       .toList();
 
-  void replaceActions(List<String> payloads) => _replaceQueue('ACTION', 'action', null, payloads);
+  void replaceActions(List<String> payloads, {String? companyId, String? actorId}) =>
+      _replaceQueue('ACTION', 'action', companyId, payloads, actorId: actorId);
+
+  void adoptLegacyQueues(
+    String companyId,
+    String actorId, {
+    required String Function(String) stampCount,
+    required String Function(String) stampAction,
+  }) {
+    _transaction(() {
+      final rows = _db.select(
+        "SELECT command_id, type, payload_json FROM sync_commands WHERE "
+        "(type = 'ACTION' OR (type = 'COUNT' AND company_id = ?)) "
+        "AND json_valid(payload_json) AND COALESCE(($_payloadActor), '') = ''",
+        [companyId],
+      );
+      for (final row in rows) {
+        final stamp = row['type'] == 'COUNT' ? stampCount : stampAction;
+        _db.execute(
+          'UPDATE sync_commands SET company_id = ?, actor_id = ?, payload_json = ? WHERE command_id = ?',
+          [companyId, actorId, stamp(row['payload_json'] as String), row['command_id']],
+        );
+      }
+    });
+  }
 
   // ---- durable offline command queue --------------------------------------
 

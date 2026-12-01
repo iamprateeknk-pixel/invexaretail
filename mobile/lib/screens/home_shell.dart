@@ -45,6 +45,7 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   int _index = 0;
   String? _role;
+  String? _navigationSignature;
   // Plan Area H WP2: tabs the person has opened stay alive (scroll position, half-typed forms, an
   // in-progress count) instead of being rebuilt from scratch on every switch. Unvisited tabs are not
   // built at all, so opening the app does not fire every screen's requests at once.
@@ -53,10 +54,18 @@ class _HomeShellState extends State<HomeShell> {
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
+    final unsynced = controller.queuedCounts.length + controller.queuedActions.length;
+    final needsReview = controller.attentionCount;
+    final colors = Theme.of(context).colorScheme;
     final role = controller.user?.role ?? '';
-    final home = PlatformCaps.hasDesktopWebView ? desktopHomeForRole(role) : mobileHomeForRole(role);
-    if (_role != controller.user?.role) {
-      _role = controller.user?.role;
+    final navigation = controller.mobileNavigation;
+    final home = PlatformCaps.hasDesktopWebView
+        ? desktopHomeForRole(role, navigation: navigation)
+        : mobileHomeForRole(role, navigation: navigation);
+    final navigationSignature = home.destinations.map((destination) => destination.id).join('|');
+    if (_role != role || _navigationSignature != navigationSignature) {
+      _role = role;
+      _navigationSignature = navigationSignature;
       final defaultIndex = home.destinations.indexWhere((row) => row.id == home.defaultDestination);
       _index = defaultIndex < 0 ? 0 : defaultIndex;
       _visited.clear();
@@ -72,17 +81,18 @@ class _HomeShellState extends State<HomeShell> {
         title: Text(home.destinations[safeIndex].id == 'home' ? home.title : home.destinations[safeIndex].label),
         actions: [
           _LiveStatusIcon(status: controller.liveStatus),
-          if (controller.queuedCounts.isNotEmpty || controller.queuedActions.isNotEmpty)
+          if (unsynced > 0)
             IconButton(
               key: const ValueKey('open-sync-center'),
-              tooltip: controller.attentionCount > 0 ? 'Sync center - ${controller.attentionCount} need your decision' : 'Sync center',
+              tooltip: 'Sync center · $unsynced unsynced${needsReview > 0 ? ' · $needsReview for review' : ''}',
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(builder: (_) => ConflictCenterScreen(controller: controller)),
               ),
-              icon: Badge(
-                isLabelVisible: controller.attentionCount > 0,
-                label: Text('${controller.attentionCount}'),
-                child: const Icon(Icons.sync_problem_outlined),
+              icon: Badge.count(
+                count: unsynced,
+                backgroundColor: needsReview > 0 ? colors.error : colors.primary,
+                textColor: needsReview > 0 ? colors.onError : colors.onPrimary,
+                child: Icon(needsReview > 0 ? Icons.sync_problem_outlined : Icons.sync),
               ),
             ),
           // On Windows the workspace and Control Panel are side-menu tabs instead.
@@ -103,7 +113,7 @@ class _HomeShellState extends State<HomeShell> {
       body: LayoutBuilder(builder: (context, constraints) {
         final content = Column(
         children: [
-          if (controller.snapshotFetchedAt != null)
+          if (controller.snapshotFetchedAt != null || controller.offlineReadsUnavailable)
             Semantics(
               liveRegion: true,
               child: Container(
@@ -112,7 +122,10 @@ class _HomeShellState extends State<HomeShell> {
                 color: Colors.amber.shade100,
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
                 child: Text(
-                  'Offline - showing data saved ${snapshotAge(controller.snapshotFetchedAt!)}. Changes you make are queued.',
+                  controller.snapshotFetchedAt == null
+                      ? 'Offline. Connect to load data unavailable under your mobile settings.'
+                      : 'Offline. Showing data saved ${snapshotAge(controller.snapshotFetchedAt!)}.'
+                        '${controller.offlineReadsUnavailable ? ' Some data needs a connection.' : ''}',
                   style: const TextStyle(fontSize: 12),
                 ),
               ),
@@ -179,10 +192,11 @@ class _HomeShellState extends State<HomeShell> {
       );
       return;
     }
-    final opened = await launchUrl(Uri.parse(workspaceOrigin), mode: LaunchMode.externalApplication);
+    final workspace = workspaceFromEnvironment();
+    final opened = await launchUrl(workspace, mode: LaunchMode.externalApplication);
     if (!opened && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not open the browser. Visit invexaretail.com to use the full workspace.')),
+        SnackBar(content: Text('Could not open the browser. Visit ${workspace.host} to use the full workspace.')),
       );
     }
   }
@@ -234,11 +248,12 @@ class _HomeShellState extends State<HomeShell> {
     final sessionKey = '${controller.companyId}|${controller.user?.id ?? ''}';
     switch (id) {
       case 'workspace':
+        final workspace = workspaceFromEnvironment();
         return DesktopWebView(
           key: ValueKey('workspace-$sessionKey'),
           sessionKey: sessionKey,
-          trustedHosts: workspaceHosts,
-          resolveTarget: () => signedInWorkspaceUri(controller.api.webHandoffCode),
+          trustedOrigins: workspaceWebOrigins(workspace, environmentFromDefines()),
+          resolveTarget: () => signedInWorkspaceUri(workspace, controller.api.webHandoffCode),
           unavailableMessage: 'Could not sign you in to the workspace. Check the connection and retry.',
         );
       case 'control':
@@ -246,7 +261,7 @@ class _HomeShellState extends State<HomeShell> {
       case 'work':
         return WorkScreen(
           controller: controller,
-          tabs: controller.user?.role == 'WAREHOUSE_PICKER' ? const ['pick', 'putaway'] : const ['count', 'receive'],
+          tabs: _workTabs(controller),
         );
       case 'stock':
         return StockScreen(controller: controller);
@@ -267,6 +282,27 @@ class _HomeShellState extends State<HomeShell> {
       default:
         return DashboardScreen(controller: controller);
     }
+  }
+
+  List<String> _workTabs(SessionController controller) {
+    final role = controller.user?.role ?? '';
+    final navigation = controller.mobileNavigation;
+    if (navigation == null) {
+      return role == 'WAREHOUSE_PICKER' ? const ['pick', 'putaway'] : const ['count', 'receive'];
+    }
+    if (role == 'WAREHOUSE_PICKER') {
+      return [
+        if (navigation.contains('picks')) 'pick',
+        if (navigation.contains('putaway')) 'putaway',
+      ];
+    }
+    if (role == 'STORE_USER') {
+      return [
+        if (navigation.contains('counts')) 'count',
+        if (navigation.contains('receiving')) 'receive',
+      ];
+    }
+    return const ['count', 'receive'];
   }
 }
 
@@ -307,9 +343,17 @@ class _QuickLookupSheet extends StatefulWidget {
 
 class _QuickLookupSheetState extends State<_QuickLookupSheet> {
   int _copies = 1;
+  bool _printing = false;
+  bool _printFailed = false;
 
   Future<void> _print() async {
+    if (_printing) return;
+    setState(() {
+      _printing = true;
+      _printFailed = false;
+    });
     final result = widget.result;
+    final copies = _copies;
     // The built-in PDF font cannot draw Hindi and other scripts, so for such names fetch
     // Noto Sans (Latin + Devanagari) once; offline, fall back to the default font.
     pw.ThemeData? theme;
@@ -324,11 +368,18 @@ class _QuickLookupSheetState extends State<_QuickLookupSheet> {
         theme = null;
       }
     }
-    await Printing.layoutPdf(
-      name: 'Label ${result.item.code}',
-      format: labelPageFormat,
-      onLayout: (_) => buildLabelPdf(result, copies: _copies, theme: theme),
-    );
+    if (!mounted) return;
+    try {
+      await Printing.layoutPdf(
+        name: 'Label ${result.item.code}',
+        format: labelPageFormat,
+        onLayout: (_) => buildLabelPdf(result, copies: copies, theme: theme),
+      );
+    } catch (_) {
+      if (mounted) setState(() => _printFailed = true);
+    } finally {
+      if (mounted) setState(() => _printing = false);
+    }
   }
 
   @override
@@ -358,13 +409,13 @@ class _QuickLookupSheetState extends State<_QuickLookupSheet> {
               children: [
                 IconButton(
                   tooltip: 'Fewer labels',
-                  onPressed: _copies > 1 ? () => setState(() => _copies--) : null,
+                  onPressed: !_printing && _copies > 1 ? () => setState(() => _copies--) : null,
                   icon: const Icon(Icons.remove_circle_outline),
                 ),
                 Text('$_copies', style: Theme.of(context).textTheme.titleMedium),
                 IconButton(
                   tooltip: 'More labels',
-                  onPressed: _copies < 99 ? () => setState(() => _copies++) : null,
+                  onPressed: !_printing && _copies < 99 ? () => setState(() => _copies++) : null,
                   icon: const Icon(Icons.add_circle_outline),
                 ),
                 const Spacer(),
@@ -388,12 +439,17 @@ class _QuickLookupSheetState extends State<_QuickLookupSheet> {
                 ],
                 FilledButton.icon(
                   key: const ValueKey('print-label'),
-                  onPressed: _print,
+                  onPressed: _printing ? null : _print,
                   icon: const Icon(Icons.print_outlined),
-                  label: const Text('Print label'),
+                  label: Text(_printing ? 'Opening…' : 'Print label'),
                 ),
               ],
             ),
+            if (_printFailed)
+              Semantics(
+                liveRegion: true,
+                child: const Text('Could not print the label. Check your printer and try again.'),
+              ),
           ],
         ),
       ),

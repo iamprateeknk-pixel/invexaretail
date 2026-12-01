@@ -13,6 +13,7 @@
 // Exit code 1 if any case fails. Databases are created fresh (matrix_*) and dropped at the end
 // unless --keep. The admin URL needs CREATE DATABASE rights.
 import { spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, dirname } from 'node:path';
@@ -85,6 +86,8 @@ async function assertAllMigrationsRecorded(databaseUrl, label) {
 async function seedLegacyData(databaseUrl) {
   await query(databaseUrl, `INSERT INTO "CompanyProfile"(id, name, "updatedAt") VALUES ('mx-co', 'Matrix Co', now())`);
   await query(databaseUrl, `INSERT INTO "Location"(id, code, name, type, "companyId", "updatedAt") VALUES ('mx-loc', 'MXL', 'Matrix Loc', 'warehouse', 'mx-co', now())`);
+  await query(databaseUrl, `INSERT INTO "TransferReceipt"(id, "requestId", "transferId", "receivedById", status, notes)
+    VALUES ('mx-receipt', 'mx-receive-request', 'mx-transfer', 'mx-user', 'RECEIVED', 'Legacy delivery')`);
   for (let i = 1; i <= 25; i += 1) {
     await query(databaseUrl, `INSERT INTO "Item"(id, code, name, "companyId", "updatedAt") VALUES ($1, $2, $3, 'mx-co', now())`, [`mx-item-${i}`, `MX${i}`, `Matrix item ${i}`]);
     await query(databaseUrl, `INSERT INTO "Lot"(id, "lotNo", "itemId", "updatedAt") VALUES ($1, $2, $3, now())`, [`mx-lot-${i}`, `L${i}`, `mx-item-${i}`]);
@@ -103,8 +106,7 @@ async function runCase(name, fn) {
   }
 }
 
-async function recreate(name) {
-  await admin(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+async function createDatabase(name) {
   await admin(`CREATE DATABASE "${name}"`);
   return withDatabase(adminUrl, name);
 }
@@ -113,9 +115,16 @@ async function main() {
   if (!adminUrl) throw new Error('Pass --admin-url (or MATRIX_ADMIN_URL): a connection that can CREATE DATABASE.');
   const all = migrationNames();
   const created = [];
+  const runId = randomBytes(6).toString('hex');
+  const database = async (scenario) => {
+    const name = `matrix_${scenario}_${runId}`;
+    const url = await createDatabase(name);
+    created.push(name);
+    return { name, url };
+  };
 
   await runCase('fresh: empty database -> all migrations', async () => {
-    const url = await recreate('matrix_fresh'); created.push('matrix_fresh');
+    const { url } = await database('fresh');
     prisma(['migrate', 'deploy'], url);
     await assertAllMigrationsRecorded(url, 'fresh');
     assertNoDrift(url, 'fresh');
@@ -124,7 +133,7 @@ async function main() {
 
   await runCase(`upgrade: previous release (${behind} migrations behind, with data) -> latest`, async () => {
     if (behind < 1 || behind >= all.length) throw new Error('--behind must be between 1 and the migration count - 1.');
-    const url = await recreate('matrix_upgrade'); created.push('matrix_upgrade');
+    const { url } = await database('upgrade');
     const older = all.slice(0, all.length - behind);
     const client = new Client({ connectionString: url });
     await client.connect();
@@ -140,27 +149,43 @@ async function main() {
     await assertAllMigrationsRecorded(url, 'upgrade');
     assertNoDrift(url, 'upgrade');
     const after = await rowCounts(url);
-    for (const table of ['CompanyProfile', 'Location', 'Item', 'Lot', 'StockLedger']) {
+    for (const table of ['CompanyProfile', 'Location', 'Item', 'Lot', 'StockLedger', 'TransferReceipt']) {
       if (after[table] !== before[table]) throw new Error(`upgrade changed ${table}: ${before[table]} -> ${after[table]}`);
     }
-    return `${behind} migrations applied over live data; ${before.Item} items and ${before.StockLedger} ledger rows intact, no drift`;
+    const legacy = await query(url, `SELECT notes, "requestFingerprint" FROM "TransferReceipt" WHERE "requestId" = 'mx-receive-request'`);
+    if (legacy.rows[0]?.notes !== 'Legacy delivery' || legacy.rows[0].requestFingerprint !== null) {
+      throw new Error('upgrade changed the historical transfer receipt');
+    }
+    return `${behind} migrations applied over live data; ${before.Item} items, ${before.StockLedger} ledger rows and the historical receipt intact, no drift`;
   });
 
   if (dockerContainer) {
     await runCase(`restore: dump -> restore into an empty database (container ${dockerContainer})`, async () => {
-      const source = await recreate('matrix_restore_src'); created.push('matrix_restore_src');
+      const { name: sourceName, url: source } = await database('restore_src');
       prisma(['migrate', 'deploy'], source);
       await seedLegacyData(source);
-      const target = await recreate('matrix_restore_dst'); created.push('matrix_restore_dst');
-      const sh = (cmd) => {
-        const run = spawnSync('docker', ['exec', dockerContainer, 'sh', '-c', cmd], { encoding: 'utf8' });
-        if (run.status !== 0) throw new Error(`${cmd}\n${run.stdout}${run.stderr}`);
+      const { name: targetName, url: target } = await database('restore_dst');
+      const docker = (...args) => {
+        const run = spawnSync('docker', ['exec', dockerContainer, ...args], { encoding: 'utf8' });
+        if (run.status !== 0) throw new Error(`${args[0]} failed:\n${run.error?.message ?? ''}\n${run.stdout ?? ''}${run.stderr ?? ''}`);
       };
-      sh(`pg_dump -U ${dockerUser} -Fc matrix_restore_src -f /var/tmp/matrix.dump`);
-      sh(`pg_restore -U ${dockerUser} -d matrix_restore_dst --no-owner /var/tmp/matrix.dump`);
-      sh('rm -f /var/tmp/matrix.dump');
+      const dump = `/var/tmp/matrix-${runId}.dump`;
+      try {
+        docker('pg_dump', '-U', dockerUser, '-Fc', '-f', dump, sourceName);
+        docker('pg_restore', '-U', dockerUser, '-d', targetName, '--no-owner', '--exit-on-error', dump);
+      } finally {
+        docker('rm', '-f', dump);
+      }
       const [a, b] = [await rowCounts(source), await rowCounts(target)];
       if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`row counts differ after restore:\n${JSON.stringify(a)}\n${JSON.stringify(b)}`);
+      for (const [label, sql] of [
+        ['stock ledger', 'SELECT * FROM "StockLedger" ORDER BY id'],
+        ['transfer receipts', 'SELECT * FROM "TransferReceipt" ORDER BY id'],
+        ['migration checksums', 'SELECT migration_name, checksum FROM _prisma_migrations ORDER BY migration_name'],
+      ]) {
+        const [expected, actual] = await Promise.all([query(source, sql), query(target, sql)]);
+        if (JSON.stringify(expected.rows) !== JSON.stringify(actual.rows)) throw new Error(`${label} differs after restore`);
+      }
       await assertAllMigrationsRecorded(target, 'restore');
       assertNoDrift(target, 'restore');
       prisma(['migrate', 'deploy'], target); // a restored database must accept the next release as well

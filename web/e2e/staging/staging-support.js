@@ -1,4 +1,5 @@
 import { expect, request } from '@playwright/test';
+import { guardStagingBrowser } from '../staging-browser.js';
 
 // Shared helpers for the staging golden journeys (audit R10).
 //
@@ -33,7 +34,7 @@ export function guardStaging(test) {
 
 /** Real login against the staging API. Returns the parsed body ({ token, user, ... }). */
 export async function apiLogin(email = EMAIL, password = PASSWORD) {
-  const ctx = await request.newContext({ baseURL: API_URL });
+  const ctx = await request.newContext({ baseURL: API_URL, maxRedirects: 0 });
   try {
     const res = await ctx.post('/api/v1/auth/login', { data: { email, password } });
     expect(res.status(), `staging login for ${email} should succeed`).toBe(200);
@@ -49,13 +50,19 @@ export async function apiLogin(email = EMAIL, password = PASSWORD) {
 export async function apiContext(token) {
   return request.newContext({
     baseURL: API_URL,
+    maxRedirects: 0,
     extraHTTPHeaders: { Authorization: `Bearer ${token}` },
   });
 }
 
+export async function openStagingWorkspace(page) {
+  await guardStagingBrowser(page.context(), WEB_URL, API_URL);
+  await page.goto('/');
+}
+
 /** Sign in through the real login form (labels mirror e2e/support.js signIn). */
 export async function signInViaUi(page) {
-  await page.goto('/');
+  await openStagingWorkspace(page);
   await page.getByLabel('Email').fill(EMAIL);
   await page.getByLabel('Password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();

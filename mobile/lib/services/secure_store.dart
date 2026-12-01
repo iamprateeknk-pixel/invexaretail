@@ -1,7 +1,9 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../config/platform_caps.dart';
 import '../models/models.dart';
 import 'local_store.dart';
 
@@ -17,17 +19,55 @@ class PlatformSessionVault implements SessionVault {
   // flutter_secure_storage 11.x removed AndroidOptions.encryptedSharedPreferences:
   // EncryptedSharedPreferences is now the only Android backend, so the flag
   // that used to opt into it no longer exists as a parameter.
-  PlatformSessionVault([FlutterSecureStorage? storage])
-      : _storage = storage ?? const FlutterSecureStorage(
+  PlatformSessionVault({FlutterSecureStorage? storage, String? scope, bool background = false})
+      : _key = scope == null ? secureSessionKey : '$secureSessionKey.$scope',
+        _background = background,
+        _storage = storage ?? const FlutterSecureStorage(
           aOptions: AndroidOptions(),
         );
   final FlutterSecureStorage _storage;
+  final String _key;
+  final bool _background;
+  String get _backgroundKey => '$_key.background-access';
+  static const _afterUnlock = IOSOptions(accessibility: KeychainAccessibility.first_unlock_this_device);
+
+  Future<void> _saveBackgroundAccess(String value) async {
+    if (!PlatformCaps.usesAppleQueueScheduler) return;
+    try {
+      final session = asMap(jsonDecode(value));
+      final token = asString(session['token']);
+      if (token.isEmpty) return;
+      await _storage.write(
+        key: _backgroundKey,
+        value: jsonEncode({'token': token, 'user': session['user']}),
+        iOptions: _afterUnlock,
+      );
+    } catch (error) {
+      debugPrint('Could not prepare background access: ${error.runtimeType}');
+    }
+  }
+
   @override
-  Future<void> write(String value) => _storage.write(key: secureSessionKey, value: value);
+  Future<void> write(String value) async {
+    await _storage.write(key: _key, value: value);
+    await _saveBackgroundAccess(value);
+  }
+
   @override
-  Future<String?> read() => _storage.read(key: secureSessionKey);
+  Future<String?> read() async {
+    if (_background) return _storage.read(key: _backgroundKey, iOptions: _afterUnlock);
+    final value = await _storage.read(key: _key);
+    if (value != null) await _saveBackgroundAccess(value);
+    return value;
+  }
+
   @override
-  Future<void> clear() => _storage.delete(key: secureSessionKey);
+  Future<void> clear() async {
+    if (PlatformCaps.usesAppleQueueScheduler) {
+      await _storage.delete(key: _backgroundKey, iOptions: _afterUnlock);
+    }
+    await _storage.delete(key: _key);
+  }
 }
 
 class MemorySessionVault implements SessionVault {
@@ -44,6 +84,9 @@ class SecureLocalStore implements LocalStore {
   SecureLocalStore(this.delegate, this.vault);
   final LocalStore delegate;
   final SessionVault vault;
+
+  @override
+  Future<QueueReplayLease?> acquireQueueReplayLease() => delegate.acquireQueueReplayLease();
 
   @override
   Future<void> saveSession(PersistedSession session) async {
@@ -84,6 +127,13 @@ class SecureLocalStore implements LocalStore {
   @override
   Future<void> saveQueuedActions(List<QueuedAction> items, String companyId, String userId) => delegate.saveQueuedActions(items, companyId, userId);
   @override
+  Future<void> appendQueuedOperation(QueuedOperation item, String companyId, String userId) => delegate.appendQueuedOperation(item, companyId, userId);
+  @override
+  Future<void> updateQueuedOperation(QueuedOperation item, String companyId, String userId) => delegate.updateQueuedOperation(item, companyId, userId);
+  @override
+  Future<void> removeQueuedOperation(String localId, {required bool isCount, required String companyId, required String userId}) =>
+      delegate.removeQueuedOperation(localId, isCount: isCount, companyId: companyId, userId: userId);
+  @override
   Future<void> adoptLegacyQueues(String companyId, String userId) => delegate.adoptLegacyQueues(companyId, userId);
   @override
   Future<String> deviceId() => delegate.deviceId();
@@ -93,4 +143,8 @@ class SecureLocalStore implements LocalStore {
   Future<CachedRead?> getReadModel(String scope, String path) => delegate.getReadModel(scope, path);
   @override
   Future<void> clearReadModel(String scope) => delegate.clearReadModel(scope);
+  @override
+  Future<String?> loadMobilePolicy(String scope) => delegate.loadMobilePolicy(scope);
+  @override
+  Future<void> saveMobilePolicy(String scope, String? policy) => delegate.saveMobilePolicy(scope, policy);
 }

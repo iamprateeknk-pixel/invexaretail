@@ -7,8 +7,6 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 
-const TIMEZONE = 'Asia/Kolkata';
-
 function SourceTable({ title, source, emptyHint }) {
   const meta = dayStatusMeta(source.status);
   return (
@@ -44,8 +42,8 @@ function SourceTable({ title, source, emptyHint }) {
 }
 
 export function ImportControlCenter({ token, itemsById, locationsById, refreshKey }) {
-  const [date, setDate] = useState(() => localDate(new Date(), TIMEZONE));
-  const [report, setReport] = useState(null);
+  const [selectedDate, setDate] = useState('');
+  const [loadedReport, setReport] = useState(null);
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState('');
   const [notes, setNotes] = useState({});
@@ -54,10 +52,17 @@ export function ImportControlCenter({ token, itemsById, locationsById, refreshKe
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   useEffect(() => {
-    apiRequest(`/api/v1/imports/control-center?date=${date}&timezone=${encodeURIComponent(TIMEZONE)}`, { headers: { Authorization: `Bearer ${token}` } })
-      .then((response) => { if (mounted.current) { setReport(response); setError(''); } })
-      .catch((err) => { if (mounted.current) setError(err instanceof Error ? err.message : 'Import status is unavailable.'); });
-  }, [token, date, refreshKey, revision]);
+    let active = true;
+    const query = selectedDate ? `?date=${encodeURIComponent(selectedDate)}` : '';
+    apiRequest(`/api/v1/imports/control-center${query}`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((response) => {
+        if (!active) return;
+        setReport({ token, data: response, today: localDate(new Date(), response.timezone) });
+        setError('');
+      })
+      .catch((err) => { if (active) setError(err instanceof Error ? err.message : 'Import status is unavailable.'); });
+    return () => { active = false; };
+  }, [token, selectedDate, refreshKey, revision]);
 
   async function resolve(count) {
     const note = String(notes[count.id] ?? '').trim();
@@ -73,7 +78,12 @@ export function ImportControlCenter({ token, itemsById, locationsById, refreshKe
     }
   }
 
-  const today = localDate(new Date(), TIMEZONE);
+  const currentReport = loadedReport && loadedReport.token === token ? loadedReport : null;
+  const lastReport = currentReport?.data;
+  const date = selectedDate || lastReport?.date || '';
+  const timezone = lastReport?.timezone;
+  const today = currentReport?.today;
+  const report = lastReport?.date === date ? lastReport : null;
   const reconciliation = report?.reconciliation;
 
   return (
@@ -82,11 +92,12 @@ export function ImportControlCenter({ token, itemsById, locationsById, refreshKe
         <div>
           <CardTitle className="text-base">Import control center</CardTitle>
           <p className="text-xs text-muted-foreground">Is each branch&apos;s sales and purchase file in? Check this before relying on stock accuracy.</p>
+          {timezone && <p className="text-xs text-muted-foreground">{timezone}</p>}
         </div>
         <div className="flex items-center gap-2">
-          <Button size="sm" variant="outline" onClick={() => setDate(shiftDate(date, -1))} aria-label="Previous day">&lsaquo;</Button>
-          <Input type="date" className="h-8 w-40" value={date} max={today} onChange={(event) => event.target.value && setDate(event.target.value)} aria-label="Day" />
-          <Button size="sm" variant="outline" disabled={date >= today} onClick={() => setDate(shiftDate(date, 1))} aria-label="Next day">&rsaquo;</Button>
+          <Button size="sm" variant="outline" disabled={!date} onClick={() => setDate(shiftDate(date, -1))} aria-label="Previous day">&lsaquo;</Button>
+          <Input type="date" className="h-8 w-40" value={date} max={today} disabled={!timezone} onChange={(event) => event.target.value && setDate(event.target.value)} aria-label="Day" />
+          <Button size="sm" variant="outline" disabled={!today || date >= today} onClick={() => setDate(shiftDate(date, 1))} aria-label="Next day">&rsaquo;</Button>
         </div>
       </CardHeader>
       <CardContent className="space-y-4">

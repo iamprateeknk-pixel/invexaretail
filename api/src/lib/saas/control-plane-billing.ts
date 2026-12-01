@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { hashPassword } from '../otp-auth.js';
 import { PLAN_PRICES } from './tenant-scope.js';
-import { ControlPlaneError, nowIso } from './control-plane.js';
+import { ControlPlaneError, nowIso } from './control-plane-values.js';
 import type { CompanyStatus, ScopeContext, PlanTemplate, CompanyRecord, BillingInvoice, AuditEvent, ConfigStatus, ConfigurationVersion } from './control-plane.js';
 import type { ControlPlaneStore } from './control-plane-store.js';
 import { writeKillSwitchRow, writeSessionRows } from './control-plane-repository.js';
@@ -41,7 +41,7 @@ export class ControlPlaneBilling {
     if (!plan) throw new ControlPlaneError('Unknown plan', 'PLAN_NOT_FOUND', 404);
     const id = `company-${randomBytes(4).toString('hex')}`;
     const adminId = `user-${randomBytes(4).toString('hex')}`;
-    const temporaryPassword = `Invexa${randomBytes(3).toString('hex')}9A`;
+    const temporaryPassword = `Invexa${randomBytes(16).toString('hex')}9A`;
     const company: CompanyRecord = {
       id,
       tenantId: this.store.tenantId,

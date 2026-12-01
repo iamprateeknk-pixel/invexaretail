@@ -2,6 +2,33 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ControlPlane, ControlPlaneError } from './control-plane.js';
 
+test('platform login upgrades a legacy password only after successful verification', () => {
+  const plane = new ControlPlane();
+  const user = plane.platformUsers.get('platform-super-1')!;
+  const password = 'invexa-legacy-test-password';
+  const legacyHash = '3bbfc9fea970c558abe822f1a06d832bf76d22659121caf9f586f16ac429ea01';
+  user.passwordHash = legacyHash;
+  assert.throws(() => plane.platformLogin(user.email, 'wrong-password'), { code: 'INVALID_CREDENTIALS' });
+  assert.equal(user.passwordHash, legacyHash);
+  assert.equal(plane.platformLogin(user.email, password).user.id, user.id);
+  const upgraded = user.passwordHash;
+  assert.match(upgraded, /^\$2[aby]\$12\$/);
+  assert.equal(plane.platformLogin(user.email, password).user.id, user.id);
+  assert.equal(user.passwordHash, upgraded);
+});
+
+test('platform login preserves full verification for legacy passwords beyond the bcrypt limit', () => {
+  const plane = new ControlPlane();
+  const user = plane.platformUsers.get('platform-super-1')!;
+  const prefix = 'é'.repeat(36);
+  const password = prefix + 'full-password';
+  const legacyHash = '5339e74a4e1d64debeb502c593d4dbf80ad7dd6228046b76a8d95c74bc44287e';
+  user.passwordHash = legacyHash;
+  assert.equal(plane.platformLogin(user.email, password).user.id, user.id);
+  assert.equal(user.passwordHash, legacyHash);
+  assert.throws(() => plane.platformLogin(user.email, prefix), { code: 'INVALID_CREDENTIALS' });
+});
+
 function locked(plane: ControlPlane, companyId = 'default-company') {
   const login = plane.platformLogin('superadmin@invexa.local', plane.seedPassword);
   const selected = plane.selectCompany(login.user.id, companyId);
@@ -63,7 +90,7 @@ test('P3: primary admin is protected and passwords are never retrieved', () => {
   const scope = locked(plane);
   const staff = plane.createCompanyUser(scope, { email: 'picker@retail.local', name: 'Picker', role: 'WAREHOUSE_PICKER' });
   const reset = plane.resetPassword(scope, staff.id);
-  assert.match(reset.temporaryPassword, /Invexa/);
+  assert.match(reset.temporaryPassword, /^Invexa[0-9a-f]{32}9A$/);
   assert.equal('passwordHash' in staff, false);
   assert.throws(
     () => plane.deleteCompanyUser(scope, 'user-admin-1'),
@@ -153,7 +180,10 @@ test('Rule Builder: a rule created through Studio fires the same generic engine 
     condition: { daysToExpiryLt: 30 },
     outcome: { action: 'CREATE_TASK:EXPIRY_ACTION' },
   });
+  const diff = plane.diff('default-company');
+  assert.equal(diff.find((change) => change.path === 'rules.expiry_task')?.op, '+');
   plane.publish(scope);
+  assert.deepEqual(plane.audit.at(-1)?.after, { version: 2, diff });
 
   assert.deepEqual(plane.evaluateRule('default-company', { daysToExpiry: 10 }), ['CREATE_TASK:EXPIRY_ACTION']);
   // Above threshold: the new rule should not fire, and the seeded high-value
@@ -296,6 +326,34 @@ test('P9-P10: offline stock mutations are idempotent and never last-write-wins',
   assert.equal(revoked.status, 'rejected');
 });
 
+test('offline mutation idempotency keys cannot return another company mutation', () => {
+  const plane = new ControlPlane();
+  const original = plane.enqueueMutation({
+    mutationId: 'shared-idempotency-key',
+    tenantId: plane.tenantId,
+    companyId: 'default-company',
+    userId: 'user-a',
+    deviceId: 'device-a',
+    entityType: 'task',
+    actionType: 'TASK_COMPLETE',
+    payload: {},
+  });
+  assert.equal(original.status, 'synced');
+  assert.throws(
+    () => plane.enqueueMutation({
+      mutationId: 'shared-idempotency-key',
+      tenantId: plane.tenantId,
+      companyId: 'company-jaipur',
+      userId: 'user-b',
+      deviceId: 'device-b',
+      entityType: 'task',
+      actionType: 'TASK_COMPLETE',
+      payload: {},
+    }),
+    (error: unknown) => error instanceof ControlPlaneError && error.code === 'COMPANY_SCOPE_MISMATCH' && error.status === 403,
+  );
+});
+
 test('P11-P12: integrations, billing usage and health are company scoped', () => {
   const plane = new ControlPlane();
   const grocery = locked(plane, 'default-company');
@@ -389,7 +447,7 @@ test('platform onboarding creates a company with a one-time admin password', () 
   });
   assert.equal(created.company.name, 'Kota Fresh');
   assert.equal(created.company.status, 'active');
-  assert.match(created.temporaryPassword, /^Invexa/);
+  assert.match(created.temporaryPassword, /^Invexa[0-9a-f]{32}9A$/);
   assert.throws(
     () => plane.createCompany(platform, { name: 'Kota Two', planId: 'starter', adminEmail: 'admin@kota.local', adminName: 'Dup' }),
     (error: unknown) => error instanceof ControlPlaneError && error.code === 'EMAIL_IN_USE' && error.status === 409,

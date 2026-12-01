@@ -7,6 +7,12 @@ name: Build Invexa Retail Android release
 
 on:
   workflow_dispatch:
+    inputs:
+      build_target:
+        description: API and workspace target
+        type: choice
+        default: production
+        options: [production, staging]
   pull_request:
     branches: [main]
     paths:
@@ -30,10 +36,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
-      INVEXA_KEYSTORE_BASE64: ${{ secrets.INVEXA_KEYSTORE_BASE64 }}
+      INVEXA_BUILD_TARGET: ${{ inputs.build_target || 'production' }}
+      STAGING_ARTIFACT_SUFFIX: ${{ inputs.build_target == 'staging' && '-staging' || '' }}
+      INVEXA_KEYSTORE_BASE64: ${{ github.event_name != 'pull_request' && secrets.INVEXA_KEYSTORE_BASE64 || '' }}
     steps:
       - name: Checkout source
         uses: actions/checkout@v7
+      - name: Set up Node for release metadata
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Test release manifest
+        run: node --test mobile/scripts/release-manifest.test.mjs mobile/scripts/android-package.test.mjs
       - name: Read app version from pubspec.yaml
         run: |
           version=$(sed -n 's/^version:[[:space:]]*//p' mobile/pubspec.yaml | tr -d '[:space:]')
@@ -56,12 +70,20 @@ jobs:
       - name: Install dependencies from the committed lockfile
         working-directory: mobile
         run: flutter pub get --enforce-lockfile
+      - name: Validate and write build target
+        working-directory: mobile
+        env:
+          INVEXA_STAGING_API_ORIGIN: ${{ vars.INVEXA_STAGING_API_ORIGIN }}
+          INVEXA_STAGING_WEB_ORIGIN: ${{ vars.INVEXA_STAGING_WEB_ORIGIN }}
+          INVEXA_STAGING_CONTROL_ORIGIN: ${{ vars.INVEXA_STAGING_CONTROL_ORIGIN }}
+        # This configuration-only script does not need native build hooks.
+        run: dart --disable-dart-dev scripts/write_build_defines.dart "$RUNNER_TEMP/invexa-build-defines.json"
       - name: Analyze
         working-directory: mobile
         run: flutter analyze --no-fatal-infos
       - name: Test
         working-directory: mobile
-        run: flutter test
+        run: bash scripts/flutter-with-asset-retry.sh test
       - name: Decode release keystore (main/manual builds only; unsigned artifacts are never published)
         if: github.event_name != 'pull_request'
         run: |
@@ -80,19 +102,135 @@ jobs:
       - name: Build release AAB and APK
         working-directory: mobile
         env:
+          INVEXA_KEYSTORE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.INVEXA_KEYSTORE_PASSWORD || '' }}
+          INVEXA_KEY_ALIAS: ${{ github.event_name != 'pull_request' && secrets.INVEXA_KEY_ALIAS || '' }}
+          INVEXA_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.INVEXA_KEY_PASSWORD || '' }}
+        run: |
+          set -euo pipefail
+          for kind in appbundle apk; do
+            bash scripts/flutter-with-asset-retry.sh build "$kind" --release \
+              --build-name="$BUILD_NAME" --build-number="$BUILD_NUMBER" \
+              --dart-define-from-file="$RUNNER_TEMP/invexa-build-defines.json"
+          done
+      - name: Verify built Android packages
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK path is required}}"
+          aapt=$(find "$sdk/build-tools" -name aapt2 -type f | sort -V | tail -n 1)
+          test -x "$aapt"
+          "$aapt" dump badging mobile/build/app/outputs/flutter-apk/app-release.apk | node mobile/scripts/android-package.mjs
+          aab=mobile/build/app/outputs/bundle/release/app-release.aab
+          unzip -tq "$aab"
+          entries=$(unzip -Z1 "$aab")
+          grep -Fxq 'BundleConfig.pb' <<< "$entries"
+          grep -Fxq 'base/manifest/AndroidManifest.xml' <<< "$entries"
+          grep -Fxq 'base/dex/classes.dex' <<< "$entries"
+          bundletool="$RUNNER_TEMP/bundletool-all-1.18.3.jar"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar \
+            --output "$bundletool"
+          printf '%s  %s\n' 'a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29' "$bundletool" | sha256sum --check
+          java -jar "$bundletool" validate --bundle="$aab"
+          verify_manifest_value() {
+            local actual
+            actual=$(java -jar "$bundletool" dump manifest --bundle="$aab" --xpath="$1")
+            if [[ "$actual" != "$2" ]]; then
+              echo "AAB manifest field $1 does not match the expected release." >&2
+              exit 1
+            fi
+          }
+          verify_manifest_value '/manifest/@package' 'com.invexaretail.invexaretail_mobile'
+          verify_manifest_value '/manifest/@android:versionName' "$BUILD_NAME"
+          verify_manifest_value '/manifest/@android:versionCode' "$BUILD_NUMBER"
+      - name: Install and launch the verified APK on an Android emulator
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 12
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK path is required}}"
+          sdkmanager=$(find "$sdk/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)
+          test -x "$sdkmanager"
+          avdmanager="$(dirname "$sdkmanager")/avdmanager"
+          test -x "$avdmanager"
+          image='system-images;android-35;default;x86_64'
+          adb="$sdk/platform-tools/adb"
+          serial=emulator-5556
+          package=com.invexaretail.invexaretail_mobile
+          log="$RUNNER_TEMP/invexa-android-emulator.log"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/invexa-avds"
+          mkdir -p "$ANDROID_AVD_HOME"
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          "$sdkmanager" --sdk_root="$sdk" --install "$image"
+          "$avdmanager" create avd --name invexa-ci --package "$image" \
+            --path "$ANDROID_AVD_HOME/invexa-ci.avd" <<< no
+          "$sdk/emulator/emulator" -list-avds | grep -Fx invexa-ci
+          "$sdk/emulator/emulator" -avd invexa-ci -port 5556 -no-window -no-audio -no-boot-anim \
+            -no-snapshot -gpu swiftshader >"$log" 2>&1 &
+          trap '"$adb" -s "$serial" emu kill >/dev/null 2>&1 || true; tail -40 "$log"' EXIT
+          timeout 180 "$adb" -s "$serial" wait-for-device
+          for attempt in {1..90}; do
+            if [[ $("$adb" -s "$serial" shell getprop sys.boot_completed | tr -d '\r') == 1 ]]; then break; fi
+            if [ "$attempt" -eq 90 ]; then echo 'Android emulator did not finish booting.' >&2; exit 1; fi
+            sleep 2
+          done
+          "$adb" -s "$serial" shell cmd connectivity airplane-mode enable
+          "$adb" -s "$serial" shell svc wifi disable
+          "$adb" -s "$serial" install mobile/build/app/outputs/flutter-apk/app-release.apk
+          "$adb" -s "$serial" shell am start -W -n "$package/.MainActivity" | tr -d '\r' | grep -Fx 'Status: ok'
+          sleep 8
+          "$adb" -s "$serial" shell pidof "$package"
+          # The disposable AOSP emulator allows reading the release app's test database.
+          "$adb" -s "$serial" root
+          timeout 30 "$adb" -s "$serial" wait-for-device
+          header="$RUNNER_TEMP/android-offline-store-header"
+          "$adb" -s "$serial" exec-out head -c 16 "/data/user/0/$package/files/invexa_drift.sqlite" > "$header"
+          python3 - "$header" <<'PY'
+          from pathlib import Path
+          from sys import argv
+          header = Path(argv[1]).read_bytes()
+          assert len(header) == 16 and header != b'SQLite format 3\x00', 'Android offline store did not have an encrypted header'
+          PY
+          echo 'Android emulator verified the encrypted offline store.'
+          jobs="$RUNNER_TEMP/android-scheduled-jobs"
+          "$adb" -s "$serial" shell dumpsys jobscheduler > "$jobs"
+          grep -Fq "$package/androidx.work.impl.background.systemjob.SystemJobService" "$jobs"
+          echo 'Android emulator verified that WorkManager registered offline sync.'
+          echo 'Android emulator installed and ran Invexa Retail for eight seconds.'
+      - name: Verify Android release signatures
+        if: github.event_name != 'pull_request'
+        env:
           INVEXA_KEYSTORE_PASSWORD: ${{ secrets.INVEXA_KEYSTORE_PASSWORD }}
           INVEXA_KEY_ALIAS: ${{ secrets.INVEXA_KEY_ALIAS }}
-          INVEXA_KEY_PASSWORD: ${{ secrets.INVEXA_KEY_PASSWORD }}
         run: |
-          flutter build appbundle --release --build-name=$BUILD_NAME --build-number=$BUILD_NUMBER
-          flutter build apk --release --build-name=$BUILD_NAME --build-number=$BUILD_NUMBER
+          set -euo pipefail
+          apk=mobile/build/app/outputs/flutter-apk/app-release.apk
+          aab=mobile/build/app/outputs/bundle/release/app-release.aab
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK path is required}}"
+          verifier=$(find "$sdk/build-tools" -name apksigner -type f | sort -V | tail -n 1)
+          test -x "$verifier"
+          expected=$(keytool -exportcert -keystore "$INVEXA_KEYSTORE_FILE" \
+            -storepass:env INVEXA_KEYSTORE_PASSWORD -alias "$INVEXA_KEY_ALIAS" | sha256sum | cut -d ' ' -f 1)
+          report=$("$verifier" verify --print-certs "$apk")
+          grep -Fxq "Signer #1 certificate SHA-256 digest: $expected" <<< "$report"
+          test "$(grep -Ec '^Signer #[0-9]+ certificate SHA-256 digest:' <<< "$report")" -eq 1
+          report=$(jarsigner -J-Duser.language=en -J-Duser.country=US -verify -strict -keystore "$INVEXA_KEYSTORE_FILE" \
+            -storepass:env INVEXA_KEYSTORE_PASSWORD "$aab" "$INVEXA_KEY_ALIAS")
+          grep -Fxq 'jar verified.' <<< "$report"
+      - name: Record release artifact checksums
+        if: github.event_name != 'pull_request'
+        run: |
+          node mobile/scripts/release-manifest.mjs android release mobile/build/app/outputs/release-manifest.json \
+            mobile/build/app/outputs/bundle/release/app-release.aab mobile/build/app/outputs/flutter-apk/app-release.apk
       - name: Upload release artifacts
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
         with:
-          name: InvexaRetail-Android-${{ env.BUILD_NAME }}
+          name: InvexaRetail-Android-${{ env.BUILD_NAME }}${{ env.STAGING_ARTIFACT_SUFFIX }}
           path: |
             mobile/build/app/outputs/bundle/release/app-release.aab
             mobile/build/app/outputs/flutter-apk/app-release.apk
+            mobile/build/app/outputs/release-manifest.json
           if-no-files-found: error
           retention-days: 30

@@ -64,7 +64,7 @@ A formula that reads book / variance / reserved / quarantine / value is hidden f
 The **Simple / Advanced** switch at the top of the Control Plane applies to every screen and is remembered on
 your computer. **Simple** shows only plain choices (names, drop-downs, ticks) and a one-line summary of what
 each entry does. **Advanced** also shows the technical bits: keys, raw column/scope lists, the rule's stored
-condition, workflow version, the sample sync test and "Go back to version 1".
+condition, workflow version, and "Go back to version 1".
 
 Every Studio list (Extra fields, Rules, Reports, Automations, Mobile app, and Approvals in the left menu) works
 the same way as Import columns: edit in place, **Add**, the bin icon to remove, then **Save changes** (or
@@ -72,14 +72,36 @@ the same way as Import columns: edit in place, **Add**, the bin icon to remove, 
 
 | Screen | What you set | Used by the app today? |
 |---|---|---|
-| Extra fields | Field name, what it is for (item, transfer, ...), kind of value, must be filled | Not yet - stored and published only |
-| Rules | When *this* is more/less than *that* (several conditions = all must be true), then *do this*. **Try your rules** checks a made-up case. | Not yet - only the Try box runs them |
-| Reports | Name, what it is about, which columns | Not yet |
-| Automations | When something happens / on a schedule, then do something | Not yet |
-| Mobile app | Per role: screens, what is kept offline, how long it may stay offline | Not yet - the phone app shows its standard screens |
-| Approvals | For transfers / adjustments / ...: approve automatically up to Rs X, above that a branch manager or admin. **Try an amount** checks it. | Not yet - live approvals use the main app's approval rules |
+| Extra fields | Field name, record type, value type and whether it must be filled | Published item fields appear in Item Stock Detail. Fields the creator can see and edit also appear in Add item, where required fields must have a value. |
+| Rules | Conditions and actions. **Try your rules** previews an example. | Published rules can block or require approval for supported stock adjustments and transfer confirmations, or create expiry tasks. |
+| Reports | Dataset, columns, calculated columns, exact filters, grouping and schedules | Run a published report on demand in the Reports workspace. Company administrators can also open and export the latest scheduled result. |
+| Automations | When something happens / on a schedule, then do something | Published, enabled rules can send an in-app notification to company admins. They can also create an Exception Inbox task when task delivery is enabled. |
+| Mobile app | Per role: screens, offline scope, and offline window | Native apps consume published policies. In the Mobile page, choose a role and select **Check published policy** to view its active settings. |
+| Approvals | For supported operations, send amounts above a threshold to a branch manager or administrator. **Try an amount** previews the policy. | Published workflows apply at the approval gate. A stricter company approval rule can still require review. |
 
-Each of these screens shows a yellow note while the app does not act on it yet, so nobody expects an effect.
+Pending approvals keep the workflow version under which they were created.
+Reviewers can still decide those requests after publication or rollback.
+When an operation is submitted again, the server evaluates the current
+policy. If the current version requires approval, the operation needs a
+decision for that version. Repeating the same command within that version
+reuses its request. Previous decisions remain in approval history.
+
+
+For purchase receiving, pick **A purchase receipt is recorded**, choose a notification or task, enable it, then save and publish. Each successful partial or final receipt can trigger the rule once. Retrying a receipt and rejecting a receipt do not trigger another run. Studio shows the configuration version used for each run.
+
+When an admin adds an item, the form loads the current published item fields. If another version goes live while the form is open, reload the item fields before saving. The code and name stay in the form. Recheck the company fields after reloading.
+
+Use exact match filters to limit a report. Text filters use the spelling and case shown in the report. Choose **Group results by** to show the number of matching records in each group. The workspace displays and exports up to 500 matching rows or groups. With PostgreSQL connected, the API filters and groups stock, count, transfer, sales and purchase order records at the selected location before limiting results.
+
+Stock availability uses on-hand stock less reservations. Quarantined stock stays in its own column. Transfer reports only show location names that the viewer can access.
+
+Add **Lot** and **Value** to see stock value by lot. Value is on-hand quantity multiplied by the first positive cost available, using landed unit cost before purchase rate. Values are rounded to two decimal places. A lot without a valid recorded unit cost has a blank value. An empty lot with a recorded cost shows zero. The database-free demo leaves value blank.
+
+Use **Add calculated column** to give a result its own name and enter a formula such as `ROUND(value / physical, 2)` for unit cost. Formulas use the dataset's numeric fields and run for each displayed record. An unavailable input or division by zero leaves that cell blank. Filters and grouping use the dataset's fields. Calculated columns appear in detail tables and their CSV exports.
+
+To schedule a report, choose a cadence and one company location, save, then publish. The worker uses the company timezone and can catch up later on the scheduled day. It sends a notification to active company administrators when the snapshot is ready. In **Reports**, select the report and scheduled location, then choose **Latest scheduled run** to view or export the result. Studio shows recent run status and failures. Republishing cancels pending runs from the prior version and switches the workspace to results from the new version. Older run records stay in the database.
+
+Studio validates report settings on save and on publish. If a draft includes an older report with an unsupported column or filter, correct that report before publishing the draft.
 
 ## 5. Going live and undoing
 

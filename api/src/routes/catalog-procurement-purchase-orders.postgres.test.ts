@@ -11,7 +11,12 @@ import { randomUUID } from 'node:crypto';
 import { prisma } from '../lib/db.js';
 import { generateJWT } from '../lib/otp-auth.js';
 import { createEnhancedUser } from '../lib/enterprise-repository.js';
+import { drainStudioAutomationRuns } from '../lib/saas/studio-automation-worker.js';
+import { STAGING_BIN_ID } from '../lib/bin-stock.js';
 import catalogProcurementRouter from './catalog-procurement.js';
+import itemsRouter from './items.js';
+import operationsExtensionRouter from './operations-extension.js';
+import reportsRouter from './reports.js';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? test : test.skip;
@@ -21,9 +26,11 @@ type Api = (method: string, path: string, token: string, body?: unknown) => Prom
 async function withServer(run: (call: Api) => Promise<void>): Promise<void> {
   const app = express();
   app.use(express.json());
+  app.use('/api/v1', itemsRouter, reportsRouter);
   // catalogProcurementRouter applies its own extractToken/requireAuth
   // internally - no external auth middleware needed.
   app.use('/api/v1', catalogProcurementRouter);
+  app.use('/api/v1', operationsExtensionRouter);
   const server = app.listen(0);
   const address = server.address();
   if (!address || typeof address === 'string') {
@@ -84,6 +91,11 @@ integration('GET /purchase-orders only ever returns the caller\'s own company\'s
     const idsA = listA.body.purchaseOrders.map((po: { id: string }) => po.id);
     assert.ok(idsA.includes(poA.id), 'company A must see its own purchase order');
     assert.ok(!idsA.includes(poB.id), 'company A must not see company B\'s purchase order');
+    const locationList = await call('GET', `/purchase-orders?locationId=${a.locationId}`, a.token);
+    assert.equal(locationList.status, 200, JSON.stringify(locationList.body));
+    assert.deepEqual(locationList.body.purchaseOrders.map((po: { id: string }) => po.id), [poA.id]);
+    const foreignLocation = await call('GET', `/purchase-orders?locationId=${b.locationId}`, a.token);
+    assert.equal(foreignLocation.status, 404, JSON.stringify(foreignLocation.body));
   });
 });
 
@@ -139,9 +151,13 @@ integration('POST /purchase-orders/:id/receive: another company\'s purchase orde
 // canonical posting service *inside the receipt transaction*. Before, the
 // StockMovement journal row was written after commit and its failure was
 // swallowed, so the journal could silently disagree with the ledger.
-integration('POST /purchase-orders/:id/receive posts a journal row atomically with the ledger, once per requestId', async () => {
+integration('a partial PO receipt journals sellable stock once and quarantines QC failures', async () => {
   const a = await makeFixture();
+  const bin = await prisma.bin.create({ data: { locationId: a.locationId, code: 'PO-PUTAWAY' } });
   const item = await prisma.item.create({ data: { code: `CANON-${randomUUID().slice(0, 8)}`, name: 'Canonical Rice', companyId: a.companyId } });
+  await prisma.qcChecklistTemplate.create({
+    data: { label: 'Receiving', checks: [{ key: 'packaging', label: 'Packaging intact' }], createdById: a.userId },
+  });
   const po = await prisma.purchaseOrder.create({
     data: { number: `PO-${randomUUID().slice(0, 8)}`, supplierId: a.supplierId, locationId: a.locationId, createdById: a.userId, companyId: a.companyId, status: 'APPROVED',
       lines: { create: [{ itemId: item.id, quantity: 20, unitCost: 5 }] } },
@@ -150,23 +166,132 @@ integration('POST /purchase-orders/:id/receive posts a journal row atomically wi
   const requestId = randomUUID();
   await withServer(async (call) => {
     const body = { requestId, lines: [{ lineId: po.lines[0].id, receivedQty: 8, damagedQty: 2, excessQty: 0, lotNo: 'CANON-LOT' }] };
-    const first = await call('POST', `/purchase-orders/${po.id}/receive`, a.token, body);
+    const path = `/purchase-orders/${po.id}/receive`;
+    const missingQc = await call('POST', path, a.token, body);
+    assert.equal(missingQc.status, 400, JSON.stringify(missingQc.body));
+    assert.equal(missingQc.body.code, 'QC_REQUIRED');
+    assert.equal(await prisma.stockLedger.count({ where: { companyId: a.companyId, itemId: item.id } }), 0);
+    const passed = { ...body, qcInspections: [{ itemId: item.id, lineId: po.lines[0].id, results: { packaging: 'PASS' } }] };
+    const first = await call('POST', path, a.token, passed);
     assert.equal(first.status, 200, JSON.stringify(first.body));
     assert.equal(first.body.duplicate, false);
-    const retry = await call('POST', `/purchase-orders/${po.id}/receive`, a.token, body);
+    assert.equal(first.body.purchaseOrder.status, 'PARTIALLY_RECEIVED');
+    const retry = await call('POST', path, a.token, passed);
     assert.equal(retry.body.duplicate, true);
+    const failed = await call('POST', path, a.token, {
+      requestId: randomUUID(),
+      lines: [{ lineId: po.lines[0].id, receivedQty: 4, damagedQty: 0, excessQty: 0, lotNo: 'QC-FAILED' }],
+      qcInspections: [{ itemId: item.id, lineId: po.lines[0].id, results: { packaging: 'FAIL' } }],
+    });
+    assert.equal(failed.status, 200, JSON.stringify(failed.body));
+
+    const tasks = await prisma.putawayTask.findMany({ where: { sourceDocument: po.id, locationId: a.locationId }, include: { lot: true } });
+    assert.equal(tasks.length, 1, 'only accepted stock gets a putaway task, even after receipt replay');
+    const [task] = tasks;
+    assert.equal(task.lot?.lotNo, 'CANON-LOT');
+    assert.equal(task.suggestedBinId, bin.id);
+    assert.equal(Number(task.quantity), 8);
+    const binScope = { companyId: a.companyId, itemId: item.id, locationId: a.locationId, lotId: task.lotId! };
+    assert.equal(Number((await prisma.binStock.findFirstOrThrow({ where: { ...binScope, binId: STAGING_BIN_ID } })).onHand), 8);
+    const confirmed = await call('POST', `/putaway-tasks/${task.id}/confirm`, a.token, { scannedBinCode: bin.code, requireScan: true });
+    assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+    assert.equal(await prisma.auditLog.count({ where: { entityId: task.id, action: 'PUTAWAY_CONFIRMED' } }), 1);
+    assert.equal(Number((await prisma.binStock.findFirstOrThrow({ where: { ...binScope, binId: bin.id } })).onHand), 8);
+    assert.equal(Number((await prisma.binStock.findFirstOrThrow({ where: { ...binScope, binId: STAGING_BIN_ID } })).onHand), 0);
+
+    const detail = await call('GET', `/items/${item.id}/stock-detail`, a.token);
+    assert.equal(detail.status, 200, JSON.stringify(detail.body));
+    assert.deepEqual(detail.body.branches.map(({ locationId, onHand, available, quarantine }: {
+      locationId: string; onHand: number; available: number; quarantine: number;
+    }) => ({ locationId, onHand, available, quarantine })), [
+      { locationId: a.locationId, onHand: 8, available: 8, quarantine: 6 },
+    ]);
+    assert.deepEqual(detail.body.movements.map(({ movementType, qtyDelta, sourceDocument }: {
+      movementType: string; qtyDelta: number; sourceDocument: string;
+    }) => ({ movementType, qtyDelta, sourceDocument })), [
+      { movementType: 'PURCHASE_RECEIPT', qtyDelta: 8, sourceDocument: po.number },
+    ]);
+    assert.equal(detail.body.reconciliation.length, 2);
+    assert.ok(detail.body.reconciliation.every(({ explained, delta }: { explained: boolean; delta: number }) => explained && delta === 0));
+
+    const report = await call('GET', `/reports/inventory-health?locationId=${a.locationId}`, a.token);
+    assert.equal(report.status, 200, JSON.stringify(report.body));
+    assert.equal(report.body.items.find((row: { itemId: string }) => row.itemId === item.id)?.onHand, 8);
   });
-  const ledger = await prisma.stockLedger.findMany({ where: { itemId: item.id, locationId: a.locationId } });
-  assert.equal(ledger.length, 1);
-  assert.equal(Number(ledger[0].onHand), 8, 'sellable quantity only');
-  assert.equal(Number(ledger[0].quarantine), 2, 'damaged quantity is quarantined, not sellable');
-  assert.equal(ledger[0].companyId, a.companyId);
-  const movements = await prisma.stockMovement.findMany({ where: { itemId: item.id, locationId: a.locationId } });
+  const stockScope = { companyId: a.companyId, itemId: item.id, locationId: a.locationId };
+  const ledger = await prisma.stockLedger.findMany({ where: stockScope, include: { lot: true }, orderBy: { lot: { lotNo: 'asc' } } });
+  assert.deepEqual(ledger.map((row) => [row.lot.lotNo, Number(row.onHand), Number(row.quarantine)]), [
+    ['CANON-LOT', 8, 2], ['QC-FAILED', 0, 4],
+  ]);
+  const movements = await prisma.stockMovement.findMany({ where: stockScope });
   assert.equal(movements.length, 1, 'exactly one journal row despite the retried request');
   assert.equal(Number(movements[0].qtyDelta), 8);
   assert.equal(Number(movements[0].afterBalance), 8);
   assert.equal(movements[0].companyId, a.companyId);
+  assert.equal(await prisma.auditLog.count({ where: { entityId: movements[0].id, action: 'STOCK_MOVEMENT_POSTED' } }), 1);
   assert.equal(movements.reduce((sum, m) => sum + Number(m.qtyDelta), 0), Number(ledger[0].onHand), 'journal sum equals the projection');
+});
+
+integration('published Studio purchase-receipt automation runs once per committed receipt and stays in its company', async () => {
+  const company = await makeFixture();
+  const other = await makeFixture();
+  const item = await prisma.item.create({ data: { code: randomUUID(), name: 'Receipt stock', companyId: company.companyId } });
+  const order = await prisma.purchaseOrder.create({
+    data: {
+      number: `PO-${randomUUID().slice(0, 8)}`, supplierId: company.supplierId, locationId: company.locationId,
+      createdById: company.userId, companyId: company.companyId, status: 'APPROVED',
+      lines: { create: [{ itemId: item.id, quantity: 20, unitCost: 5 }] },
+    },
+    include: { lines: true },
+  });
+  const configuration = {
+    companyId: company.companyId, version: 2, versionId: randomUUID(),
+    payload: { automations: [{
+      key: 'received', name: 'Receipt recorded', enforce: true, trigger: 'event',
+      expression: 'purchase-order.received', actionKey: 'SEND_NOTIFICATION',
+    }] },
+  };
+  await prisma.controlPlaneConfig.create({ data: { ...configuration, kind: 'draft', status: 'draft' } });
+  const automationRuns = () => prisma.studioAutomationRun.findMany({ where: { companyId: company.companyId } });
+  const path = `/purchase-orders/${order.id}/receive`;
+  const makeBody = () => ({ requestId: randomUUID(), lines: [{ lineId: order.lines[0].id, receivedQty: 4, lotNo: 'RECEIPT-LOT' }] });
+  await withServer(async (call) => {
+    const first = await call('POST', path, company.token, makeBody());
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    assert.equal((await automationRuns()).length, 0, 'a draft cannot schedule a run');
+    await prisma.controlPlaneConfig.create({ data: { ...configuration, kind: 'published', status: 'published' } });
+
+    const rolledBack = makeBody();
+    await prisma.lot.update({
+      where: { itemId_lotNo: { itemId: item.id, lotNo: 'RECEIPT-LOT' } },
+      data: { expiryDate: new Date('2028-01-01') },
+    });
+    const failure = await call('POST', path, company.token, { ...rolledBack,
+      lines: rolledBack.lines.map((line) => ({ ...line, expiryDate: '2029-01-01' })) });
+    assert.equal(failure.status, 400);
+    assert.equal((await automationRuns()).length, 0, 'a rejected receipt cannot schedule a run');
+
+    for (let index = 0; index < 2; index += 1) {
+      const body = makeBody();
+      const received = await call('POST', path, company.token, body);
+      assert.equal(received.status, 200, JSON.stringify(received.body));
+      assert.equal(received.body.duplicate, false);
+      const retry = await call('POST', path, company.token, body);
+      assert.equal(retry.status, 200);
+      assert.equal(retry.body.duplicate, true);
+      const foreign = await call('POST', path, other.token, body);
+      assert.equal(foreign.status, 404, 'a known request ID cannot expose another company’s receipt');
+      const receipt = await prisma.purchaseReceipt.findUniqueOrThrow({ where: { requestId: body.requestId } });
+      const runs = await automationRuns();
+      assert.equal(runs.length, index + 1);
+      assert.ok(runs.some((run) => run.occurrence === `purchase-order.received:${receipt.id}` && run.versionId === configuration.versionId));
+    }
+  });
+  await drainStudioAutomationRuns(new Date());
+  const allRuns = await automationRuns();
+  assert.ok(allRuns.every((run) => run.status === 'DELIVERED'));
+  assert.equal(await prisma.userNotification.count({ where: { userId: company.userId, title: 'Receipt recorded' } }), 2);
+  assert.equal(await prisma.userNotification.count({ where: { userId: other.userId, title: 'Receipt recorded' } }), 0);
 });
 
 integration('a failing receipt leaves neither a journal row nor a ledger change (atomic)', async () => {

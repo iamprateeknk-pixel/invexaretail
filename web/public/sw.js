@@ -45,9 +45,14 @@ self.addEventListener('fetch', event => {
   // Network-first navigation with public shell fallback.
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request, { cache: 'no-store' })
-        .catch(() => caches.match('/index.html')
-          .then(response => response || Response.error()))
+      fetch(request, { cache: 'no-store' }).then(async response => {
+        const isShell = !url.search && (url.pathname === '/' || url.pathname === '/index.html');
+        if (isShell && response.ok && !response.redirected && response.headers.get('Content-Type')?.includes('text/html')) {
+          const copy = response.clone();
+          await caches.open(CACHE_NAME).then(cache => cache.put('/index.html', copy)).catch(() => {});
+        }
+        return response;
+      }, () => caches.match('/index.html').then(response => response || Response.error()))
     );
     return;
   }

@@ -354,10 +354,11 @@ test('Workspace.jsx defers section pages to workspace page modules', () => {
   assert.equal(workspace.includes('Manual lot stock update'), false);
   assert.equal(workspace.includes('Transfer queue'), false);
   assert.equal(workspace.includes('Report workspace'), false);
-  assert.match(dashboard, /Today.s operations, ready for action/);
+  assert.match(dashboard, /Needs your attention/);
   assert.match(stockUpdate, /Manual lot stock update/);
   assert.match(inventory, /Stock by item/);
-  assert.match(inventory, /stockActionIsAvailable/);
+  assert.match(inventory, /StockOverviewActions/);
+  assert.match(inventory, /StockItemsTable/);
   assert.match(inventory, /Studio v/);
   assert.match(transfers, /Transfer queue/);
   assert.match(jobs, /Create job \/ project/);

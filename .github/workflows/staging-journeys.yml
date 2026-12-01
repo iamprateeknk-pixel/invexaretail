@@ -1,0 +1,176 @@
+name: Verify hosted staging journeys
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Staging verification to run
+        type: choice
+        default: journeys
+        options: [journeys, reconnect]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: invexa-hosted-staging-journeys
+  cancel-in-progress: false
+
+jobs:
+  staging:
+    if: inputs.suite == 'journeys'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: staging
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Install locked dependencies and Chromium
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Run real API and browser journeys for this commit
+        env:
+          E2E_API_URL: ${{ vars.E2E_API_URL }}
+          E2E_WEB_URL: ${{ vars.E2E_WEB_URL }}
+          E2E_EMAIL: ${{ secrets.E2E_EMAIL }}
+          E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+          E2E_PICKER_EMAIL: ${{ secrets.E2E_PICKER_EMAIL }}
+          E2E_PICKER_PASSWORD: ${{ secrets.E2E_PICKER_PASSWORD }}
+          E2E_SECOND_PICKER_EMAIL: ${{ secrets.E2E_SECOND_PICKER_EMAIL }}
+          E2E_SECOND_PICKER_PASSWORD: ${{ secrets.E2E_SECOND_PICKER_PASSWORD }}
+          E2E_TRANSFER_SOURCE: ${{ vars.E2E_TRANSFER_SOURCE }}
+          E2E_TRANSFER_DESTINATION: ${{ vars.E2E_TRANSFER_DESTINATION }}
+          E2E_COUNT_LOCATION: ${{ vars.E2E_COUNT_LOCATION }}
+          E2E_ORDER_LOCATION: ${{ vars.E2E_ORDER_LOCATION }}
+          E2E_MARKETPLACE_CONNECTOR_ID: ${{ vars.E2E_MARKETPLACE_CONNECTOR_ID }}
+          E2E_MARKETPLACE_SKU: ${{ vars.E2E_MARKETPLACE_SKU }}
+          E2E_MARKETPLACE_SECRET: ${{ secrets.E2E_MARKETPLACE_SECRET }}
+          E2E_IMPORT_LOCATION: ${{ vars.E2E_IMPORT_LOCATION }}
+          E2E_PURCHASE_LOCATION: ${{ vars.E2E_PURCHASE_LOCATION }}
+          E2E_PURCHASE_ITEM: ${{ vars.E2E_PURCHASE_ITEM }}
+          E2E_PURCHASE_SUPPLIER: ${{ vars.E2E_PURCHASE_SUPPLIER }}
+          E2E_SHARED_SKU: ${{ vars.E2E_SHARED_SKU }}
+          E2E_SECOND_COMPANY_EMAIL: ${{ secrets.E2E_SECOND_COMPANY_EMAIL }}
+          E2E_SECOND_COMPANY_PASSWORD: ${{ secrets.E2E_SECOND_COMPANY_PASSWORD }}
+          E2E_STUDIO_COMPANY_ID: ${{ vars.E2E_STUDIO_COMPANY_ID }}
+          E2E_CONTROL_EMAIL: ${{ secrets.E2E_CONTROL_EMAIL }}
+          E2E_CONTROL_PASSWORD: ${{ secrets.E2E_CONTROL_PASSWORD }}
+          E2E_ENFORCE_STARTUP_BUDGET: ${{ vars.E2E_ENFORCE_STARTUP_BUDGET }}
+          INVEXA_STAGING_SUMMARY_ONLY: 'true'
+        run: |
+          set -euo pipefail
+          export E2E_EXPECTED_RELEASE="${GITHUB_SHA:0:12}"
+          node --input-type=module <<'JS'
+          import { verifyStagingReadiness, verifyStagingTarget } from './e2e/staging-preflight.js';
+          for (const name of ['E2E_API_URL', 'E2E_WEB_URL']) {
+            const value = URL.parse(process.env[name]);
+            if (!value || value.protocol !== 'https:' || value.username || value.password ||
+                value.pathname !== '/' || value.search || value.hash) throw new Error(name + ' must be an HTTPS origin.');
+          }
+          for (const name of ['E2E_EMAIL', 'E2E_PASSWORD', 'E2E_PICKER_EMAIL', 'E2E_PICKER_PASSWORD',
+            'E2E_SECOND_PICKER_EMAIL', 'E2E_SECOND_PICKER_PASSWORD', 'E2E_TRANSFER_SOURCE',
+            'E2E_TRANSFER_DESTINATION', 'E2E_COUNT_LOCATION', 'E2E_ORDER_LOCATION', 'E2E_IMPORT_LOCATION',
+            'E2E_MARKETPLACE_CONNECTOR_ID', 'E2E_MARKETPLACE_SKU', 'E2E_MARKETPLACE_SECRET',
+            'E2E_PURCHASE_LOCATION', 'E2E_PURCHASE_ITEM', 'E2E_PURCHASE_SUPPLIER',
+            'E2E_SHARED_SKU', 'E2E_SECOND_COMPANY_EMAIL', 'E2E_SECOND_COMPANY_PASSWORD',
+            'E2E_STUDIO_COMPANY_ID', 'E2E_CONTROL_EMAIL', 'E2E_CONTROL_PASSWORD']) {
+            if (!process.env[name]?.trim()) throw new Error('Configure ' + name + ' in the staging environment.');
+          }
+          for (const origin of new Set([process.env.E2E_API_URL, process.env.E2E_WEB_URL])) {
+            await verifyStagingTarget(origin, process.env.E2E_EXPECTED_RELEASE);
+          }
+          await verifyStagingReadiness(process.env.E2E_API_URL, process.env.E2E_EXPECTED_RELEASE);
+          JS
+          export STAGING_RUN_EXIT=0
+          node node_modules/@playwright/test/cli.js test --config playwright.staging.config.js --reporter=json \
+            > "$RUNNER_TEMP/staging-results.json" 2> "$RUNNER_TEMP/staging-errors.log" || STAGING_RUN_EXIT=$?
+          node --input-type=module <<'JS'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          import { join } from 'node:path';
+          let report;
+          try { report = JSON.parse(readFileSync(join(process.env.RUNNER_TEMP, 'staging-results.json'), 'utf8')); } catch {}
+          const stats = report?.stats;
+          const annotations = (suites) => suites.flatMap((suite) => [
+            ...(suite.specs ?? []).flatMap((spec) => spec.tests.flatMap((test) => test.annotations ?? [])),
+            ...annotations(suite.suites ?? []),
+          ]);
+          const startup = Number(annotations(report?.suites ?? [])
+            .find((annotation) => annotation.type === 'authenticated-startup-ms')?.description);
+          const summary = {
+            release: process.env.GITHUB_SHA,
+            passed: stats?.expected ?? 0,
+            failed: stats?.unexpected ?? 0,
+            skipped: stats?.skipped ?? 0,
+            flaky: stats?.flaky ?? 0,
+            durationMs: stats?.duration ?? null,
+            authenticatedStartupMs: Number.isSafeInteger(startup) && startup > 0 ? startup : null,
+            startupBudgetEnforced: process.env.E2E_ENFORCE_STARTUP_BUDGET === 'true',
+            exitCode: Number(process.env.STAGING_RUN_EXIT),
+          };
+          writeFileSync(join(process.env.RUNNER_TEMP, 'staging-summary.json'), JSON.stringify(summary, null, 2) + '\n');
+          console.log(summary);
+          if (summary.exitCode !== 0 || !summary.passed || summary.failed || summary.skipped || summary.flaky
+            || summary.authenticatedStartupMs === null) {
+            console.error('Staging journeys did not pass in full. Inspect the staging configuration or reproduce locally with dedicated test accounts.');
+            process.exitCode = 1;
+          }
+          JS
+      - name: Upload the credential-free staging summary
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: staging-journeys-${{ github.sha }}
+          path: ${{ runner.temp }}/staging-summary.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  reconnect:
+    if: inputs.suite == 'reconnect'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: staging
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Verify live event delivery and durable replay
+        env:
+          API_URL: ${{ vars.E2E_API_URL }}
+          LOAD_EMAIL: ${{ secrets.E2E_EMAIL }}
+          LOAD_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+          LOAD_SECOND_EMAIL: ${{ secrets.E2E_PICKER_EMAIL }}
+          LOAD_SECOND_PASSWORD: ${{ secrets.E2E_PICKER_PASSWORD }}
+        run: |
+          set -euo pipefail
+          export E2E_EXPECTED_RELEASE="${GITHUB_SHA:0:12}"
+          node --input-type=module <<'JS'
+          import { verifyStagingReadiness, verifyStagingTarget } from './web/e2e/staging-preflight.js';
+          const { API_URL, E2E_EXPECTED_RELEASE } = process.env;
+          if (URL.parse(API_URL)?.protocol !== 'https:') throw new Error('Configure E2E_API_URL as a staging HTTPS origin.');
+          for (const name of ['LOAD_EMAIL', 'LOAD_PASSWORD', 'LOAD_SECOND_EMAIL', 'LOAD_SECOND_PASSWORD']) {
+            if (!process.env[name]?.trim()) throw new Error('Both staging test accounts must be configured.');
+          }
+          await verifyStagingTarget(API_URL, E2E_EXPECTED_RELEASE);
+          await verifyStagingReadiness(API_URL, E2E_EXPECTED_RELEASE);
+          JS
+          node api/scripts/sse-reconnect-harness.mjs --subscribers 10 --pollers 5 --duration 60 \
+            --require-heartbeats --out "$RUNNER_TEMP/staging-reconnect.json"
+      - name: Upload the reconnect summary
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: staging-reconnect-${{ github.sha }}
+          path: ${{ runner.temp }}/staging-reconnect.json
+          if-no-files-found: ignore
+          retention-days: 30

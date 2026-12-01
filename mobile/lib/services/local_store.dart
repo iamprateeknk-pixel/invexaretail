@@ -38,6 +38,7 @@ class PersistedSession {
 /// [adoptLegacyQueues] gives them to the user of the *restored* session only
 /// (the session that was active when they were queued), once.
 abstract class LocalStore {
+  Future<QueueReplayLease?> acquireQueueReplayLease();
   Future<void> saveSession(PersistedSession session);
   Future<PersistedSession?> loadSession();
   Future<void> clearSession();
@@ -45,6 +46,9 @@ abstract class LocalStore {
   Future<void> saveQueuedCounts(List<QueuedCount> items, String companyId, String userId);
   Future<List<QueuedAction>> loadQueuedActions(String companyId, String userId);
   Future<void> saveQueuedActions(List<QueuedAction> items, String companyId, String userId);
+  Future<void> appendQueuedOperation(QueuedOperation item, String companyId, String userId);
+  Future<void> updateQueuedOperation(QueuedOperation item, String companyId, String userId);
+  Future<void> removeQueuedOperation(String localId, {required bool isCount, required String companyId, required String userId});
 
   /// Stamps identity-less (pre-binding) queued work with [companyId]/[userId] and removes
   /// the legacy copies. Call only with the identity of a restored, persisted session.
@@ -56,6 +60,15 @@ abstract class LocalStore {
   Future<void> putReadModel(String scope, String path, String body);
   Future<CachedRead?> getReadModel(String scope, String path);
   Future<void> clearReadModel(String scope);
+  Future<String?> loadMobilePolicy(String scope);
+  Future<void> saveMobilePolicy(String scope, String? policy);
+}
+
+class QueueReplayLease {
+  const QueueReplayLease({required this.renew, required this.release});
+
+  final Future<bool> Function() renew;
+  final Future<void> Function() release;
 }
 
 /// A cached read-only response and when it was fetched.
@@ -66,7 +79,33 @@ class CachedRead {
 }
 
 class MemoryStore implements LocalStore {
+  Object? _replayOwner;
+
+  @override
+  Future<QueueReplayLease?> acquireQueueReplayLease() async {
+    if (_replayOwner != null) return null;
+    final owner = _replayOwner = Object();
+    return QueueReplayLease(
+      renew: () async => identical(_replayOwner, owner),
+      release: () async {
+        if (identical(_replayOwner, owner)) _replayOwner = null;
+      },
+    );
+  }
   final Map<String, CachedRead> readModel = {};
+  final Map<String, String> _mobilePolicies = {};
+
+  @override
+  Future<String?> loadMobilePolicy(String scope) async => _mobilePolicies[scope];
+
+  @override
+  Future<void> saveMobilePolicy(String scope, String? policy) async {
+    if (policy == null) {
+      _mobilePolicies.remove(scope);
+    } else {
+      _mobilePolicies[scope] = policy;
+    }
+  }
 
   @override
   Future<void> putReadModel(String scope, String path, String body) async {
@@ -120,6 +159,38 @@ class MemoryStore implements LocalStore {
   @override
   Future<void> saveQueuedActions(List<QueuedAction> items, String companyId, String userId) async {
     actionsByIdentity[_key(companyId, userId)] = items.map((item) => QueuedAction.fromJson(item.toJson())).toList();
+  }
+
+  @override
+  Future<void> appendQueuedOperation(QueuedOperation item, String companyId, String userId) async {
+    final key = _key(companyId, userId);
+    switch (item) {
+      case QueuedCount():
+        (countsByIdentity[key] ??= []).add(QueuedCount.fromJson(item.toJson()));
+      case QueuedAction():
+        (actionsByIdentity[key] ??= []).add(QueuedAction.fromJson(item.toJson()));
+    }
+  }
+
+  @override
+  Future<void> updateQueuedOperation(QueuedOperation item, String companyId, String userId) async {
+    switch (item) {
+      case QueuedCount():
+        final queue = countsByIdentity[_key(companyId, userId)];
+        final index = queue?.indexWhere((row) => row.localId == item.localId) ?? -1;
+        if (index >= 0) queue![index] = QueuedCount.fromJson(item.toJson());
+      case QueuedAction():
+        final queue = actionsByIdentity[_key(companyId, userId)];
+        final index = queue?.indexWhere((row) => row.localId == item.localId) ?? -1;
+        if (index >= 0) queue![index] = QueuedAction.fromJson(item.toJson());
+    }
+  }
+
+  @override
+  Future<void> removeQueuedOperation(String localId, {required bool isCount, required String companyId, required String userId}) async {
+    final key = _key(companyId, userId);
+    final queue = isCount ? countsByIdentity[key] : actionsByIdentity[key];
+    queue?.removeWhere((item) => item.localId == localId);
   }
 
   @override

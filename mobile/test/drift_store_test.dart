@@ -41,6 +41,80 @@ File _tempFile(String name) {
 }
 
 void main() {
+  test('separate SQLite connections exclude concurrent replay and recover an abandoned lease', () async {
+    final file = _tempFile('queue-lease');
+    final first = DriftStore.native(NativeDatabase.file(file));
+    final second = DriftStore.native(NativeDatabase.file(file));
+    addTearDown(first.close);
+    addTearDown(second.close);
+    final original = (await first.acquireQueueReplayLease())!;
+    expect(await second.acquireQueueReplayLease(), isNull);
+    expect(await original.renew(), isTrue);
+
+    final raw = sqlite.sqlite3.open(file.path);
+    try {
+      raw.execute("UPDATE device_meta SET value = json_set(value, '\$.until', 0) WHERE key = 'queue_replay_lease'");
+    } finally {
+      raw.close();
+    }
+    final successor = (await second.acquireQueueReplayLease())!;
+    expect(await original.renew(), isFalse);
+    await original.release();
+    expect(await first.acquireQueueReplayLease(), isNull);
+    await successor.release();
+    final next = (await first.acquireQueueReplayLease())!;
+    await next.release();
+  });
+
+  test('encrypts an existing offline store and retains its queue and snapshot', () {
+    final file = _tempFile('encrypt-upgrade');
+    final key = List.filled(64, 'a').join();
+    final old = NativeDatabase.file(file);
+    old.replaceCounts('c1', [jsonEncode(_count('queued-before-upgrade').toJson())]);
+    old.putReadModel('c1:u1', '/stock', 'private-stock-snapshot');
+    old.close();
+
+    final upgraded = NativeDatabase.encryptedFile(file, key);
+    expect(upgraded.loadCounts('c1').single, contains('queued-before-upgrade'));
+    expect(upgraded.getReadModel('c1:u1', '/stock')?.body, 'private-stock-snapshot');
+    upgraded.close();
+
+    final bytes = utf8.decode(file.readAsBytesSync(), allowMalformed: true);
+    expect(bytes, isNot(startsWith('SQLite format 3')));
+    expect(bytes, isNot(contains('private-stock-snapshot')));
+    final unkeyed = sqlite.sqlite3.open(file.path);
+    try {
+      expect(() => unkeyed.select('SELECT name FROM sqlite_master'), throwsA(isA<sqlite.SqliteException>()));
+    } finally {
+      unkeyed.close();
+    }
+    expect(() => NativeDatabase.encryptedFile(file, List.filled(64, 'b').join()), throwsA(isA<sqlite.SqliteException>()));
+    final reopened = NativeDatabase.encryptedFile(file, key);
+    expect(reopened.loadCounts('c1').single, contains('queued-before-upgrade'));
+    reopened.close();
+  });
+
+  test('imports a legacy JSON queue directly into an encrypted store', () {
+    final file = _tempFile('encrypt-legacy');
+    final key = List.filled(64, 'a').join();
+    final payload = jsonEncode(_count('legacy-queued').toJson());
+    file.writeAsStringSync(jsonEncode({
+      'tables': {
+        'queued_counts': [
+          {'company_id': 'c1', 'payload_json': payload},
+        ],
+      },
+    }));
+
+    final upgraded = NativeDatabase.encryptedFile(file, key);
+    expect(upgraded.loadCounts('c1'), [payload]);
+    upgraded.close();
+    expect(File('${file.path}.legacy-upgrade').existsSync(), isFalse);
+    final reopened = NativeDatabase.encryptedFile(file, key);
+    expect(reopened.loadCounts('c1'), [payload]);
+    reopened.close();
+  });
+
   test('DriftStore namespaces queued counts by companyId', () async {
     final store = DriftStore.inMemory();
     await store.saveQueuedCounts([_count('g-1')], 'default-company', 'u1');
@@ -120,12 +194,47 @@ void main() {
     expect(utf8.decode(bytes, allowMalformed: true).contains('LEAKED'), isFalse, reason: 'legacy plaintext tokens must not survive');
   });
 
-  test('a corrupt legacy file opens as an empty database instead of crashing the app', () async {
+  test('a corrupt legacy file is refused without replacing the source bytes', () {
     final file = _tempFile('corrupt');
     file.writeAsStringSync('{ not json at all');
-    final store = DriftStore.native(NativeDatabase.file(file));
-    expect(await store.loadQueuedCounts('c1', 'u1'), isEmpty);
-    store.close();
+    expect(() => NativeDatabase.file(file), throwsFormatException);
+    expect(file.readAsStringSync(), '{ not json at all');
+  });
+
+  test('a failed legacy queue import preserves all original rows for retry', () {
+    final file = _tempFile('failed-import');
+    final source = jsonEncode({
+      'schema': 'drift_native_v1',
+      'tables': {
+        'queued_counts': [
+          {'company_id': 'c1', 'payload_json': jsonEncode(_count('first').toJson())},
+        ],
+        'queued_actions': [
+          {'payload_json': 'invalid payload'},
+        ],
+      },
+    });
+    file.writeAsStringSync(source);
+    expect(() => NativeDatabase.file(file), throwsFormatException);
+    expect(file.readAsStringSync(), source);
+  });
+
+  test('an interrupted replacement resumes from the saved legacy store', () {
+    final file = _tempFile('interrupted-upgrade');
+    final source = File('${file.path}.legacy-upgrade');
+    final command = jsonEncode(_count('saved').toJson());
+    source.writeAsStringSync(jsonEncode({
+      'tables': {
+        'queued_counts': [
+          {'company_id': 'c1', 'payload_json': command},
+        ],
+      },
+    }));
+
+    final database = NativeDatabase.file(file);
+    expect(database.loadCounts('c1'), [command]);
+    expect(source.existsSync(), isFalse);
+    database.close();
   });
 
   test('v3 queues are moved into the single sync_commands outbox, in order, without loss', () async {

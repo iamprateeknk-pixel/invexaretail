@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express, { type Router } from 'express';
+import rateLimit from 'express-rate-limit';
 import { hashPassword } from '../lib/otp-auth.js';
 import { seedEnhancedUsersForMemoryMode } from '../lib/enterprise-repository.js';
 import { seedUsers } from '../lib/seed.js';
@@ -24,6 +25,7 @@ import itemMasterRouter from './item-master.js';
 import importControlCenterRouter from './import-control-center.js';
 import transferLogisticsRouter from './transfer-logistics.js';
 import commandCenterRouter from './command-center.js';
+import offlineCommandsRouter from './offline-commands.js';
 
 // Security review (blueprint §35 and Appendix C "API authorization tests pass"):
 // every route these routers register must refuse a caller with no credentials.
@@ -62,12 +64,14 @@ const fill = (path: string) => path.replace(/:[A-Za-z]+\??/g, 'probe').replace(/
 test('no route on the operational routers answers a request that carries no credentials', async () => {
   seedEnhancedUsersForMemoryMode(seedUsers, hashPassword('x'));
   const routers: Array<[string, Router]> = [
+    ['offline-commands', offlineCommandsRouter],
     ['core', coreRouter], ['transfers', transfersRouter], ['branches', branchesRouter], ['location-order', locationOrderRouter], ['items', itemsRouter], ['bundles', bundlesRouter], ['transfer-evidence', transferEvidenceRouter], ['transfer-labels', transferLabelsRouter], ['imports', importsRouter], ['reports', reportsRouter], ['entities', entitiesRouter], ['catalog-procurement', catalogProcurementRouter], ['operations-extension', operationsExtensionRouter],
     ['campaigns', campaignsRouter], ['item-master', itemMasterRouter], ['import-control-center', importControlCenterRouter],
     ['transfer-logistics', transferLogisticsRouter], ['command-center', commandCenterRouter],
   ];
   const app = express();
   app.use(express.json());
+  app.use('/api/v1', rateLimit({ windowMs: 60_000, limit: 1_000 }));
   app.use('/api/v1', extractToken, enforceOperationalCompanyScope);
   for (const [, router] of routers) app.use('/api/v1', router);
   const server = app.listen(0);
