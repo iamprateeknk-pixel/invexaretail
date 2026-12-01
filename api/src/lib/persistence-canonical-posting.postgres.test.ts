@@ -19,6 +19,8 @@ import { generateJWT, issueOfflineCountPermit, verifyJWT } from './otp-auth.js';
 import { enforceOperationalCompanyScope, registerItemCompany, registerLocationCompany } from './saas/tenant-scope.js';
 import { extractToken } from '../routes/enterprise-auth.js';
 import coreRouter from '../routes/core.js';
+import offlineCommandsRouter from '../routes/offline-commands.js';
+import { OPERATIONAL_OFFLINE_COMMAND_VERSION } from './offline-command-contract.js';
 import { countSubmissionFingerprint } from './count-submission-receipts.js';
 import { countStockRevision } from './count-stock-revision.js';
 import { controlPlane } from './saas/control-plane.js';
@@ -420,6 +422,7 @@ integration('an offline KG count survives intervening sales, then a fractional b
   const app = express();
   app.use(express.json());
   app.use('/api/v1', rateLimit({ windowMs: 60_000, limit: 1_000 }));
+  app.use('/api/v1', offlineCommandsRouter);
   app.use('/api/v1', extractToken, enforceOperationalCompanyScope, mutationIdempotency(), coreRouter);
   const server = app.listen(0);
   const address = server.address();
@@ -429,6 +432,11 @@ integration('an offline KG count survives intervening sales, then a fractional b
     headers: { Authorization: `Bearer ${generateJWT(f.userId, f.companyId)}`,
       ...(body ? { 'Content-Type': 'application/json', 'X-Mutation-Id': String(body.requestId) } : {}) },
     body: body && JSON.stringify({ itemId: f.item.id, locationId: f.loc.id, ...body }),
+  }).then(async (response) => ({ status: response.status, body: await response.json() }));
+  const syncCount = (command: object) => fetch(`http://127.0.0.1:${address.port}/api/v1/sync/commands`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${generateJWT(f.userId, f.companyId)}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(command),
   }).then(async (response) => ({ status: response.status, body: await response.json() }));
   const task = async () => (await call('mobile/work')).body.countTasks[0];
   const ledgerKey = { companyId_itemId_lotId_locationId: { companyId: f.companyId, itemId: f.item.id, lotId: f.lot.id, locationId: f.loc.id } };
@@ -482,7 +490,14 @@ integration('an offline KG count survives intervening sales, then a fractional b
     assert.equal(invalidLot.body.code, 'OFFLINE_COUNT_POLICY_REJECTED');
     const missingRevision = await call('stock-counts/weight', { ...command, stockRevision: undefined });
     assert.equal(missingRevision.status, 400);
-    const accepted = await call('stock-counts/weight', command);
+    const offline = {
+      type: 'COUNT_SUBMIT', contractVersion: OPERATIONAL_OFFLINE_COMMAND_VERSION,
+      commandId: command.requestId, entityId: f.item.id, revision: command.stockRevision, permit: offlineCountPermit,
+      payload: { mode: 'weight', locationId: f.loc.id, totalQuantity: command.totalQuantity },
+    };
+    assert.equal((await syncCount({ ...offline, permit: undefined })).status, 400);
+    assert.equal(await prisma.countSubmissionReceipt.count({ where: { companyId: f.companyId } }), 0);
+    const accepted = await syncCount(offline);
     assert.equal(accepted.status, 201, JSON.stringify(accepted.body));
     const allocation = await prisma.stockCount.aggregate({
       where: { companyId: f.companyId, requestId: command.requestId },
@@ -494,11 +509,11 @@ integration('an offline KG count survives intervening sales, then a fractional b
     await sellOne();
     await prisma.controlPlaneConfig.update({ where: { versionId_kind: { versionId, kind: 'published' } },
       data: { payload: { ...configuration, mobilePolicies: [{ ...policy, syncScope: ['stock'] }] } } });
-    const revoked = await call('stock-counts/weight', { ...command, requestId: randomUUID() });
+    const revoked = await syncCount({ ...offline, commandId: randomUUID() });
     assert.equal(revoked.status, 403);
     assert.equal(revoked.body.code, 'OFFLINE_COUNT_POLICY_REJECTED');
     assert.equal(await prisma.countSubmissionReceipt.count({ where: { companyId: f.companyId } }), 1);
-    const replay = await call('stock-counts/weight', command);
+    const replay = await syncCount(offline);
     assert.equal(replay.status, 200);
     assert.deepEqual(replay.body.counts.map((row: { id: string }) => row.id), accepted.body.counts.map((row: { id: string }) => row.id));
 
