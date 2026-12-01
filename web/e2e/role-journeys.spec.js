@@ -34,6 +34,28 @@ test('warehouse dashboard leads to picking and supports keyboard navigation', as
   await expect.poll(() => currentSection(page)).toBe('picking');
 });
 
+test('a warehouse picker can open an assigned task on a phone without scrolling sideways', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  const transferId = 'transfer-with-a-long-warehouse-reference-123456';
+  await mockApi(page, 'WAREHOUSE_PICKER');
+  await page.route('**/api/v1/picker-tasks', (route) => route.fulfill({ json: { tasks: [{
+    transferId, locationId: 'loc-1', status: 'WAITING_PICKER', assignedToMe: true,
+    lines: [{ itemId: 'item-1', lotId: 'lot-1', quantity: 3 }],
+  }] } }));
+  await page.route(`**/api/v1/picker/transfers/${transferId}`, (route) => route.fulfill({ json: {
+    transfer: { id: transferId, lines: [] },
+  } }));
+  await page.goto('/');
+  await submitSignIn(page);
+  const tasks = page.getByRole('list', { name: 'Picking tasks' });
+  await expect(tasks.getByText('Assigned to you')).toBeVisible();
+  const open = tasks.getByRole('button', { name: 'Open picker' });
+  await expect(open).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+  await open.click();
+  await expect(page.getByRole('dialog', { name: /Picker session/ })).toBeVisible();
+});
+
 test('stock overview and navigation fit a narrow mobile viewport', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await signIn(page, 'STORE_USER');
