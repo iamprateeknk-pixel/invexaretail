@@ -6,7 +6,7 @@
 // DB-only - skipped unless TEST_DATABASE_URL is set.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { checkApprovalGate, decideApprovalRequest } from '../approval-rules.js';
 import { prisma } from '../db.js';
 import { createEnhancedUser } from '../enterprise-repository.js';
@@ -25,6 +25,32 @@ import {
 } from './control-plane-repository.js';
 
 const integration = process.env.TEST_DATABASE_URL ? test : test.skip;
+
+integration('a platform password upgraded on login survives hydration on another replica', async () => {
+  const existingFlag = process.env.CONTROL_PLANE_PERSIST_IN_TESTS;
+  process.env.CONTROL_PLANE_PERSIST_IN_TESTS = '1';
+  try {
+    const id = randomUUID();
+    const email = `${id}@test.invexa.local`;
+    const password = randomUUID();
+    await prisma.controlPlanePlatformUser.create({ data: {
+      id, email, name: 'Legacy login fixture', status: 'active',
+      passwordHash: createHash('sha256').update(password).digest('hex'),
+    } });
+    const plane = new ControlPlane();
+    await hydrateControlPlaneRows(plane);
+    assert.equal(plane.platformLogin(email, password).user.id, id);
+    await persistControlPlaneRows(plane);
+
+    const replica = new ControlPlane();
+    await hydrateControlPlaneRows(replica);
+    assert.match(replica.platformUsers.get(id)!.passwordHash, /^\$2[aby]\$12\$/);
+    assert.equal(replica.platformLogin(email, password).user.id, id);
+  } finally {
+    if (existingFlag === undefined) delete process.env.CONTROL_PLANE_PERSIST_IN_TESTS;
+    else process.env.CONTROL_PLANE_PERSIST_IN_TESTS = existingFlag;
+  }
+});
 
 integration('the same operator cannot approve a draft, and review survives a replica restart', async (t) => {
   const previous = process.env.REQUIRE_STUDIO_RELEASE_REVIEW;
