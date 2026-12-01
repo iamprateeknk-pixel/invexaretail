@@ -18,6 +18,37 @@ const EXPECTED = {
 const rail = (page) => page.getByRole('navigation', { name: 'Primary navigation' });
 const primaryButtons = (page) => rail(page).locator('button:not(details button)');
 
+test('warehouse dashboard leads to picking and supports keyboard navigation', async ({ page }) => {
+  await signIn(page, 'WAREHOUSE_PICKER');
+  await page.evaluate(() => { window.location.hash = '/dashboard'; });
+  await expect(page.getByRole('heading', { name: 'Operations overview' })).toBeVisible();
+  const main = page.getByRole('main');
+  await expect(main.getByRole('button', { name: /approvals/i })).toHaveCount(0);
+  await expect(main.getByRole('button', { name: 'Start count' })).toHaveCount(0);
+  const skip = page.getByRole('button', { name: 'Skip to content' });
+  await skip.focus();
+  await page.keyboard.press('Enter');
+  await expect(main).toBeFocused();
+  await expect.poll(() => currentSection(page)).toBe('dashboard');
+  await main.getByRole('button', { name: /picking/i }).click();
+  await expect.poll(() => currentSection(page)).toBe('picking');
+});
+
+test('stock overview and navigation fit a narrow mobile viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await signIn(page, 'STORE_USER');
+  await page.evaluate(() => { window.location.hash = '/dashboard'; });
+  await expect(page.getByRole('heading', { name: 'Operations overview' })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('button', { name: 'Stock count tasks' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  const drawer = page.getByRole('dialog');
+  await expect(drawer.getByRole('navigation', { name: 'Primary navigation' })).toBeVisible();
+  await drawer.getByRole('button', { name: 'Transfers', exact: true }).click();
+  await expect(drawer).toHaveCount(0);
+  await expect.poll(() => currentSection(page)).toBe('transfers');
+});
+
 test('authenticated startup reaches a loaded command center', async ({ page }, testInfo) => {
   await signIn(page);
   const elapsed = await measureWorkspaceStartup(page);

@@ -1,36 +1,40 @@
-import { formatDateTime, statusBadgeVariant } from '../../../lib/workspace';
+import { formatDateTime, PAGE_META, statusBadgeVariant } from '../../../lib/workspace';
 import { transferQueueActions } from '../../../lib/transfer-lifecycle';
 import { useState } from 'react';
 import { attentionTarget, buildAttentionList, onboardingSteps, onboardingProgress } from '../../../lib/attention';
+import { canAccessSection, getRoleHome } from '../../../lib/permissions';
 import { useWorkspace } from '../WorkspaceContext';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Separator } from '@/components/ui/separator';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
   Circle,
-  ClipboardCheck,
   Clock3,
   PackageOpen,
-  ShieldCheck,
-  Truck,
 } from 'lucide-react';
 
 export function DashboardPage() {
   const {
-        locations, locationId, role, workspaceProfile, clock, dashboardCards,
+    locations, locationId, role, hiddenModules, dashboardCards,
     pendingCountTasks, countTaskRows, setSelectedCountTask, dashboard, filteredTransfers,
     changeTransferStatus, openTransferReceipt, navigateTo, setCountStatusFilter, items, stockRows,
   } = useWorkspace();
-  const attention = buildAttentionList(dashboardCards);
+  const access = { role, hiddenModules };
+  const canOpen = (section) => canAccessSection(section, access);
+  const home = getRoleHome(role, access);
+  const metrics = dashboardCards.filter((metric) => canOpen(metric.section));
+  const attention = buildAttentionList(metrics).map((card) => {
+    const section = attentionTarget(card, role);
+    return { ...card, section: canOpen(section) ? section : card.section };
+  });
   const [onboardingDismissed, setOnboardingDismissed] = useState(() => {
     try { return localStorage.getItem('invexa.onboardingDismissed') === '1'; } catch { return false; }
   });
-  const steps = onboardingSteps({ locationCount: locations?.length ?? 0, itemCount: items?.length ?? 0, hasStock: (stockRows?.length ?? 0) > 0, hasMovement: (filteredTransfers?.length ?? 0) > 0 });
+  const steps = onboardingSteps({ locationCount: locations?.length ?? 0, itemCount: items?.length ?? 0, hasStock: (stockRows?.length ?? 0) > 0, hasMovement: (filteredTransfers?.length ?? 0) > 0 }).filter((step) => canOpen(step.section));
   const progress = onboardingProgress(steps);
   const showOnboarding = ['ADMIN', 'ADMIN_USER'].includes(role) && !progress.complete && !onboardingDismissed;
   const dismissOnboarding = () => {
@@ -41,30 +45,17 @@ export function DashboardPage() {
   const operationsRole = role ? role.replaceAll('_', ' ').toLowerCase().replace(/\\b\\w/g, (letter) => letter.toUpperCase()) : 'Team member';
   return (
     <div className="space-y-6">
-      <section className="relative overflow-hidden rounded-2xl border bg-gradient-to-br from-slate-950 via-slate-900 to-emerald-950 p-5 text-white shadow-lg sm:p-6">
-        <div className="pointer-events-none absolute -top-20 -right-16 size-64 rounded-full bg-emerald-400/15 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-24 left-1/3 size-56 rounded-full bg-cyan-300/10 blur-3xl" />
-        <div className="relative flex flex-col gap-5 xl:flex-row xl:items-end xl:justify-between">
+      <section className="rounded-xl border bg-card p-4 sm:p-6">
+        <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
           <div className="max-w-2xl">
-            <div className="mb-3 flex flex-wrap items-center gap-2 text-xs font-medium text-emerald-100">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300/25 bg-emerald-300/10 px-2.5 py-1"><span className="size-1.5 rounded-full bg-emerald-300 shadow-[0_0_10px_rgba(110,231,183,0.9)]" />Live operations</span>
-              <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1">{selectedLocation?.name ?? 'All locations'}</span>
-              <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1">{operationsRole}</span>
-            </div>
-            <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Today’s operations, ready for action.</h1>
-            <p className="mt-2 text-sm leading-6 text-slate-300">Keep stock counts, transfers, expiry risk and branch replenishment moving from one {workspaceProfile.industry?.toLowerCase() || 'retail'} workspace.</p>
+            <p className="text-base font-semibold">{selectedLocation?.name ?? 'All locations'}</p>
+            <p className="mt-1 text-sm text-muted-foreground">{operationsRole}</p>
           </div>
-          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
-            <Button type="button" variant="secondary" className="border border-white/10 bg-white text-slate-950 hover:bg-slate-100" onClick={() => navigateTo('inventory')}><PackageOpen className="size-4" />View stock</Button>
-            <Button type="button" variant="outline" className="border-white/20 bg-white/5 text-white hover:bg-white/10 hover:text-white" onClick={() => navigateTo('counts')}><ClipboardCheck className="size-4" />Start count</Button>
-            {pendingCountTasks.length > 0 && <Button type="button" variant="outline" className="border-amber-300/35 bg-amber-300/10 text-amber-50 hover:bg-amber-300/20 hover:text-white" onClick={() => setSelectedCountTask(pendingCountTasks[0])}><Clock3 className="size-4" />Open next task</Button>}
-            <Button type="button" variant="outline" className="border-white/20 bg-white/5 text-white hover:bg-white/10 hover:text-white" onClick={() => navigateTo('transfers')}><Truck className="size-4" />New transfer</Button>
+          <div className="flex flex-wrap gap-2">
+            {home !== 'dashboard' && <Button type="button" onClick={() => navigateTo(home)}>{PAGE_META[home][0]}<ArrowRight className="size-4" /></Button>}
+            {canOpen('inventory') && <Button type="button" variant="outline" onClick={() => navigateTo('inventory')}><PackageOpen className="size-4" />View stock</Button>}
+            {canOpen('counts') && pendingCountTasks.length > 0 && <Button type="button" variant="outline" onClick={() => setSelectedCountTask(pendingCountTasks[0])}><Clock3 className="size-4" />Open next task</Button>}
           </div>
-        </div>
-        <div className="relative mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-white/10 pt-4 text-xs text-slate-300">
-          <span className="inline-flex items-center gap-1.5"><Clock3 className="size-3.5 text-emerald-300" />Updated {new Date(clock).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-          <span className="inline-flex items-center gap-1.5"><ClipboardCheck className="size-3.5 text-amber-300" />{pendingCountTasks.length} count tasks need attention</span>
-          <span className="inline-flex items-center gap-1.5"><ShieldCheck className="size-3.5 text-emerald-300" />Role-based access active</span>
         </div>
       </section>
 
@@ -74,7 +65,7 @@ export function DashboardPage() {
           <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {attention.map((card) => (
               <li key={card.label}>
-                <button type="button" onClick={() => { if (card.filter) setCountStatusFilter(card.filter); navigateTo(attentionTarget(card, role)); }} className="flex w-full items-center gap-3 rounded-xl border bg-card p-4 text-left transition hover:border-primary/40 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <button type="button" onClick={() => { if (card.filter) setCountStatusFilter(card.filter); navigateTo(card.section); }} className="flex w-full items-center gap-3 rounded-xl border bg-card p-4 text-left transition hover:border-primary/40 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                   <AlertTriangle className="size-5 shrink-0 text-amber-500" aria-hidden="true" />
                   <span className="min-w-0"><span className="block text-2xl font-bold leading-none">{card.value}</span><span className="mt-1 block truncate text-xs text-muted-foreground">{card.label}</span></span>
                 </button>
@@ -109,7 +100,7 @@ export function DashboardPage() {
       )}
 
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {dashboardCards.map((metric) => {
+        {metrics.map((metric) => {
           const Icon = metric.icon;
           return (
             <button
@@ -139,8 +130,8 @@ export function DashboardPage() {
         })}
       </section>
 
-      <section className="grid gap-6 xl:grid-cols-[1.5fr_1fr]">
-        <Card>
+      <section className={`grid gap-6 ${canOpen('counts') ? 'xl:grid-cols-[1.5fr_1fr]' : ''}`}>
+        {canOpen('counts') && <Card>
           <CardHeader className="flex-row items-center justify-between space-y-0">
             <div>
               <CardTitle className="text-base">Priority work</CardTitle>
@@ -155,42 +146,37 @@ export function DashboardPage() {
               </TableHeader>
               <TableBody>
                 {countTaskRows.slice(0, 5).map((task) => (
-                  <TableRow key={task.id} className="cursor-pointer" onClick={() => setSelectedCountTask(task)}>
-                    <TableCell><p className="font-medium">{task.item ?? task.itemId}</p><p className="text-xs text-muted-foreground">{task.id}</p></TableCell>
+                  <TableRow key={task.id}>
+                    <TableCell><Button type="button" variant="link" className="h-auto whitespace-normal p-0 text-left" onClick={() => setSelectedCountTask(task)}>{task.item ?? task.itemId}</Button></TableCell>
                     <TableCell>{task.locationName}</TableCell>
                     <TableCell className={task.overdue ? 'font-medium text-destructive' : ''}>{formatDateTime(task.dueAt)}</TableCell>
                     <TableCell><Badge variant={task.overdue ? 'destructive' : statusBadgeVariant(task.status)}>{task.overdue ? `${task.status} · Overdue` : task.status}</Badge></TableCell>
                   </TableRow>
                 ))}
+                {!countTaskRows.length && <TableRow><TableCell colSpan={4} className="h-20 text-center text-sm text-muted-foreground">No count tasks at this location.</TableCell></TableRow>}
               </TableBody>
             </Table>
           </CardContent>
-        </Card>
+        </Card>}
 
         <Card>
           <CardHeader><CardTitle className="text-base">Operational health</CardTitle></CardHeader>
           <CardContent className="space-y-5">
             {[
-              ['Count completion', Number(dashboard?.countCompletionPercent ?? 0), 'bg-emerald-500'],
-              ['Transfer SLA', Number(dashboard?.transferSlaPercent ?? 0), 'bg-blue-500'],
-              ['Stock accuracy', Number(dashboard?.stockAccuracyPercent ?? 0), 'bg-violet-500'],
+              ['Count completion', dashboard?.countCompletionPercent, 'bg-emerald-500'],
+              ['Transfer SLA', dashboard?.transferSlaPercent, 'bg-blue-500'],
+              ['Stock accuracy', dashboard?.stockAccuracyPercent, 'bg-violet-500'],
             ].map(([label, value, color]) => (
               <div key={label} className="space-y-2">
-                <div className="flex items-center justify-between text-sm"><span className="text-muted-foreground">{label}</span><strong>{value}%</strong></div>
-                <div className="h-2 overflow-hidden rounded-full bg-muted"><div className={`h-full rounded-full ${color}`} style={{ width: `${value}%` }} /></div>
+                <div className="flex items-center justify-between gap-3 text-sm"><span className="text-muted-foreground">{label}</span><strong>{value == null ? 'Unavailable' : `${value}%`}</strong></div>
+                {value != null && <div aria-hidden="true" className="h-2 overflow-hidden rounded-full bg-muted"><div className={`h-full rounded-full ${color}`} style={{ width: `${Math.max(0, Math.min(100, Number(value)))}%` }} /></div>}
               </div>
             ))}
-            <Separator />
-            <div className="rounded-lg bg-muted/50 p-3 text-sm">
-              <p className="font-medium">Next recommended action</p>
-              <p className="mt-1 text-xs leading-5 text-muted-foreground">Review overdue counts before today&apos;s receiving window closes.</p>
-              <Button variant="link" className="mt-1 h-auto p-0" onClick={() => navigateTo('approvals')}>Open approvals</Button>
-            </div>
           </CardContent>
         </Card>
       </section>
 
-      <Card>
+      {canOpen('transfers') && <Card>
         <CardHeader className="flex-row items-center justify-between space-y-0">
           <div>
             <CardTitle className="text-base">Transfer status</CardTitle>
@@ -229,7 +215,7 @@ export function DashboardPage() {
             </TableBody>
           </Table>
         </CardContent>
-      </Card>
+      </Card>}
     </div>
   );
 }
