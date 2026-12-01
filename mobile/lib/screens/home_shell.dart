@@ -2,8 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
+import 'package:url_launcher/url_launcher.dart';
+
+import '../config/env.dart';
+import '../config/platform_caps.dart';
 import '../config/role_home.dart';
 import '../config/theme.dart';
+import '../config/web_surfaces.dart';
 import '../services/live_events.dart';
 import '../services/label_pdf.dart';
 import '../services/quick_lookup.dart';
@@ -24,6 +29,8 @@ import 'scan_screen.dart';
 import 'stock_screen.dart';
 import 'transfers_screen.dart';
 import 'work_screen.dart';
+import 'control_panel_tab.dart';
+import 'desktop_web_screen.dart';
 import 'workspace_screen.dart';
 
 class HomeShell extends StatefulWidget {
@@ -46,7 +53,8 @@ class _HomeShellState extends State<HomeShell> {
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
-    final home = mobileHomeForRole(controller.user?.role ?? '');
+    final role = controller.user?.role ?? '';
+    final home = PlatformCaps.hasDesktopWebView ? desktopHomeForRole(role) : mobileHomeForRole(role);
     if (_role != controller.user?.role) {
       _role = controller.user?.role;
       final defaultIndex = home.destinations.indexWhere((row) => row.id == home.defaultDestination);
@@ -77,17 +85,14 @@ class _HomeShellState extends State<HomeShell> {
                 child: const Icon(Icons.sync_problem_outlined),
               ),
             ),
-          IconButton(
-            tooltip: 'Full workspace',
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => WorkspaceScreen(fetchHandoffCode: controller.api.webHandoffCode),
-                ),
-              );
-            },
-            icon: const Icon(Icons.open_in_browser_outlined),
-          ),
+          // On Windows the workspace and Control Panel are side-menu tabs instead.
+          if (!PlatformCaps.hasDesktopWebView)
+            IconButton(
+              key: const ValueKey('open-workspace'),
+              tooltip: 'Full workspace',
+              onPressed: () => _openWorkspace(controller),
+              icon: const Icon(Icons.open_in_browser_outlined),
+            ),
           IconButton(
             tooltip: 'Sign out',
             onPressed: controller.logout,
@@ -95,7 +100,8 @@ class _HomeShellState extends State<HomeShell> {
           ),
         ],
       ),
-      body: Column(
+      body: LayoutBuilder(builder: (context, constraints) {
+        final content = Column(
         children: [
           if (controller.snapshotFetchedAt != null)
             Semantics(
@@ -113,7 +119,31 @@ class _HomeShellState extends State<HomeShell> {
             ),
           Expanded(child: IndexedStack(index: safeIndex, children: pages)),
         ],
-      ),
+      );
+        // Windows always gets the side menu (it carries more destinations than a bottom bar holds).
+        if (constraints.maxWidth < wideLayoutBreakpoint && !PlatformCaps.hasDesktopWebView) return content;
+        final extended = constraints.maxWidth >= 1200;
+        // Wide window (Windows, iPad, tablet landscape): destinations move to a side rail so
+        // every screen keeps its full height and the main action is one click away.
+        return Row(children: [
+          NavigationRail(
+            selectedIndex: safeIndex,
+            onDestinationSelected: (value) => setState(() => _index = value),
+            extended: extended,
+            labelType: extended ? NavigationRailLabelType.none : NavigationRailLabelType.all,
+            destinations: [
+              for (final dest in home.destinations)
+                NavigationRailDestination(
+                  icon: Icon(dest.icon),
+                  selectedIcon: Icon(dest.icon, color: invexaEmerald),
+                  label: Text(dest.label),
+                ),
+            ],
+          ),
+          const VerticalDivider(width: 1),
+          Expanded(child: content),
+        ]);
+      }),
       floatingActionButton: FloatingActionButton.extended(
         key: const ValueKey('quick-scan'),
         tooltip: 'Scan an item, barcode or lot',
@@ -121,7 +151,9 @@ class _HomeShellState extends State<HomeShell> {
         icon: const Icon(Icons.qr_code_scanner),
         label: const Text('Scan'),
       ),
-      bottomNavigationBar: NavigationBar(
+      bottomNavigationBar: MediaQuery.sizeOf(context).width >= wideLayoutBreakpoint || PlatformCaps.hasDesktopWebView
+          ? null
+          : NavigationBar(
         selectedIndex: safeIndex,
         onDestinationSelected: (value) => setState(() => _index = value),
         destinations: [
@@ -134,6 +166,25 @@ class _HomeShellState extends State<HomeShell> {
         ],
       ),
     );
+  }
+
+  /// The full web workspace: embedded (and signed in via a one-time code) where a web view
+  /// exists; otherwise the default browser, without the code, so it never lands in browser history.
+  Future<void> _openWorkspace(SessionController controller) async {
+    if (PlatformCaps.hasEmbeddedWebView) {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => WorkspaceScreen(fetchHandoffCode: controller.api.webHandoffCode),
+        ),
+      );
+      return;
+    }
+    final opened = await launchUrl(Uri.parse(workspaceOrigin), mode: LaunchMode.externalApplication);
+    if (!opened && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open the browser. Visit invexaretail.com to use the full workspace.')),
+      );
+    }
   }
 
   Future<void> _quickScan(SessionController controller, MobileRoleHome home) async {
@@ -180,7 +231,18 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Widget _pageFor(String id, SessionController controller) {
+    final sessionKey = '${controller.companyId}|${controller.user?.id ?? ''}';
     switch (id) {
+      case 'workspace':
+        return DesktopWebView(
+          key: ValueKey('workspace-$sessionKey'),
+          sessionKey: sessionKey,
+          trustedHosts: workspaceHosts,
+          resolveTarget: () => signedInWorkspaceUri(controller.api.webHandoffCode),
+          unavailableMessage: 'Could not sign you in to the workspace. Check the connection and retry.',
+        );
+      case 'control':
+        return ControlPanelTab(key: ValueKey('control-$sessionKey'), controller: controller, sessionKey: sessionKey);
       case 'work':
         return WorkScreen(
           controller: controller,
