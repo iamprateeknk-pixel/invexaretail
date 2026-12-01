@@ -33,10 +33,13 @@ integration('a platform password upgraded on login survives hydration on another
     const id = randomUUID();
     const email = `${id}@test.invexa.local`;
     const password = 'invexa-legacy-test-password';
-    await prisma.controlPlanePlatformUser.create({ data: {
+    const seedPlane = new ControlPlane();
+    await hydrateControlPlaneRows(seedPlane);
+    seedPlane.platformUsers.set(id, {
       id, email, name: 'Legacy login fixture', status: 'active',
       passwordHash: '3bbfc9fea970c558abe822f1a06d832bf76d22659121caf9f586f16ac429ea01',
-    } });
+    });
+    await persistControlPlaneRows(seedPlane);
     const plane = new ControlPlane();
     await hydrateControlPlaneRows(plane);
     assert.equal(plane.platformLogin(email, password).user.id, id);
