@@ -540,7 +540,7 @@ jobs:
             runner: windows-latest
             build-command: bash scripts/flutter-with-asset-retry.sh build windows --release --dart-define=INVEXA_ENV=development
           - platform: ios-simulator
-            runner: macos-latest
+            runner: macos-15
             build-command: bash scripts/flutter-with-asset-retry.sh build ios --simulator --dart-define=INVEXA_ENV=development
     steps:
       - name: Checkout repository
