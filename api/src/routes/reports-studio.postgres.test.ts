@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test, { type TestContext } from 'node:test';
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 import { prisma } from '../lib/db.js';
 import { listScheduledStudioReportRuns } from '../lib/repositories/studio-report-repository.js';
 import { createEnhancedUser } from '../lib/enterprise-repository.js';
@@ -52,6 +53,7 @@ async function config(companyId: string, reports: ReportDefinition[], version: n
 async function reportApi(t: TestContext) {
   const app = express();
   app.use(express.json());
+  app.use('/api/v1', rateLimit({ windowMs: 60_000, limit: 1_000 }));
   app.use('/api/v1', extractToken, enforceOperationalCompanyScope, enforcePlanEntitlements);
   app.use('/api/v1', itemsRouter, reportsRouter, eventsRouter, commandCenterRouter);
   const server = app.listen(0, '127.0.0.1');

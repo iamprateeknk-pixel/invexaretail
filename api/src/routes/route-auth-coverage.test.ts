@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express, { type Router } from 'express';
+import rateLimit from 'express-rate-limit';
 import { hashPassword } from '../lib/otp-auth.js';
 import { seedEnhancedUsersForMemoryMode } from '../lib/enterprise-repository.js';
 import { seedUsers } from '../lib/seed.js';
@@ -70,6 +71,7 @@ test('no route on the operational routers answers a request that carries no cred
   ];
   const app = express();
   app.use(express.json());
+  app.use('/api/v1', rateLimit({ windowMs: 60_000, limit: 1_000 }));
   app.use('/api/v1', extractToken, enforceOperationalCompanyScope);
   for (const [, router] of routers) app.use('/api/v1', router);
   const server = app.listen(0);

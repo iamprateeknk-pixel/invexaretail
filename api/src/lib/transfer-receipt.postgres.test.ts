@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 import { prisma } from './db.js';
 import { findReceiptByRequestId, persistTransferReceipt } from './transfer-receipt.js';
 import { persistConfirmedPickAllocations } from './persistence.js';
@@ -123,6 +124,7 @@ integration('the receiving route replays a committed receipt without a transfer 
     receivedById: f.userId, notes: 'Five checked', tenant: f.tenant, lines });
   const app = express();
   app.use(express.json());
+  app.use('/api/v1', rateLimit({ windowMs: 60_000, limit: 1_000 }));
   app.use('/api/v1', extractToken, mutationIdempotency(), transfersRouter);
   const server = app.listen(0);
   const address = server.address();
@@ -171,6 +173,7 @@ integration('a carton scan gives the current receive revision and a stale offlin
   await prisma.transferCarton.create({ data: { transferId: f.transfer.id, cartonNumber: '1', qrCode, quantity: 6, status: 'SEALED' } });
   const app = express();
   app.use(express.json());
+  app.use('/api/v1', rateLimit({ windowMs: 60_000, limit: 1_000 }));
   app.use('/api/v1', offlineCommandsRouter);
   app.use('/api/v1', extractToken, enforceOperationalCompanyScope, mutationIdempotency(), transfersRouter, transferLogisticsRouter);
   const server = app.listen(0);

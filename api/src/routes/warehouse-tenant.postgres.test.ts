@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 import { randomUUID } from 'node:crypto';
 import { prisma } from '../lib/db.js';
 import { generateJWT } from '../lib/otp-auth.js';
@@ -22,6 +23,7 @@ type Api = (method: string, path: string, token: string, body?: unknown, mutatio
 async function withServer(run: (call: Api) => Promise<void>): Promise<void> {
   const app = express();
   app.use(express.json());
+  app.use('/api/v1', rateLimit({ windowMs: 60_000, limit: 1_000 }));
   app.use('/api/v1', extractToken, mutationIdempotency());
   app.use('/api/v1', coreRouter);
   app.use('/api/v1', operationsExtensionRouter);

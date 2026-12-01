@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 import { hashPassword, generateJWT } from '../lib/otp-auth.js';
 import { seedEnhancedUsersForMemoryMode, findUserByEmail, createEnhancedUser } from '../lib/enterprise-repository.js';
 import { seedUsers } from '../lib/seed.js';
@@ -39,6 +40,7 @@ async function withServer(run: (url: string) => Promise<void>): Promise<void> {
   seedJaipurAdmin();
   const app = express();
   app.use(express.json());
+  app.use('/api/v1', rateLimit({ windowMs: 60_000, limit: 1_000 }));
   app.use('/api/v1', extractToken, requireAuth, enforceOperationalCompanyScope);
   app.use('/api/v1', coreRouter);
   app.use('/control/v1', controlRouter);

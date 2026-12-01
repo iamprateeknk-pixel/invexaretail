@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 import { hashPassword, generateJWT } from '../lib/otp-auth.js';
 import { seedEnhancedUsersForMemoryMode, findUserByEmail } from '../lib/enterprise-repository.js';
 import { seedUsers } from '../lib/seed.js';
@@ -23,6 +24,7 @@ async function withServer(run: (call: Api) => Promise<void>): Promise<void> {
   seedEnhancedUsersForMemoryMode(seedUsers, hashPassword(process.env.SEED_PASSWORD ?? 'ChangeMe123!'));
   const app = express();
   app.use(express.json());
+  app.use('/api/v1', rateLimit({ windowMs: 60_000, limit: 1_000 }));
   app.use('/api/v1', extractToken, enforceOperationalCompanyScope);
   app.use('/api/v1', logisticsRouter);
   app.use('/api/v1', transfersRouter);

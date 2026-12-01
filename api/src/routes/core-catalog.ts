@@ -6,7 +6,7 @@ import { type Request, type Response, Router } from 'express';
 import { evidenceMime } from '../lib/transfer-evidence.js';
 import { DEFAULT_COMPANY_ID, itemsForCompany } from '../lib/saas/tenant-scope.js';
 import { canAccessLocation, sanitizeStockForRole, hidesZeroStockForRole, parseItemOperationalMeta, type ItemOperationalMeta } from '../lib/inventory.js';
-import { updateItemRecord, listItems, users } from '../lib/repository.js';
+import { updateItemRecord, listItems } from '../lib/repository.js';
 import { recordAudit } from '../lib/audit.js';
 import { findIdentityConflict, isOperationalItem, parseItemMasterFields, parseStatusFilter, seesInactiveItems, visibleItems } from '../lib/item-master.js';
 import { databaseEnabled, persistAudit, persistItem } from '../lib/persistence.js';

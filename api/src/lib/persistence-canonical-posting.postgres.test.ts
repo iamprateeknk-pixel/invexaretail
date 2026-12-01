@@ -6,6 +6,7 @@ import test from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 import { prisma } from './db.js';
 import { persistConfirmedPickAllocations, persistCount, persistCountBatch, persistCountReview, persistTransfer } from './persistence.js';
 import { createOrderWithReservation, fulfillOrder } from './orders.js';
@@ -160,6 +161,7 @@ integration('published count workflows require the configured reviewer before an
   await prisma.controlPlaneConfig.create({ data: { ...config, kind: 'draft', status: 'draft' } });
   const app = express();
   app.use(express.json());
+  app.use('/api/v1', rateLimit({ windowMs: 60_000, limit: 1_000 }));
   app.use('/api/v1', extractToken, enforceOperationalCompanyScope, coreRouter);
   const server = app.listen(0);
   const address = server.address();
@@ -255,6 +257,7 @@ integration('count retries use committed PostgreSQL receipts and bind the reques
   items.find(({ id }) => id === f.item.id)!.lots.push({ id: secondLot.id, itemId: f.item.id, lotNo: secondLot.lotNo });
   const app = express();
   app.use(express.json());
+  app.use('/api/v1', rateLimit({ windowMs: 60_000, limit: 1_000 }));
   app.use('/api/v1', extractToken, enforceOperationalCompanyScope, mutationIdempotency(), coreRouter);
   const server = app.listen(0);
   const address = server.address();
@@ -394,6 +397,7 @@ integration('an offline KG count survives intervening sales, then a fractional b
   await prisma.countAssignment.create({ data: { itemId: f.item.id, locationId: f.loc.id, assignedToId: f.userId, assignedById: f.userId } });
   const app = express();
   app.use(express.json());
+  app.use('/api/v1', rateLimit({ windowMs: 60_000, limit: 1_000 }));
   app.use('/api/v1', extractToken, enforceOperationalCompanyScope, mutationIdempotency(), coreRouter);
   const server = app.listen(0);
   const address = server.address();
