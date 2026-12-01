@@ -71,6 +71,9 @@
     "tsx": "^4.23.13"
   },
   "overrides": {
+    "foreground-child": {
+      "cross-spawn": "7.1.0"
+    },
     "effect": "^3.22.5",
     "@prisma/config": {
       "deepmerge-ts": "8.0.2"
