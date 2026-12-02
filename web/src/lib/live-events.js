@@ -128,7 +128,7 @@ export function createLiveClient({
     const headers = { Authorization: `Bearer ${token}`, Accept: 'text/event-stream' };
     if (cursor !== null) headers['Last-Event-ID'] = String(cursor);
     const query = epoch ? `?epoch=${encodeURIComponent(epoch)}` : '';
-    const response = await fetchImpl(`${url}${query}`, { headers, signal: controller.signal });
+    const response = await fetchImpl(`${url}${query}`, { headers, signal: controller.signal, redirect: 'error' });
     if (response.status === 401 || response.status === 403) {
       setStatus(LIVE_STATUS.unauthorized);
       stopped = true;

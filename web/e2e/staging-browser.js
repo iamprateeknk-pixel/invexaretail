@@ -1,3 +1,5 @@
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
 export async function guardStagingBrowser(context, webUrl, apiUrl) {
   const web = new URL(webUrl).origin;
   const api = new URL(apiUrl).origin;
@@ -11,9 +13,12 @@ export async function guardStagingBrowser(context, webUrl, apiUrl) {
         ((apiRequest || !readOnly) && url.origin !== api)) {
       return route.abort();
     }
-    if (navigation || !readOnly) {
+    // Playwright buffers route.fetch responses. The live client rejects redirects
+    // itself so the event stream can stay open.
+    const liveStream = request.method() === 'GET' && url.pathname === '/api/v1/events';
+    if (navigation || !readOnly || (apiRequest && !liveStream)) {
       const response = await route.fetch({ maxRedirects: 0 });
-      if (response.status() >= 300 && response.status() < 400) return route.abort();
+      if (REDIRECT_STATUSES.has(response.status())) return route.abort();
       return route.fulfill({ response });
     }
     return route.continue();
