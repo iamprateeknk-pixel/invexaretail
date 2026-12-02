@@ -343,3 +343,28 @@ test('a page that lives under More keeps More open so the active item is never h
   await expect(rail(page).getByRole('button', { name: 'Administration' })).toBeVisible();
   await expect(rail(page).getByRole('button', { name: 'Administration' })).toHaveAttribute('aria-current', 'page');
 });
+
+test('Jobs recovers from a failed request and a search with no matches on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 850 });
+  await mockApi(page, 'ADMIN');
+  let jobsAvailable = false;
+  await page.route('**/api/v1/jobs?locationId=*', (route) => jobsAvailable
+    ? route.fulfill({ json: { jobs: [{ id: 'job-1', name: 'Stock audit', number: 'J1', status: 'DRAFT' }] } })
+    : route.fulfill({ status: 503, json: { error: 'Jobs temporarily unavailable' } }));
+
+  await page.goto('/#/jobs');
+  await submitSignIn(page);
+  await expect(page.getByRole('heading', { name: 'Could not load jobs' })).toBeVisible();
+  await expect(page.getByText('No jobs created for this location')).toHaveCount(0);
+
+  jobsAvailable = true;
+  await page.getByRole('button', { name: 'Retry loading jobs' }).press('Enter');
+  await expect(page.getByText('Stock audit', { exact: true })).toBeVisible();
+  await page.getByLabel('Search jobs').fill('missing');
+  await expect(page.getByRole('heading', { name: 'No jobs match your search' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+  await page.getByRole('button', { name: 'Clear job search' }).press('Enter');
+  await expect(page.getByText('Stock audit', { exact: true })).toBeVisible();
+  expect(new URL(page.url()).hash).toBe('#/jobs');
+});
