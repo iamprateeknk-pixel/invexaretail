@@ -24,6 +24,8 @@ test('staging browser blocks unexpected API origins and redirects before followi
   assert.deepEqual(await run('https://staging.example.test/api/v1/auth/login', { status: 307 }), ['fetch', 'abort']);
   assert.deepEqual(await run('https://workspace.example.test/', { method: 'GET', navigation: true, status: 302 }), ['fetch', 'abort']);
   assert.deepEqual(await run('https://staging.example.test/api/v1/auth/login'), ['fetch', 'fulfill']);
+  assert.deepEqual(await run('https://staging.example.test/api/v1/items', { method: 'GET', status: 302 }), ['fetch', 'abort']);
+  assert.deepEqual(await run('https://staging.example.test/api/v1/events', { method: 'GET' }), ['continue']);
   assert.deepEqual(await run('https://workspace.example.test/assets/app.js', { method: 'GET' }), ['continue']);
 });
 

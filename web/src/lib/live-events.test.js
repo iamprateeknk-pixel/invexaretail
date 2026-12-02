@@ -61,6 +61,7 @@ test('client dispatches events, tracks the cursor, drops duplicates and sends La
   let call = 0;
   let client;
   const fetchImpl = async (url, options) => {
+    assert.equal(options.redirect, 'error');
     requests.push({ url, headers: options.headers });
     call += 1;
     if (call === 1) return streamResponse([hello('e1'), frame(1, 'stock.changed'), frame(2, 'count.changed'), frame(2, 'count.changed')]);
