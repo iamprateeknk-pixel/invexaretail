@@ -245,6 +245,8 @@ class InvexaApi {
     return code;
   }
 
+  Future<Map<String, dynamic>> runtimeConfig() => _send('GET', '/api/v1/runtime/config');
+
   Future<LoginResult> loginWithOtp(String email, String otpCode) async {
     final payload = await _send(
       'POST',

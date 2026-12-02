@@ -13,7 +13,7 @@
     "db:matrix": "node scripts/migration-matrix.mjs",
     "db:validate": "prisma validate",
     "db:generate": "prisma generate",
-    "db:migrate": "prisma migrate deploy",
+    "db:migrate": "node scripts/verify-production-db.cjs --before-migrate && prisma migrate deploy",
     "db:verify": "node scripts/verify-production-db.cjs",
     "db:push": "prisma db push",
     "db:seed": "tsx prisma/seed.ts",

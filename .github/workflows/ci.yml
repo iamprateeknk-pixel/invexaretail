@@ -74,6 +74,27 @@ jobs:
           DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/invexa_ci
         run: docker run --rm --network host --env DATABASE_URL invexa-api:ci sh -ec 'npm run db:migrate && npm run db:verify'
 
+      - name: Verify the API image preserves legacy balances before migration
+        env:
+          DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/invexa_ci?schema=legacy_guard
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec -i "$POSTGRES_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci -d invexa_ci <<'SQL'
+          CREATE SCHEMA legacy_guard;
+          CREATE TABLE legacy_guard."StockBalance" (id integer);
+          INSERT INTO legacy_guard."StockBalance" VALUES (42);
+          SQL
+          if output=$(docker run --rm --network host --env DATABASE_URL invexa-api:ci npm run db:migrate 2>&1); then
+            echo 'Migration unexpectedly succeeded with a legacy balance'
+            exit 1
+          fi
+          printf '%s\n' "$output"
+          grep -Fq 'StockBalance still holds 1 row(s)' <<<"$output"
+          result=$(docker exec "$POSTGRES_CONTAINER" psql -XAt -v ON_ERROR_STOP=1 -U ci -d invexa_ci \
+            -c "SELECT id = 42 AND to_regclass('legacy_guard._prisma_migrations') IS NULL FROM legacy_guard.\"StockBalance\"")
+          test "$result" = t
+
       - name: Check architecture rules (AGENTS.md / ADR-001..006)
         run: npm run lint:arch
 
@@ -519,7 +540,7 @@ jobs:
             runner: windows-latest
             build-command: bash scripts/flutter-with-asset-retry.sh build windows --release --dart-define=INVEXA_ENV=development
           - platform: ios-simulator
-            runner: macos-latest
+            runner: macos-26
             build-command: bash scripts/flutter-with-asset-retry.sh build ios --simulator --dart-define=INVEXA_ENV=development
     steps:
       - name: Checkout repository
