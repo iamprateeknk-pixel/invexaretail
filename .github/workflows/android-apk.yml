@@ -212,12 +212,28 @@ jobs:
           test -x "$verifier"
           expected=$(keytool -exportcert -keystore "$INVEXA_KEYSTORE_FILE" \
             -storepass:env INVEXA_KEYSTORE_PASSWORD -alias "$INVEXA_KEY_ALIAS" | sha256sum | cut -d ' ' -f 1)
-          report=$("$verifier" verify --print-certs "$apk")
-          grep -Fxq "Signer #1 certificate SHA-256 digest: $expected" <<< "$report"
-          test "$(grep -Ec '^Signer #[0-9]+ certificate SHA-256 digest:' <<< "$report")" -eq 1
-          report=$(jarsigner -J-Duser.language=en -J-Duser.country=US -verify -strict -keystore "$INVEXA_KEYSTORE_FILE" \
-            -storepass:env INVEXA_KEYSTORE_PASSWORD "$aab" "$INVEXA_KEY_ALIAS")
-          grep -Fxq 'jar verified.' <<< "$report"
+          if ! report=$("$verifier" verify --print-certs "$apk" 2>&1); then
+            printf 'APK signature verification failed.\n%s\n' "$report" >&2
+            exit 1
+          fi
+          # apksigner can label the certificate by signer number or signing scheme.
+          cert_digests=$(sed -nE 's/^(Signer #[0-9]+ |V[0-9]+ Signer: )certificate SHA-256 digest: ([[:xdigit:]]{64})$/\2/p' <<< "$report")
+          if [ "$cert_digests" != "$expected" ]; then
+            printf 'APK must have exactly one signer matching the release certificate (%s).\n' "$expected" >&2
+            grep -E 'SHA-256 digest:' <<< "$report" >&2 || true
+            exit 1
+          fi
+          if report=$(jarsigner -J-Duser.language=en -J-Duser.country=US -verify -strict -keystore "$INVEXA_KEYSTORE_FILE" \
+            -storepass:env INVEXA_KEYSTORE_PASSWORD "$aab" "$INVEXA_KEY_ALIAS" 2>&1); then
+            if ! grep -Fxq 'jar verified.' <<< "$report"; then
+              printf 'AAB verifier did not confirm a signed bundle.\n%s\n' "$report" >&2
+              exit 1
+            fi
+          else
+            verifier_status=$?
+            printf 'AAB signature verification failed (exit %s).\n%s\n' "$verifier_status" "$report" >&2
+            exit "$verifier_status"
+          fi
       - name: Record release artifact checksums
         if: github.event_name != 'pull_request'
         run: |
