@@ -26,3 +26,17 @@ test('distinguishes an empty search from an empty location and lets the user cle
   assert.ok(screen.getByText('Stock audit'));
   assert.equal(window.location.hash, '#/jobs');
 });
+
+test('shows a retry when jobs fail to load', () => {
+  let retries = 0;
+  render(
+    <WorkspaceProvider value={{ role: 'AUDITOR', items: [], jobs: [], jobsStatus: 'error', retryJobs: () => { retries += 1; } }}>
+      <JobsPage />
+    </WorkspaceProvider>,
+  );
+
+  assert.ok(screen.getByRole('heading', { name: 'Could not load jobs' }));
+  assert.equal(screen.queryByText('No jobs created for this location'), null);
+  fireEvent.click(screen.getByRole('button', { name: 'Retry loading jobs' }));
+  assert.equal(retries, 1);
+});
