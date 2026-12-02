@@ -14,18 +14,19 @@ export function useWorkspaceOperations({
   const [assetCheckouts, setAssetCheckouts] = useState([]);
   const [assetForm, setAssetForm] = useState({ itemId: '', assigneeName: '', quantity: 1, dueAt: '', conditionOut: '' });
   const [jobs, setJobs] = useState([]);
+  const [jobsRequest, setJobsRequest] = useState(null);
+  const [jobsAttempt, setJobsAttempt] = useState(0);
   const [jobForm, setJobForm] = useState({ name: '', itemId: '', plannedQty: 1, dueAt: '', notes: '' });
   const [exceptionCases, setExceptionCases] = useState([]);
   const [exceptionSummary, setExceptionSummary] = useState({ open: 0, overdue: 0, critical: 0 });
   const [exceptionStatusFilter, setExceptionStatusFilter] = useState('');
 
   useEffect(() => {
-    if (!authToken || !['assets', 'jobs', 'exceptions', 'dashboard'].includes(activeSection)) return;
+    if (!authToken || !['assets', 'exceptions', 'dashboard'].includes(activeSection)) return;
     const headers = { Authorization: `Bearer ${authToken}` };
     const hiddenModules = new Set(workspaceProfile.pack?.hide ?? []);
     const modules = workspaceProfile.pack?.modules ?? {};
     const assetsEnabled = !hiddenModules.has('assets') && modules.assets !== false;
-    const jobsEnabled = !hiddenModules.has('jobs') && modules.jobs !== false;
     const loadExceptions = () => apiRequest(`/api/v1/exceptions?locationId=${encodeURIComponent(locationId)}`, { headers })
       .then((response) => { setExceptionCases(response.cases ?? []); setExceptionSummary(response.summary ?? { open: 0, overdue: 0, critical: 0 }); });
     if (activeSection === 'dashboard') {
@@ -34,21 +35,42 @@ export function useWorkspaceOperations({
       } else {
         setAssetCheckouts([]);
       }
-      if (jobsEnabled) {
-        apiRequest(`/api/v1/jobs?locationId=${encodeURIComponent(locationId)}`, { headers }).then((response) => setJobs(response.jobs ?? [])).catch(() => undefined);
-      } else {
-        setJobs([]);
-      }
       loadExceptions().catch(() => undefined);
       return;
     }
     const request = activeSection === 'assets'
       ? apiRequest(`/api/v1/asset-checkouts?locationId=${encodeURIComponent(locationId)}`, { headers }).then((response) => setAssetCheckouts(response.checkouts ?? []))
-      : activeSection === 'exceptions'
-        ? loadExceptions()
-        : apiRequest(`/api/v1/jobs?locationId=${encodeURIComponent(locationId)}`, { headers }).then((response) => setJobs(response.jobs ?? []));
+      : loadExceptions();
     request.catch((error) => setModuleWarning(error instanceof Error ? error.message : 'Unable to load operations module.'));
   }, [activeSection, authToken, locationId, workspaceProfile, setModuleWarning]);
+
+  const shouldLoadJobs = Boolean(authToken) && (
+    activeSection === 'jobs' ||
+    (activeSection === 'dashboard' &&
+      !workspaceProfile.pack?.hide?.includes('jobs') &&
+      workspaceProfile.pack?.modules?.jobs !== false)
+  );
+  useEffect(() => {
+    if (!shouldLoadJobs) return;
+    let current = true;
+    const request = { authToken, locationId, jobsAttempt };
+    apiRequest(`/api/v1/jobs?locationId=${encodeURIComponent(locationId)}`, {
+      headers: { Authorization: `Bearer ${authToken}` },
+    }).then((response) => {
+      if (!current) return;
+      setJobs(response.jobs ?? []);
+      setJobsRequest({ ...request, status: 'ready' });
+    }).catch(() => {
+      if (!current) return;
+      setJobsRequest({ ...request, status: 'error' });
+    });
+    return () => { current = false; };
+  }, [shouldLoadJobs, activeSection, authToken, locationId, jobsAttempt]);
+
+  const jobsStatus = jobsRequest?.authToken === authToken &&
+    jobsRequest?.locationId === locationId && jobsRequest?.jobsAttempt === jobsAttempt
+    ? jobsRequest?.status ?? 'loading'
+    : 'loading';
 
   async function refreshExceptions() {
     if (!authToken) return;
@@ -173,7 +195,9 @@ export function useWorkspaceOperations({
     assetCheckouts,
     assetForm,
     setAssetForm,
-    jobs,
+    jobs: shouldLoadJobs && jobsStatus === 'ready' ? jobs : [],
+    jobsStatus,
+    retryJobs: () => setJobsAttempt((attempt) => attempt + 1),
     jobForm,
     setJobForm,
     createAssetCheckout,
