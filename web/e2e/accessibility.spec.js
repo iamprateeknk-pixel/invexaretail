@@ -41,3 +41,18 @@ test('the Store user landing page has no serious or critical accessibility viola
   await page.waitForTimeout(600);
   await scan(page, 'store-user landing');
 });
+
+test('the workspace applies the blueprint palette and preserves contrast in both themes', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, 'ADMIN', '/#/command-center');
+  const tokens = () => page.evaluate(() => {
+    const styles = getComputedStyle(document.documentElement);
+    return ['--foreground', '--primary', '--ring'].map((token) => styles.getPropertyValue(token).trim());
+  });
+  await expect.poll(tokens).toEqual(['#14243c', '#20578a', '#137e77']);
+  await scan(page, 'light command center');
+
+  await page.getByRole('button', { name: 'Toggle theme' }).click();
+  await expect.poll(tokens).toEqual(['#e9eff7', '#8abdf2', '#67d9cd']);
+  await scan(page, 'dark command center');
+});
