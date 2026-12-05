@@ -18,6 +18,9 @@ pnpm-lock.yaml
 dist/
 build/
 *.tsbuildinfo
+*.apk
+*.aab
+*.ipa
 
 # Logs
 logs/
