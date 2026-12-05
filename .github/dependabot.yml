@@ -10,6 +10,9 @@ updates:
         patterns:
           - "@prisma/*"
           - "prisma"
+      opentelemetry:
+        patterns:
+          - "@opentelemetry/*"
 
   - package-ecosystem: "npm"
     directory: "/web"
