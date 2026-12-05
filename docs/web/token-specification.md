@@ -6,6 +6,8 @@ not define tokens that don't exist in the CSS, so it can't drift from it.
 
 ## Color
 
+The Enterprise 2.0 workspace uses navy `#14243C` for light-theme text, blue `#20578A` for primary actions, and teal `#137E77` for focus and data accents. The dark theme uses lighter blue and teal values for contrast. Status tokens maintain their own semantic colors.
+
 CSS custom properties in OKLCH, defined once in `:root` and overridden in
 `.dark` - `--background`, `--foreground`, `--card`, `--popover`,
 `--primary`, `--secondary`, `--muted`, `--accent`, `--destructive`,
