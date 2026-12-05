@@ -46,6 +46,7 @@ export function useControlSession() {
   const [users, setUsers] = useState([]);
   const [runtime, setRuntime] = useState(null);
   const [health, setHealth] = useState(null);
+  const [healthError, setHealthError] = useState('');
   const [billing, setBilling] = useState(null);
   const [integrations, setIntegrations] = useState(null);
   const [userEmail, setUserEmail] = useState('');
@@ -138,26 +139,37 @@ export function useControlSession() {
 
   async function refreshLocked() {
     if (!controlToken) return;
-    const [draftResult, usersResult, runtimeResult, billingResult, integrationsResult, healthResult, auditResult] = await Promise.allSettled([
+    const [draftResult, usersResult, runtimeResult, billingResult, integrationsResult, auditResult] = await Promise.allSettled([
       controlRequest('/studio/v1/draft', { token: controlToken }),
       controlRequest('/control/v1/users', { token: controlToken }),
       controlRequest('/studio/v1/runtime', { token: controlToken }),
       controlRequest('/control/v1/billing', { token: controlToken }),
       controlRequest('/control/v1/integrations', { token: controlToken }),
-      controlRequest('/control/v1/health'),
       controlRequest('/control/v1/audit', { token: controlToken }),
+      refreshHealth(),
     ]);
     if (draftResult.status === 'fulfilled') setDraft(draftResult.value.draft);
     if (usersResult.status === 'fulfilled') setUsers(usersResult.value.users);
     if (runtimeResult.status === 'fulfilled') setRuntime(runtimeResult.value.runtime);
     if (billingResult.status === 'fulfilled') setBilling(billingResult.value);
     if (integrationsResult.status === 'fulfilled') setIntegrations(integrationsResult.value);
-    if (healthResult.status === 'fulfilled') setHealth(healthResult.value);
     if (auditResult.status === 'fulfilled') setAuditEvents(Array.isArray(auditResult.value.events) ? auditResult.value.events : []);
-    const firstFailure = [draftResult, usersResult, runtimeResult, billingResult, integrationsResult, healthResult]
+    const firstFailure = [draftResult, usersResult, runtimeResult, billingResult, integrationsResult]
       .find((result) => result.status === 'rejected');
     if (firstFailure) {
       throw firstFailure.reason;
+    }
+  }
+
+  async function refreshHealth() {
+    setHealthError('');
+    try {
+      const result = await controlRequest('/control/v1/health');
+      if (!result.ok || !result.killSwitches) throw new Error('The current switch states could not be verified.');
+      setHealth(result);
+    } catch (caught) {
+      setHealth(null);
+      setHealthError(caught.message);
     }
   }
 
@@ -226,11 +238,6 @@ export function useControlSession() {
       .catch((caught) => setError(caught.message));
   }, [section, controlToken]);
 
-  useEffect(() => {
-    controlRequest('/control/v1/health')
-      .then(setHealth)
-      .catch(() => setHealth(null));
-  }, [company?.id]);
   return {
     session,
     setSession,
@@ -254,6 +261,8 @@ export function useControlSession() {
     runtime,
     setRuntime,
     health,
+    healthError,
+    refreshHealth,
     setHealth,
     billing,
     setBilling,
