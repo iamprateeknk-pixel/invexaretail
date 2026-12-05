@@ -1,4 +1,5 @@
-import { NAVIGATION, ROLE_LABELS, splitNavigation, visibleNavigationGroups } from '../../lib/workspace';
+import { NAVIGATION, PRIMARY_NAV_BY_ROLE, ROLE_LABELS, splitNavigation, visibleNavigationGroups } from '../../lib/workspace';
+import { getRoleHome } from '../../lib/permissions';
 import { useWorkspace } from './WorkspaceContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -102,6 +103,36 @@ function WorkspaceNavigation({ role, hiddenModules, sidebarCompact, activeSectio
   );
 }
 
+function PhoneShortcuts({ role, hiddenModules, activeSection, navigateTo, openNavigation }) {
+  const permitted = visibleNavigationGroups(NAVIGATION, { role, hiddenModules }).flatMap((group) => group.items);
+  const byId = new Map(permitted.map((item) => [item.id, item]));
+  const home = getRoleHome(role, { hiddenModules });
+  const ranked = new Set([home, ...(PRIMARY_NAV_BY_ROLE[role] ?? []).filter((id) => id !== 'dashboard')]);
+  const shortcuts = [...ranked].filter((id) => byId.has(id)).slice(0, 3).map((id) => byId.get(id));
+  const buttonClass = 'flex min-h-14 flex-1 basis-0 flex-col items-center justify-center gap-1 rounded-md px-1 text-xs font-medium';
+
+  return (
+    <nav aria-label="Phone shortcuts" className="fixed inset-x-0 bottom-0 z-30 flex gap-1 border-t bg-background px-2 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] sm:hidden">
+      {shortcuts.map(({ id, label, icon: Icon }) => {
+        const active = activeSection === id;
+        return (
+          <button key={id} type="button" aria-current={active ? 'page' : undefined}
+            onClick={() => navigateTo(id)}
+            className={`${buttonClass} min-w-0 ${active ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent'}`}>
+            <Icon className="size-5 shrink-0" aria-hidden="true" />
+            <span className="line-clamp-2 text-center leading-tight">{label}</span>
+          </button>
+        );
+      })}
+      <button type="button" aria-label="Browse all pages" onClick={openNavigation}
+        className={`${buttonClass} text-muted-foreground hover:bg-accent`}>
+        <Menu className="size-5" aria-hidden="true" />
+        <span>All pages</span>
+      </button>
+    </nav>
+  );
+}
+
 export function WorkspaceChrome({ children }) {
   const {
     workspaceProfile,
@@ -134,6 +165,12 @@ export function WorkspaceChrome({ children }) {
   } = useWorkspace();
   const [securityOpen, setSecurityOpen] = useState(false);
   const mainRef = useRef(null);
+  const mobileMenuTrigger = useRef(null);
+
+  function openMobileNavigation(event) {
+    mobileMenuTrigger.current = event.currentTarget;
+    setMobileNavOpen(true);
+  }
   const workspaceName = workspaceProfile.name || 'Invexa Retail';
   const workspaceIndustry = workspaceProfile.industry || 'Inventory operations';
 
@@ -176,7 +213,10 @@ export function WorkspaceChrome({ children }) {
       </aside>
 
       <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
-        <SheetContent side="left" className="w-[285px] p-0">
+        <SheetContent side="left" className="w-[285px] p-0" onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          mobileMenuTrigger.current?.focus();
+        }}>
           <SheetHeader className="flex h-16 flex-row items-center justify-between border-b px-4 py-0">
             <div className="flex items-center gap-3">
               <div className="flex size-9 items-center justify-center rounded-xl bg-primary">
@@ -201,7 +241,7 @@ export function WorkspaceChrome({ children }) {
       <div className="min-w-0 flex-1">
         <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b bg-background/90 px-4 backdrop-blur-xl sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
-            <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setMobileNavOpen(true)} aria-label="Open navigation">
+            <Button variant="ghost" size="icon" className="lg:hidden" onClick={openMobileNavigation} aria-label="Open navigation">
               <Menu className="size-5" />
             </Button>
             <div className="relative hidden md:block">
@@ -271,7 +311,10 @@ export function WorkspaceChrome({ children }) {
           </div>
         </header>
 
-        <main ref={mainRef} tabIndex={-1} className="mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-8">
+        <PhoneShortcuts role={role} hiddenModules={hiddenModules} activeSection={activeSection}
+          navigateTo={navigateTo} openNavigation={openMobileNavigation} />
+
+        <main ref={mainRef} tabIndex={-1} className="mx-auto w-full max-w-[1600px] px-4 pt-6 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:px-6 sm:pb-6 lg:px-8">
           <div className="mb-6 flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
             <div>
               <div className="mb-2 flex flex-wrap items-center gap-2 text-xs font-medium text-muted-foreground">
