@@ -368,3 +368,47 @@ test('Jobs recovers from a failed request and a search with no matches on mobile
   await expect(page.getByText('Stock audit', { exact: true })).toBeVisible();
   expect(new URL(page.url()).hash).toBe('#/jobs');
 });
+
+test('Assets lets staff retry the register and cancel a return without posting it', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 850 });
+  await mockApi(page, 'ADMIN');
+  await page.route('**/api/v1/workspace/profile', (route) => route.fulfill({
+    json: { name: 'Invexa test', pack: { hide: [], modules: { assets: true } } },
+  }));
+  let registerAvailable = false;
+  await page.route('**/api/v1/asset-checkouts?*', (route) => registerAvailable
+    ? route.fulfill({ json: { checkouts: [{ id: 'asset-1', itemId: 'item-1', assigneeName: 'Team A', status: 'CHECKED_OUT', quantity: 1 }] } })
+    : route.fulfill({ status: 503, json: { error: 'Register unavailable' } }));
+  const returns = [];
+  await page.route('**/api/v1/asset-checkouts/asset-1/return', (route) => {
+    returns.push(route.request().postDataJSON());
+    return returns.length === 1
+      ? route.fulfill({ status: 503, json: { error: 'Return unavailable' } })
+      : route.fulfill({ json: { checkout: { id: 'asset-1', itemId: 'item-1', assigneeName: 'Team A', status: 'RETURNED', quantity: 1 } } });
+  });
+
+  await page.goto('/#/assets');
+  await submitSignIn(page);
+  await expect(page.getByRole('heading', { name: 'Could not load asset assignments' })).toBeVisible({ timeout: 5000 });
+  registerAvailable = true;
+  await page.getByRole('button', { name: 'Retry loading assignments' }).press('Enter');
+  const openReturn = page.getByRole('button', { name: 'Record return' });
+  await openReturn.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Record asset return' });
+  await dialog.getByRole('button', { name: 'Cancel' }).press('Enter');
+  await expect(dialog).toHaveCount(0);
+  await expect(openReturn).toBeFocused();
+  expect(returns).toHaveLength(0);
+
+  await openReturn.press('Enter');
+  await dialog.getByLabel('Return condition').fill('Case scratched');
+  await dialog.getByRole('button', { name: 'Confirm return' }).press('Enter');
+  await expect(dialog.getByRole('alert')).toHaveText('Return unavailable');
+  await expect(dialog.getByLabel('Return condition')).toHaveValue('Case scratched');
+  expect(returns).toEqual([{ conditionIn: 'Case scratched' }]);
+  await dialog.getByRole('button', { name: 'Confirm return' }).press('Enter');
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('cell', { name: 'Returned', exact: true })).toBeVisible();
+  expect(returns).toEqual([{ conditionIn: 'Case scratched' }, { conditionIn: 'Case scratched' }]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});

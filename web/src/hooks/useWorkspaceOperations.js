@@ -11,7 +11,8 @@ export function useWorkspaceOperations({
   setModuleWarning,
   showToast,
 }) {
-  const [assetCheckouts, setAssetCheckouts] = useState([]);
+  const [assetRegister, setAssetRegister] = useState(null);
+  const [assetAttempt, setAssetAttempt] = useState(0);
   const [assetForm, setAssetForm] = useState({ itemId: '', assigneeName: '', quantity: 1, dueAt: '', conditionOut: '' });
   const [jobs, setJobs] = useState([]);
   const [jobsRequest, setJobsRequest] = useState(null);
@@ -22,27 +23,53 @@ export function useWorkspaceOperations({
   const [exceptionStatusFilter, setExceptionStatusFilter] = useState('');
 
   useEffect(() => {
-    if (!authToken || !['assets', 'exceptions', 'dashboard'].includes(activeSection)) return;
+    if (!authToken || !['exceptions', 'dashboard'].includes(activeSection)) return;
     const headers = { Authorization: `Bearer ${authToken}` };
-    const hiddenModules = new Set(workspaceProfile.pack?.hide ?? []);
-    const modules = workspaceProfile.pack?.modules ?? {};
-    const assetsEnabled = !hiddenModules.has('assets') && modules.assets !== false;
-    const loadExceptions = () => apiRequest(`/api/v1/exceptions?locationId=${encodeURIComponent(locationId)}`, { headers })
-      .then((response) => { setExceptionCases(response.cases ?? []); setExceptionSummary(response.summary ?? { open: 0, overdue: 0, critical: 0 }); });
-    if (activeSection === 'dashboard') {
-      if (assetsEnabled) {
-        apiRequest(`/api/v1/asset-checkouts?locationId=${encodeURIComponent(locationId)}`, { headers }).then((response) => setAssetCheckouts(response.checkouts ?? [])).catch(() => undefined);
-      } else {
-        setAssetCheckouts([]);
-      }
-      loadExceptions().catch(() => undefined);
-      return;
-    }
-    const request = activeSection === 'assets'
-      ? apiRequest(`/api/v1/asset-checkouts?locationId=${encodeURIComponent(locationId)}`, { headers }).then((response) => setAssetCheckouts(response.checkouts ?? []))
-      : loadExceptions();
-    request.catch((error) => setModuleWarning(error instanceof Error ? error.message : 'Unable to load operations module.'));
+    apiRequest(`/api/v1/exceptions?locationId=${encodeURIComponent(locationId)}`, { headers })
+      .then((response) => {
+        setExceptionCases(response.cases ?? []);
+        setExceptionSummary(response.summary ?? { open: 0, overdue: 0, critical: 0 });
+      })
+      .catch((error) => {
+        if (activeSection !== 'dashboard') {
+          setModuleWarning(error instanceof Error ? error.message : 'Unable to load operations module.');
+        }
+      });
   }, [activeSection, authToken, locationId, workspaceProfile, setModuleWarning]);
+
+  const shouldLoadAssets = Boolean(authToken) && (
+    activeSection === 'assets' ||
+    (activeSection === 'dashboard' &&
+      !workspaceProfile.pack?.hide?.includes('assets') &&
+      workspaceProfile.pack?.modules?.assets !== false)
+  );
+  useEffect(() => {
+    if (!shouldLoadAssets) return;
+    const controller = new AbortController();
+    const scope = { authToken, locationId, assetAttempt };
+    apiRequest(`/api/v1/asset-checkouts?locationId=${encodeURIComponent(locationId)}`, {
+      headers: { Authorization: `Bearer ${authToken}` },
+      signal: controller.signal,
+    }).then((response) => {
+      if (!controller.signal.aborted) {
+        setAssetRegister({ ...scope, status: 'ready', rows: response.checkouts ?? [] });
+      }
+    }).catch(() => {
+      if (!controller.signal.aborted) setAssetRegister({ ...scope, status: 'error' });
+    });
+    return () => controller.abort();
+  }, [shouldLoadAssets, activeSection, authToken, locationId, assetAttempt]);
+
+  const matchesAssetLocation = (request) => request?.authToken === authToken && request.locationId === locationId;
+  const assetsStatus = assetRegister && matchesAssetLocation(assetRegister) && assetRegister.assetAttempt === assetAttempt
+    ? assetRegister.status
+    : 'loading';
+
+  function updateAssetRows(update) {
+    setAssetRegister((current) => current?.status === 'ready' && matchesAssetLocation(current)
+      ? { ...current, rows: update(current.rows) }
+      : current);
+  }
 
   const shouldLoadJobs = Boolean(authToken) && (
     activeSection === 'jobs' ||
@@ -117,7 +144,7 @@ export function useWorkspaceOperations({
         method: 'POST', headers: { Authorization: `Bearer ${authToken}` },
         body: JSON.stringify({ ...assetForm, locationId }),
       });
-      setAssetCheckouts((current) => [response.checkout, ...current]);
+      updateAssetRows((rows) => [response.checkout, ...rows]);
       setAssetForm({ itemId: '', assigneeName: '', quantity: 1, dueAt: '', conditionOut: '' });
       showToast('Inventory checked out.', 'success');
     } catch (error) {
@@ -125,17 +152,12 @@ export function useWorkspaceOperations({
     } finally { setSubmitLoading(false); }
   }
 
-  async function returnAssetCheckout(checkoutId) {
-    try {
-      const conditionIn = window.prompt('Return condition (optional)', 'Good') ?? '';
-      const response = await apiRequest(`/api/v1/asset-checkouts/${checkoutId}/return`, {
-        method: 'PATCH', headers: { Authorization: `Bearer ${authToken}` }, body: JSON.stringify({ conditionIn }),
-      });
-      setAssetCheckouts((current) => current.map((entry) => entry.id === checkoutId ? response.checkout : entry));
-      showToast('Return recorded.', 'success');
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Unable to record return.', 'error');
-    }
+  async function returnAssetCheckout(checkoutId, conditionIn) {
+    const response = await apiRequest(`/api/v1/asset-checkouts/${checkoutId}/return`, {
+      method: 'PATCH', headers: { Authorization: `Bearer ${authToken}` }, body: JSON.stringify({ conditionIn }),
+    });
+    updateAssetRows((rows) => rows.map((entry) => entry.id === checkoutId ? response.checkout : entry));
+    showToast('Return recorded.', 'success');
   }
 
   async function createJob() {
@@ -192,7 +214,9 @@ export function useWorkspaceOperations({
   }
 
   return {
-    assetCheckouts,
+    assetCheckouts: shouldLoadAssets && assetsStatus === 'ready' ? assetRegister.rows : [],
+    assetsStatus,
+    retryAssets: () => setAssetAttempt((attempt) => attempt + 1),
     assetForm,
     setAssetForm,
     jobs: shouldLoadJobs && jobsStatus === 'ready' ? jobs : [],

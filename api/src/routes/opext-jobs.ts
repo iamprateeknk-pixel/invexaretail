@@ -60,13 +60,15 @@ router.post('/asset-checkouts', async (req, res) => {
 });
 
 router.patch('/asset-checkouts/:id/return', async (req, res) => {
+  if (req.user!.role === 'AUDITOR') return res.status(403).json({ message: 'Auditors cannot record asset returns.' });
   const checkout = await prisma.assetCheckout.findFirst({ where: { id: req.params.id, companyId: req.companyId ?? DEFAULT_COMPANY_ID } });
   if (!checkout) return res.status(404).json({ message: 'Checkout record not found.' });
   if (!canAccessLocation(req, checkout.locationId)) return res.status(403).json({ message: 'Location access denied.' });
-  if (checkout.status === 'RETURNED') return res.status(409).json({ message: 'This asset has already been returned.' });
-  const updated = await prisma.assetCheckout.update({ where: { id: checkout.id, companyId: checkout.companyId }, data: {
-    status: 'RETURNED', returnedAt: new Date(), conditionIn: req.body.conditionIn || null,
-  } });
+  const [updated] = await prisma.assetCheckout.updateManyAndReturn({
+    where: { id: checkout.id, companyId: checkout.companyId, status: { not: 'RETURNED' } },
+    data: { status: 'RETURNED', returnedAt: new Date(), conditionIn: req.body.conditionIn || null },
+  });
+  if (!updated) return res.status(409).json({ message: 'This asset has already been returned.' });
   return res.json({ checkout: updated });
 });
 

@@ -40,6 +40,8 @@ None approved. The two dependency-audit exceptions in `docs/security-gates.md` a
 
 ## Enterprise 2.0 blueprint journey evidence
 
+See the [December 2026 blueprint audit](enterprise-2.0-blueprint-audit.md) for the current screen inventory, CI baseline and remaining development and release gates.
+
 The blueprint requires all ten journeys to pass against the hosted staging
 candidate. The local, CI, and component evidence below leaves that release
 gate open.
