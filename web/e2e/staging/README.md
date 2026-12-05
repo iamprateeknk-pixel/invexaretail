@@ -25,7 +25,7 @@ npx playwright test -c playwright.staging.config.js
 
 When a URL or test credential is missing, every spec **skips with an explanatory
 message** — the default CI run (mocked specs, no staging secrets) stays green.
-For a configured run, preflight reads the API's public `/meta` endpoint without credentials.
+For a configured run, preflight reads the public `/meta` endpoint on both the web and API origins without credentials.
 It requires the explicit staging marker (`INVEXA_ENV=staging`) and the expected release before any journey starts.
 The browser must send its API requests to `E2E_API_URL` directly. Use the
 same origin for both URLs if staging serves the workspace and API together.

@@ -72,7 +72,7 @@
   },
   "overrides": {
     "foreground-child": {
-      "cross-spawn": "7.1.0"
+      "cross-spawn": "7.1.1"
     },
     "effect": "^3.22.5",
     "@prisma/config": {

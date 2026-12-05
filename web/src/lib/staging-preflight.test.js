@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { verifyStagingReadiness, verifyStagingTarget } from '../../e2e/staging-preflight.js';
+import { verifyStagingOrigins, verifyStagingReadiness, verifyStagingTarget } from '../../e2e/staging-preflight.js';
 import { guardStagingBrowser } from '../../e2e/staging-browser.js';
 
 test('staging browser blocks unexpected API origins and redirects before following them', async () => {
@@ -24,6 +24,8 @@ test('staging browser blocks unexpected API origins and redirects before followi
   assert.deepEqual(await run('https://staging.example.test/api/v1/auth/login', { status: 307 }), ['fetch', 'abort']);
   assert.deepEqual(await run('https://workspace.example.test/', { method: 'GET', navigation: true, status: 302 }), ['fetch', 'abort']);
   assert.deepEqual(await run('https://staging.example.test/api/v1/auth/login'), ['fetch', 'fulfill']);
+  assert.deepEqual(await run('https://staging.example.test/api/v1/items', { method: 'GET', status: 302 }), ['fetch', 'abort']);
+  assert.deepEqual(await run('https://staging.example.test/api/v1/events', { method: 'GET' }), ['continue']);
   assert.deepEqual(await run('https://workspace.example.test/assets/app.js', { method: 'GET' }), ['continue']);
 });
 
@@ -57,4 +59,19 @@ test('hosted staging preflight requires matching database and worker readiness',
   await assert.rejects(verify({ ...api, persistence: 'memory' }), /\/ready did not/);
   await assert.rejects(verify(api, { ...worker, release: '012345abcdef' }), /\/ready\/worker did not/);
   await assert.rejects(verify(api, { ...worker, state: 'degraded' }), /\/ready\/worker did not/);
+});
+
+test('staging verifies the web origin independently before sending credentials', async () => {
+  const release = 'abcdef123456';
+  const origins = [];
+  await assert.rejects(verifyStagingOrigins('https://workspace.example.test', 'https://api.example.test', release, async (url) => {
+    origins.push(url.origin);
+    return Response.json({
+      ok: true,
+      service: 'retail-inventory-api',
+      environment: url.hostname === 'api.example.test' ? 'staging' : 'production',
+      release,
+    });
+  }), /staging deployment/);
+  assert.deepEqual(origins, ['https://api.example.test', 'https://workspace.example.test']);
 });

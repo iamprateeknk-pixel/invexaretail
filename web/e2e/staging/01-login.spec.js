@@ -1,5 +1,5 @@
 import { expect, request, test } from '@playwright/test';
-import { PASSWORD, apiLogin, guardStaging, openStagingWorkspace, signInViaUi } from './staging-support.js';
+import { API_URL, PASSWORD, apiLogin, guardStaging, openStagingWorkspace, signInViaUi } from './staging-support.js';
 import { measureWorkspaceStartup } from '../workspace-startup.js';
 
 // Golden journey 1 — login (audit R10).
@@ -13,7 +13,7 @@ import { measureWorkspaceStartup } from '../workspace-startup.js';
 guardStaging(test);
 
 test('API: wrong password is rejected, right password returns a token and a company', async () => {
-  const ctx = await request.newContext({ baseURL: process.env.E2E_API_URL, maxRedirects: 0 });
+  const ctx = await request.newContext({ baseURL: API_URL, maxRedirects: 0 });
   try {
     const bad = await ctx.post('/api/v1/auth/login', {
       data: { email: process.env.E2E_EMAIL, password: `${PASSWORD}-wrong` },
@@ -69,7 +69,8 @@ test('browser: a stale access token refreshes the same user and company on reloa
   expect(identity.id).toBeTruthy();
   expect(identity.companyId).toBeTruthy();
 
-  const refresh = page.waitForResponse((response) => response.url() === `${process.env.E2E_API_URL}/api/v1/auth/refresh-token`);
+  const refreshUrl = new URL('/api/v1/auth/refresh-token', API_URL).href;
+  const refresh = page.waitForResponse(refreshUrl);
   await page.reload();
   expect((await refresh).status()).toBe(200);
   await expect(page.getByRole('button', { name: 'Account menu' })).toBeVisible();
