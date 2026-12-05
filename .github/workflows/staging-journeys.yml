@@ -32,6 +32,23 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      - name: Verify staging release and readiness
+        env:
+          E2E_API_URL: ${{ vars.E2E_API_URL }}
+          E2E_WEB_URL: ${{ vars.E2E_WEB_URL }}
+        run: |
+          set -euo pipefail
+          export E2E_EXPECTED_RELEASE="${GITHUB_SHA:0:12}"
+          node --input-type=module <<'JS'
+          import { verifyStagingOrigins, verifyStagingReadiness } from './e2e/staging-preflight.js';
+          for (const name of ['E2E_API_URL', 'E2E_WEB_URL']) {
+            const value = URL.parse(process.env[name]);
+            if (!value || value.protocol !== 'https:' || value.username || value.password ||
+                value.pathname !== '/' || value.search || value.hash) throw new Error(name + ' must be an HTTPS origin.');
+          }
+          await verifyStagingOrigins(process.env.E2E_WEB_URL, process.env.E2E_API_URL, process.env.E2E_EXPECTED_RELEASE);
+          await verifyStagingReadiness(process.env.E2E_API_URL, process.env.E2E_EXPECTED_RELEASE);
+          JS
       - name: Install locked dependencies and Chromium
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
@@ -69,12 +86,7 @@ jobs:
           set -euo pipefail
           export E2E_EXPECTED_RELEASE="${GITHUB_SHA:0:12}"
           node --input-type=module <<'JS'
-          import { verifyStagingReadiness, verifyStagingTarget } from './e2e/staging-preflight.js';
-          for (const name of ['E2E_API_URL', 'E2E_WEB_URL']) {
-            const value = URL.parse(process.env[name]);
-            if (!value || value.protocol !== 'https:' || value.username || value.password ||
-                value.pathname !== '/' || value.search || value.hash) throw new Error(name + ' must be an HTTPS origin.');
-          }
+          import { verifyStagingReadiness } from './e2e/staging-preflight.js';
           for (const name of ['E2E_EMAIL', 'E2E_PASSWORD', 'E2E_PICKER_EMAIL', 'E2E_PICKER_PASSWORD',
             'E2E_SECOND_PICKER_EMAIL', 'E2E_SECOND_PICKER_PASSWORD', 'E2E_TRANSFER_SOURCE',
             'E2E_TRANSFER_DESTINATION', 'E2E_COUNT_LOCATION', 'E2E_ORDER_LOCATION', 'E2E_IMPORT_LOCATION',
@@ -83,9 +95,6 @@ jobs:
             'E2E_SHARED_SKU', 'E2E_SECOND_COMPANY_EMAIL', 'E2E_SECOND_COMPANY_PASSWORD',
             'E2E_STUDIO_COMPANY_ID', 'E2E_CONTROL_EMAIL', 'E2E_CONTROL_PASSWORD']) {
             if (!process.env[name]?.trim()) throw new Error('Configure ' + name + ' in the staging environment.');
-          }
-          for (const origin of new Set([process.env.E2E_API_URL, process.env.E2E_WEB_URL])) {
-            await verifyStagingTarget(origin, process.env.E2E_EXPECTED_RELEASE);
           }
           await verifyStagingReadiness(process.env.E2E_API_URL, process.env.E2E_EXPECTED_RELEASE);
           JS
