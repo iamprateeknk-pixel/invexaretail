@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { exchangeSessionHandoff, handoffCodeFromHash, controlRequest, readControlSession, writeControlSession } from './control-api';
+import { useCompanyResource } from './use-company-resource';
 
 function stripeSessionFromLocation() {
   const hash = String(globalThis.location?.hash ?? '');
@@ -47,8 +48,6 @@ export function useControlSession() {
   const [runtime, setRuntime] = useState(null);
   const [health, setHealth] = useState(null);
   const [healthError, setHealthError] = useState('');
-  const [billing, setBilling] = useState(null);
-  const [integrations, setIntegrations] = useState(null);
   const [userEmail, setUserEmail] = useState('');
   const [userName, setUserName] = useState('');
   const [userRole, setUserRole] = useState('STORE_USER');
@@ -59,14 +58,11 @@ export function useControlSession() {
   const [createdTenant, setCreatedTenant] = useState(null);
   const [auditEvents, setAuditEvents] = useState([]);
   const [nextPlanId, setNextPlanId] = useState(session?.company?.planId ?? 'pro');
-  const [createdApiKey, setCreatedApiKey] = useState(null);
-  const [webhookUrl, setWebhookUrl] = useState('https://example.com/invexa-hooks');
-  const [webhookEvents, setWebhookEvents] = useState(['stock.low']);
-  const [createdWebhook, setCreatedWebhook] = useState(null);
-
   const platformToken = session?.platformToken;
   const controlToken = session?.controlToken;
   const company = session?.company;
+  const billingResource = useCompanyResource(controlToken, '/control/v1/billing');
+  const integrationsResource = useCompanyResource(controlToken, '/control/v1/integrations');
 
   function persist(next) {
     writeControlSession(next);
@@ -122,6 +118,7 @@ export function useControlSession() {
   }
 
   async function exitCompany() {
+    setLoading(true);
     try {
       if (controlToken) {
         await controlRequest('/control/v1/sessions/exit', { token: controlToken, method: 'POST' });
@@ -134,27 +131,26 @@ export function useControlSession() {
       user: session.user,
       companies,
     });
+    setLoading(false);
     toast.message('Company session closed. Re-select to continue.');
   }
 
   async function refreshLocked() {
     if (!controlToken) return;
-    const [draftResult, usersResult, runtimeResult, billingResult, integrationsResult, auditResult] = await Promise.allSettled([
+    const [draftResult, usersResult, runtimeResult, auditResult] = await Promise.allSettled([
       controlRequest('/studio/v1/draft', { token: controlToken }),
       controlRequest('/control/v1/users', { token: controlToken }),
       controlRequest('/studio/v1/runtime', { token: controlToken }),
-      controlRequest('/control/v1/billing', { token: controlToken }),
-      controlRequest('/control/v1/integrations', { token: controlToken }),
       controlRequest('/control/v1/audit', { token: controlToken }),
+      billingResource.refresh(),
+      integrationsResource.refresh(),
       refreshHealth(),
     ]);
     if (draftResult.status === 'fulfilled') setDraft(draftResult.value.draft);
     if (usersResult.status === 'fulfilled') setUsers(usersResult.value.users);
     if (runtimeResult.status === 'fulfilled') setRuntime(runtimeResult.value.runtime);
-    if (billingResult.status === 'fulfilled') setBilling(billingResult.value);
-    if (integrationsResult.status === 'fulfilled') setIntegrations(integrationsResult.value);
     if (auditResult.status === 'fulfilled') setAuditEvents(Array.isArray(auditResult.value.events) ? auditResult.value.events : []);
-    const firstFailure = [draftResult, usersResult, runtimeResult, billingResult, integrationsResult]
+    const firstFailure = [draftResult, usersResult, runtimeResult]
       .find((result) => result.status === 'rejected');
     if (firstFailure) {
       throw firstFailure.reason;
@@ -211,7 +207,7 @@ export function useControlSession() {
           body: { sessionId },
         });
         if (cancelled) return;
-        setBilling(confirmed);
+        billingResource.update(() => confirmed);
         setSection('billing');
         setError('');
         toast.success('Stripe payment confirmed');
@@ -230,13 +226,6 @@ export function useControlSession() {
       globalThis.removeEventListener?.('hashchange', confirmStripeFromHash);
     };
   }, [controlToken]);
-
-  useEffect(() => {
-    if (!controlToken || section !== 'integrations') return;
-    controlRequest('/control/v1/integrations', { token: controlToken })
-      .then(setIntegrations)
-      .catch((caught) => setError(caught.message));
-  }, [section, controlToken]);
 
   return {
     session,
@@ -264,10 +253,9 @@ export function useControlSession() {
     healthError,
     refreshHealth,
     setHealth,
-    billing,
-    setBilling,
-    integrations,
-    setIntegrations,
+    billing: billingResource.data,
+    billingResource,
+    integrationsResource,
     userEmail,
     setUserEmail,
     userName,
@@ -288,14 +276,6 @@ export function useControlSession() {
     setAuditEvents,
     nextPlanId,
     setNextPlanId,
-    createdApiKey,
-    setCreatedApiKey,
-    webhookUrl,
-    setWebhookUrl,
-    webhookEvents,
-    setWebhookEvents,
-    createdWebhook,
-    setCreatedWebhook,
     platformToken,
     controlToken,
     company,
