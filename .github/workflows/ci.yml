@@ -69,6 +69,24 @@ jobs:
       - name: Build the final API runtime image
         run: docker build --tag invexa-api:ci .
 
+      - name: Record the final API image npm inventory
+        run: |
+          docker run --rm --network none invexa-api:ci npm sbom --package-lock-only --omit=dev --sbom-format cyclonedx --sbom-type application > "$RUNNER_TEMP/api.npm.cdx.json"
+          jq -e '.bomFormat == "CycloneDX" and (.components | length > 0)' "$RUNNER_TEMP/api.npm.cdx.json" >/dev/null
+          image_id="$(docker image inspect --format '{{.Id}}' invexa-api:ci)"
+          jq -n --arg commit "$GITHUB_SHA" --arg imageId "$image_id" \
+            '{commit: $commit, imageId: $imageId}' > "$RUNNER_TEMP/api-image.json"
+
+      - name: Upload the API image npm inventory
+        uses: actions/upload-artifact@v7
+        with:
+          name: api-image-inventory-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/api.npm.cdx.json
+            ${{ runner.temp }}/api-image.json
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Migrate and verify Postgres from the final API image
         env:
           DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/invexa_ci
