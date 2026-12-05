@@ -3,7 +3,7 @@
 // travels in a short-lived signed token (see signPasskeyCeremony in otp-auth.ts).
 import {
   generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse,
-  type AuthenticationResponseJSON, type AuthenticatorTransportFuture, type RegistrationResponseJSON,
+  type AuthenticationResponseJSON, type AuthenticatorTransport, type RegistrationResponseJSON,
 } from '@simplewebauthn/server';
 import type { PasskeyRecord } from './passkey-store.js';
 
@@ -17,7 +17,7 @@ export function passkeyConfig(env: NodeJS.ProcessEnv = process.env): PasskeyConf
   return { rpID, rpName: env.WEBAUTHN_RP_NAME?.trim() || 'Invexa Retail', origins };
 }
 
-const toTransports = (values: string[]) => values as AuthenticatorTransportFuture[];
+const toTransports = (values: string[]) => values as AuthenticatorTransport[];
 
 export async function registrationOptions(config: PasskeyConfig, user: { id: string; email: string; name: string }, existing: PasskeyRecord[]) {
   return generateRegistrationOptions({
