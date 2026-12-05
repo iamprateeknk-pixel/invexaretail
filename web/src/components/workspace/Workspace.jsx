@@ -1,4 +1,5 @@
-import { Component, lazy, Suspense } from 'react';
+import { lazy, Suspense } from 'react';
+import { PageErrorBoundary } from '../PageErrorBoundary';
 import { useWorkspace } from './WorkspaceContext';
 import { canAccessSection, getRoleHome } from '../../lib/permissions';
 import { DashboardPage } from './pages/DashboardPage';
@@ -63,26 +64,6 @@ const SECTION_PAGES = {
   entity: Entity360Page,
 };
 
-class WorkspacePageBoundary extends Component {
-  state = { failed: false };
-
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-
-  render() {
-    if (!this.state.failed) return this.props.children;
-    return (
-      <ErrorState
-        title="Could not open this page"
-        description="Open another section or reload the workspace if the page is still unavailable. Reloading discards unsaved changes."
-        retryLabel="Reload workspace"
-        onRetry={() => window.location.reload()}
-      />
-    );
-  }
-}
-
 export function Workspace() {
   const { activeSection, role, navigateTo, hiddenModules, landingPending } = useWorkspace();
   if (landingPending) return <LoadingState label="Loading your workspace…" />;
@@ -100,10 +81,17 @@ export function Workspace() {
   }
   // Every page except the dashboard is its own chunk, fetched when first opened.
   return (
-    <WorkspacePageBoundary key={Page === CountsPage ? 'counts' : activeSection}>
+    <PageErrorBoundary key={Page === CountsPage ? 'counts' : activeSection} fallback={
+      <ErrorState
+        title="Could not open this page"
+        description="Open another section or reload the workspace if the page is still unavailable. Reloading discards unsaved changes."
+        retryLabel="Reload workspace"
+        onRetry={() => window.location.reload()}
+      />
+    }>
       <Suspense fallback={<LoadingState label="Loading…" />}>
         <Page />
       </Suspense>
-    </WorkspacePageBoundary>
+    </PageErrorBoundary>
   );
 }
