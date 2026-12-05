@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import TransferEvidenceGallery from './components/TransferEvidenceGallery';
 import ItemPhotoGallery from './components/ItemPhotoGallery';
 import ItemSerialPanel from './components/ItemSerialPanel';
@@ -6,7 +6,7 @@ import ItemForecastPanel from './components/ItemForecastPanel';
 import ItemPricingPanel from './components/ItemPricingPanel';
 import ItemMasterPanel from './components/ItemMasterPanel';
 import { LoginCard } from './components/auth/LoginCard';
-import { ControlPlaneApp } from './control-plane/ControlPlaneApp';
+import { PageErrorBoundary } from './components/PageErrorBoundary';
 import { isControlPlaneRoute } from './control-plane/control-route';
 import { Workspace } from './components/workspace/Workspace';
 import { WorkspaceChrome } from './components/workspace/WorkspaceChrome';
@@ -14,7 +14,10 @@ import { WorkspaceDialogs } from './components/workspace/WorkspaceDialogs';
 import { WorkspaceProvider, useWorkspace } from './components/workspace/WorkspaceContext';
 import { useWorkspaceApp } from './hooks/useWorkspaceApp';
 import { API_BASE } from './lib/api-client';
+import { ErrorState, LoadingState } from '@/components/ui/feedback-states';
 import { Toaster } from '@/components/ui/sonner';
+
+const ControlPlaneApp = lazy(() => import('./control-plane/ControlPlaneApp').then((module) => ({ default: module.ControlPlaneApp })));
 
 function useLocationHash() {
   const [hash, setHash] = useState(() => window.location.hash);
@@ -169,16 +172,37 @@ function AppShell() {
   );
 }
 
-function App() {
-  const hash = useLocationHash();
+function RetailWorkspace() {
   const workspace = useWorkspaceApp();
-  if (isControlPlaneRoute(hash)) {
-    return <ControlPlaneApp />;
-  }
   return (
     <WorkspaceProvider value={workspace}>
       <AppShell />
     </WorkspaceProvider>
+  );
+}
+
+function App() {
+  const hash = useLocationHash();
+  const isControlPlane = isControlPlaneRoute(hash);
+  useEffect(() => {
+    if (isControlPlane) {
+      document.documentElement.classList.toggle('dark', localStorage.getItem('invexa_theme') === 'dark');
+    }
+  }, [isControlPlane]);
+  if (!isControlPlane) return <RetailWorkspace />;
+  return (
+    <PageErrorBoundary fallback={
+      <ErrorState
+        title="Could not open the Control Plane"
+        description="Reload the page and try again."
+        retryLabel="Reload Control Plane"
+        onRetry={() => window.location.reload()}
+      />
+    }>
+      <Suspense fallback={<LoadingState label="Opening the Control Plane…" className="min-h-svh" />}>
+        <ControlPlaneApp />
+      </Suspense>
+    </PageErrorBoundary>
   );
 }
 
