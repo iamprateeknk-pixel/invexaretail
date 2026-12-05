@@ -412,3 +412,27 @@ test('Assets lets staff retry the register and cancel a return without posting i
   expect(returns).toEqual([{ conditionIn: 'Case scratched' }, { conditionIn: 'Case scratched' }]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
+
+test('phone shortcuts use permitted picker queues and leave tablet navigation in the drawer', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await signIn(page, 'WAREHOUSE_PICKER');
+  const shortcuts = page.getByRole('navigation', { name: 'Phone shortcuts' });
+  const picking = shortcuts.getByRole('button', { name: 'Picking & receiving' });
+  await expect(picking).toBeVisible();
+  await expect(shortcuts.getByRole('button', { name: 'Administration' })).toHaveCount(0);
+  await shortcuts.getByRole('button', { name: 'Bins & putaway' }).press('Enter');
+  await expect.poll(() => currentSection(page)).toBe('putaway');
+  await expect(shortcuts.getByRole('button', { name: 'Bins & putaway' })).toHaveAttribute('aria-current', 'page');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+
+  const browse = shortcuts.getByRole('button', { name: 'Browse all pages' });
+  await browse.press('Enter');
+  await expect(page.getByRole('navigation', { name: 'Primary navigation' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(browse).toBeFocused();
+
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await expect(shortcuts).toBeHidden();
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await expect(page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Bins & putaway' })).toBeVisible();
+});
