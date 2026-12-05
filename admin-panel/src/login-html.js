@@ -30,16 +30,36 @@ export function controlPlaneHtml(apiBase, webAppUrl) {
     <title>Invexa Control Plane</title>
     <style>
       :root {
+        color-scheme: light;
         --background: oklch(0.97 0.01 265);
-        --foreground: oklch(0.21 0.03 265);
+        --foreground: #14243c;
         --card: oklch(1 0 0);
         --muted: oklch(0.5 0.03 265);
-        --primary: oklch(0.6 0.15 165);
-        --primary-foreground: oklch(0.99 0.01 165);
+        --primary: #20578a;
+        --primary-foreground: #fff;
+        --ring: #137e77;
         --border: oklch(0.91 0.01 265);
-        --destructive: oklch(0.58 0.22 27);
-        --radius: 12px;
+        --control-border: #77869a;
+        --error-text: #982923;
+        --error-surface: #fff1ef;
+        --radius: 0.65rem;
         font-family: Inter, "Segoe UI", sans-serif;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          color-scheme: dark;
+          --background: oklch(0.18 0.02 265);
+          --foreground: #e9eff7;
+          --card: oklch(0.22 0.02 265);
+          --muted: oklch(0.73 0.02 265);
+          --primary: #8abdf2;
+          --primary-foreground: #14243c;
+          --ring: #67d9cd;
+          --border: oklch(1 0 0 / 12%);
+          --control-border: #77869a;
+          --error-text: #ffc0bb;
+          --error-surface: #442521;
+        }
       }
       * { box-sizing: border-box; }
       html, body, #root { min-height: 100%; margin: 0; }
@@ -56,26 +76,28 @@ export function controlPlaneHtml(apiBase, webAppUrl) {
       form { display: grid; gap: 14px; }
       label { display: grid; gap: 6px; font-size: 14px; font-weight: 600; }
       input {
-        width: 100%; height: 40px; border: 1px solid var(--border); border-radius: 8px; padding: 0 12px;
-        font: inherit; background: #fff; color: var(--foreground);
+        width: 100%; min-height: 44px; border: 1px solid var(--control-border); border-radius: 8px; padding: 8px 12px;
+        font: inherit; background: var(--card); color: var(--foreground);
       }
-      input:focus { outline: 3px solid color-mix(in oklch, var(--primary) 35%, white); border-color: var(--primary); }
+      :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
       button {
-        height: 40px; border: 0; border-radius: 8px; background: var(--primary); color: var(--primary-foreground);
+        min-height: 44px; padding: 8px 14px; border: 0; border-radius: 8px;
+        background: var(--primary); color: var(--primary-foreground);
         font: inherit; font-weight: 600; cursor: pointer;
       }
       button:disabled { opacity: 0.6; cursor: not-allowed; }
-      button.secondary { background: transparent; color: var(--foreground); border: 1px solid var(--border); }
+      button.secondary { background: transparent; color: var(--foreground); border: 1px solid var(--control-border); }
       .error {
         margin: 0; padding: 10px 12px; border-radius: 8px;
-        border: 1px solid color-mix(in oklch, var(--destructive) 35%, white);
-        background: color-mix(in oklch, var(--destructive) 8%, white); color: var(--destructive); font-size: 13px;
+        border: 1px solid currentColor;
+        background: var(--error-surface); color: var(--error-text); font-size: 14px;
       }
       .panel { min-height: 100vh; padding: 32px 24px; }
       .panel-inner { max-width: 880px; margin: 0 auto; display: grid; gap: 20px; }
-      .row { display: flex; justify-content: space-between; gap: 12px; align-items: center; }
-      .companies { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
-      .company { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; display: grid; gap: 12px; }
+      .row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; align-items: start; }
+      .row .lede { margin-bottom: 0; }
+      .companies { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
+      .company { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; display: grid; gap: 12px; overflow-wrap: anywhere; }
       .company p { margin: 0; color: var(--muted); font-size: 13px; }
       [hidden] { display: none !important; }
     </style>
@@ -85,8 +107,8 @@ export function controlPlaneHtml(apiBase, webAppUrl) {
       <main class="login-shell" id="login-view">
         <section class="card">
           <p class="eyebrow">Invexa Platform</p>
-          <h1>Control Plane</h1>
-          <p class="lede">Super Admin login. Company configuration requires a hard-locked session.</p>
+          <h1 id="login-heading" tabindex="-1">Control Plane</h1>
+          <p class="lede">Sign in as a Super Admin to manage a company.</p>
           <form id="login-form">
             <label for="control-email">
               Email
@@ -106,12 +128,13 @@ export function controlPlaneHtml(apiBase, webAppUrl) {
           <div class="row">
             <div>
               <p class="eyebrow">Platform Super Admin</p>
-              <h1>Select one company</h1>
-              <p class="lede">Lock a company session to manage users, studio, and billing.</p>
+              <h1 id="company-heading" tabindex="-1">Select one company</h1>
+              <p class="lede">Lock your session to a company to manage its users, Studio and billing.</p>
             </div>
             <button type="button" class="secondary" id="sign-out-companies">Sign out</button>
           </div>
           <p class="error" id="company-error" role="alert" hidden></p>
+          <p class="lede" id="company-empty" hidden>No companies are available for this account.</p>
           <div class="companies" id="company-list"></div>
         </div>
       </main>
@@ -120,11 +143,13 @@ export function controlPlaneHtml(apiBase, webAppUrl) {
           <div class="row">
             <div>
               <p class="eyebrow">Control Plane</p>
-              <h1>Redirecting…</h1>
-              <p class="lede">Taking you to the Control Plane dashboard.</p>
+              <h1 id="locked-heading" tabindex="-1">Open the Control Plane</h1>
+              <p class="lede" id="handoff-status" role="status">Opening the workspace…</p>
             </div>
             <button type="button" class="secondary" id="sign-out-locked">Sign out</button>
           </div>
+          <p class="error" id="handoff-error" role="alert" hidden></p>
+          <div><button type="button" id="retry-handoff" hidden>Retry opening workspace</button></div>
         </div>
       </main>
     </div>
@@ -132,7 +157,6 @@ export function controlPlaneHtml(apiBase, webAppUrl) {
       const API_BASE = ${JSON.stringify(api)};
       const WEB_APP_URL = ${JSON.stringify(web)};
       const STORAGE_KEY = "invexa_control_session";
-      let handoffStarted = false;
       const loginView = document.getElementById("login-view");
       const companyView = document.getElementById("company-view");
       const lockedView = document.getElementById("locked-view");
@@ -140,6 +164,9 @@ export function controlPlaneHtml(apiBase, webAppUrl) {
       const loginError = document.getElementById("login-error");
       const companyError = document.getElementById("company-error");
       const companyList = document.getElementById("company-list");
+      const handoffError = document.getElementById("handoff-error");
+      const handoffStatus = document.getElementById("handoff-status");
+      const retryHandoff = document.getElementById("retry-handoff");
       const signInButton = document.getElementById("sign-in");
       const emailInput = document.getElementById("control-email");
       const passwordInput = document.getElementById("control-password");
@@ -189,6 +216,25 @@ export function controlPlaneHtml(apiBase, webAppUrl) {
         return payload;
       }
 
+      async function openWorkspace(session) {
+        const controlToken = session.controlToken;
+        showError(handoffError, "");
+        retryHandoff.hidden = true;
+        handoffStatus.hidden = false;
+        try {
+          // Only a one-time code goes in the URL.
+          const result = await controlRequest("/control/v1/sessions/handoff", { token: controlToken, method: "POST", body: { session: session } });
+          if (readSession()?.controlToken !== controlToken) return;
+          clearSession();
+          window.location.href = WEB_APP_URL + "/#/control?code=" + encodeURIComponent(result.code);
+        } catch (error) {
+          if (readSession()?.controlToken !== controlToken) return;
+          handoffStatus.hidden = true;
+          showError(handoffError, error.message || "Could not open the Control Plane");
+          retryHandoff.hidden = false;
+        }
+      }
+
       function render(session) {
         const platformToken = session && session.platformToken;
         const controlToken = session && session.controlToken;
@@ -196,19 +242,8 @@ export function controlPlaneHtml(apiBase, webAppUrl) {
           lockedView.hidden = false;
           loginView.hidden = true;
           companyView.hidden = true;
-          if (!handoffStarted) {
-            handoffStarted = true;
-            // Only a one-time code (single use, 60 s) goes in the URL, never the session itself.
-            controlRequest("/control/v1/sessions/handoff", { token: controlToken, method: "POST", body: { session: session } })
-              .then(function (result) {
-                clearSession();
-                window.location.href = WEB_APP_URL + "/#/control?code=" + encodeURIComponent(result.code);
-              })
-              .catch(function (error) {
-                handoffStarted = false;
-                showError(companyError, error && error.message ? error.message : "Could not open the Control Plane");
-              });
-          }
+          document.getElementById("locked-heading").focus();
+          void openWorkspace(session);
           return;
         }
         loginView.hidden = Boolean(platformToken);
@@ -216,13 +251,16 @@ export function controlPlaneHtml(apiBase, webAppUrl) {
         lockedView.hidden = true;
         if (platformToken) {
           const companies = (session && session.companies) || [];
+          document.getElementById("company-empty").hidden = companies.length > 0;
           companyList.innerHTML = companies.map(function (entry) {
             const disabled = entry.status !== "active" ? "disabled" : "";
             return '<article class="company"><div><h2>' + escapeHtml(entry.name) + '</h2><p>' +
               escapeHtml(entry.id) + ' · ' + escapeHtml(entry.planId) + ' · ' + escapeHtml(entry.status) +
-              '</p></div><button type="button" data-company-id="' + escapeHtml(entry.id) + '" ' + disabled +
+              '</p></div><button type="button" aria-label="Lock session for ' + escapeHtml(entry.name) +
+              '" data-company-id="' + escapeHtml(entry.id) + '" ' + disabled +
               '>Lock session</button></article>';
           }).join("");
+          document.getElementById("company-heading").focus();
         }
       }
 
@@ -271,6 +309,8 @@ export function controlPlaneHtml(apiBase, webAppUrl) {
             method: "POST",
             body: { companyId: button.getAttribute("data-company-id") },
           });
+          const current = readSession();
+          if (current?.platformToken !== session.platformToken || current.controlToken) return;
           writeSession({
             ...session,
             controlToken: selected.token,
@@ -279,6 +319,7 @@ export function controlPlaneHtml(apiBase, webAppUrl) {
           });
           render(readSession());
         } catch (caught) {
+          if (readSession()?.platformToken !== session.platformToken || companyView.hidden) return;
           showError(companyError, caught instanceof Error ? caught.message : "Company lock failed");
           button.disabled = false;
         }
@@ -289,10 +330,18 @@ export function controlPlaneHtml(apiBase, webAppUrl) {
         showError(loginError, "");
         showError(companyError, "");
         render(null);
+        document.getElementById("login-heading").focus();
       }
 
       document.getElementById("sign-out-companies").addEventListener("click", signOut);
       document.getElementById("sign-out-locked").addEventListener("click", signOut);
+      retryHandoff.addEventListener("click", function () {
+        const session = readSession();
+        if (session?.controlToken) {
+          document.getElementById("locked-heading").focus();
+          void openWorkspace(session);
+        }
+      });
 
       // Linked sign-in from the Windows app (#link=<one-time code>). The code is removed from the
       // address bar before anything else, then traded once for a platform session.
