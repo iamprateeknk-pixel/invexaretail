@@ -134,6 +134,42 @@ integration('P0-SEC-002 PATCH /asset-checkouts/:id/return: another company\'s ch
   });
 });
 
+integration('asset returns are read-only for auditors and recorded only once across concurrent requests', async () => {
+  const owner = await makeFixture();
+  const auditorId = `asset-auditor-${randomUUID()}`;
+  const email = `${auditorId}@test.invexa.local`;
+  await prisma.user.create({ data: {
+    id: auditorId, name: 'Asset auditor', email, passwordHash: 'x', role: 'AUDITOR',
+    assignedLocations: '[]', companyId: owner.companyId,
+  } });
+  createEnhancedUser({
+    id: auditorId, companyId: owner.companyId, email, name: 'Asset auditor',
+    role: 'AUDITOR', branchIds: [], locationIds: [], passwordHash: 'x', status: 'active',
+  });
+  const auditorToken = generateJWT(auditorId, owner.companyId);
+  const row = await prisma.assetCheckout.create({ data: {
+    itemId: owner.itemId, locationId: owner.locationId, assigneeName: 'Alice',
+    createdById: owner.userId, companyId: owner.companyId,
+  } });
+  await withServer(async (call) => {
+    const auditorList = await call('GET', '/asset-checkouts', auditorToken);
+    assert.equal(auditorList.status, 200);
+    assert.ok(auditorList.body.checkouts.some((checkout: { id: string }) => checkout.id === row.id));
+    const path = `/asset-checkouts/${row.id}/return`;
+    assert.equal((await call('PATCH', path, auditorToken, { conditionIn: 'Unauthorized' })).status, 403);
+    assert.equal((await prisma.assetCheckout.findUniqueOrThrow({ where: { id: row.id } })).status, 'CHECKED_OUT');
+
+    const results = await Promise.all(['Good', 'Scratched'].map((conditionIn) =>
+      call('PATCH', path, owner.token, { conditionIn })));
+    assert.deepEqual(results.map((result) => result.status).sort(), [200, 409]);
+    const accepted = results.find((result) => result.status === 200)!;
+    const persisted = await prisma.assetCheckout.findUniqueOrThrow({ where: { id: row.id } });
+    assert.equal(persisted.status, 'RETURNED');
+    assert.equal(persisted.conditionIn, accepted.body.checkout.conditionIn);
+    assert.equal(persisted.returnedAt?.toISOString(), accepted.body.checkout.returnedAt);
+  });
+});
+
 // ---- P0-SEC-003 -----------------------------------------------------------
 
 integration('P0-SEC-003 comments: a foreign entity id is a 404 on read and write, and threads never cross companies', async () => {
