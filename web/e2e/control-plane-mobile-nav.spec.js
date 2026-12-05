@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 test.use({ viewport: { width: 390, height: 844 } });
 
 test('a locked Control Plane session can reach all sections on a phone-width screen', async ({ page }) => {
-  await page.route('**/api/v1/**', async (route) => {
+  await page.route(/\/(?:control|studio)\/v1\//, async (route) => {
     const path = new URL(route.request().url()).pathname;
     const payload = path.endsWith('/studio/v1/draft') ? { draft: null }
       : path.endsWith('/control/v1/users') ? { users: [] }
@@ -35,5 +35,6 @@ test('a locked Control Plane session can reach all sections on a phone-width scr
 
   await mobileNavigation.getByRole('button', { name: 'Health' }).click();
   await expect(mobileNavigation.getByRole('button', { name: 'Health' })).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByRole('heading', { name: 'Health' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Health', exact: true })).toBeVisible();
+  await expect(page.getByText('Control Plane healthy', { exact: true })).toBeVisible();
 });

@@ -106,7 +106,7 @@ async function runPage(hash, fetchImpl) {
   const script = html.slice(html.lastIndexOf('<script>') + 8, html.lastIndexOf('</script>'));
   const elements = new Map();
   const element = (id) => {
-    if (!elements.has(id)) elements.set(id, { id, hidden: false, textContent: '', innerHTML: '', value: '', disabled: false, addEventListener() {} });
+    if (!elements.has(id)) elements.set(id, { id, hidden: false, textContent: '', innerHTML: '', value: '', disabled: false, addEventListener() {}, focus() {} });
     return elements.get(id);
   };
   const storage = new Map();
