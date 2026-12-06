@@ -24,6 +24,19 @@ export function useWorkspaceProcurement({
   const [purchasePlan, setPurchasePlan] = useState(null);
   const [purchaseOrderForm, setPurchaseOrderForm] = useState({ supplierId: '', locationId: '', itemId: '', quantity: 1, unitCost: 0, expectedAt: '', notes: '' });
 
+  async function refreshBranchRequests(decidedId) {
+    const current = (result) => result?.token === authToken && result.attempt === registerAttempt;
+    setRegisterResult((result) => current(result) && result.purchaser ? {
+      ...result, purchaser: { ...result.purchaser, branchRequests: result.purchaser.branchRequests.filter(({ id }) => id !== decidedId) },
+    } : result);
+    try {
+      const purchaser = await apiRequest('/api/v1/purchase-orders/workspace', { headers: { Authorization: `Bearer ${authToken}` } });
+      setRegisterResult((result) => current(result) ? { ...result, purchaser } : result);
+    } catch {
+      showToast('The decision was saved. Refresh purchasing to see the latest branch requests.', 'error');
+    }
+  }
+
   useEffect(() => {
     if (!authToken || activeSection !== 'purchase-orders') return;
     const controller = new AbortController();
@@ -181,6 +194,7 @@ export function useWorkspaceProcurement({
     suppliers,
     purchaseOrders,
     purchaseRegister,
+    refreshBranchRequests,
     loadOlderPurchaseOrders,
     retryPurchaseRegister: () => setRegisterAttempt((attempt) => attempt + 1),
     receivingPurchaseOrder,
