@@ -7,9 +7,9 @@
 // repository exists to make structurally impossible to repeat).
 import { prisma } from '../db.js';
 import { databaseEnabled } from '../persistence.js';
-import { itemsForCompany, ownerOfItem } from '../saas/tenant-scope.js';
+import { companyOwnsLocation, itemsForCompany, ownerOfItem } from '../saas/tenant-scope.js';
 import { itemRowToRecord } from '../item-record-mapper.js';
-import { items as memoryItems, type ItemRecord } from '../repository.js';
+import { items as memoryItems, listStockLedgerForLocation, type ItemRecord } from '../repository.js';
 import type { TenantContext } from '../tenant-context.js';
 
 /** mrp is Decimal(14,2) in the database; item records (and the API built on them) carry a plain number. */
@@ -158,4 +158,20 @@ export async function listItemsForCompany(ctx: TenantContext, db: import('@prism
     return rows.map(itemRowToRecord);
   }
   return itemsForCompany(ctx.companyId, memoryItems);
+}
+
+/** Items and lots with a ledger row at this company location, including zero-balance rows. */
+export async function listStockedItemsAtLocation(ctx: TenantContext, locationId: string): Promise<ItemRecord[]> {
+  if (databaseEnabled) {
+    const scope = { companyId: ctx.companyId, locationId, location: { companyId: ctx.companyId } };
+    const rows = await prisma.item.findMany({
+      where: { companyId: ctx.companyId, stock: { some: scope } },
+      include: { lots: { where: { stock: { some: scope } } } },
+      orderBy: { id: 'asc' },
+    });
+    return rows.map(itemRowToRecord);
+  }
+  if (!companyOwnsLocation(ctx.companyId, locationId)) return [];
+  const itemIds = new Set(listStockLedgerForLocation(locationId).map((row) => row.itemId));
+  return itemsForCompany(ctx.companyId, memoryItems).filter((item) => itemIds.has(item.id));
 }

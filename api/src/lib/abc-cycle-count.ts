@@ -272,7 +272,7 @@ export function buildCycleCountPlan(input: {
   locationId: string;
   items: ItemRecord[];
   stock: StockLedgerRecord[];
-  assignments: CountAssignmentRecord[];
+  assignments: Array<Pick<CountAssignmentRecord, 'locationId' | 'itemId' | 'status'>>;
   /** Past counts, used to honour the cadence (an A item counted yesterday is not due again). */
   counts?: Array<{ itemId: string; locationId: string; createdAt: string }>;
   /** Items with sales at this location recently; enables the zero-balance trigger. */
