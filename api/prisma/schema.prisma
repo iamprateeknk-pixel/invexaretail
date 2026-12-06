@@ -15,6 +15,7 @@ enum Role {
   AUDITOR
   DIRECTOR
   PURCHASER
+  WAREHOUSE_MANAGER
 }
 
 enum UserStatus {

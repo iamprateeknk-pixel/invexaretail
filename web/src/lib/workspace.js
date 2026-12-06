@@ -40,6 +40,7 @@ export const ROLE_LABELS = {
   AUDITOR: 'Auditor',
   DIRECTOR: 'Director',
   PURCHASER: 'Purchaser',
+  WAREHOUSE_MANAGER: 'Warehouse Manager',
 };
 
 export const REPORT_TYPE_LABELS = {
@@ -93,6 +94,7 @@ export const NAVIGATION = [
     items: [
       { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
       { id: 'director', label: 'Company overview', icon: LayoutDashboard, roles: ['DIRECTOR'] },
+      { id: 'warehouse-workspace', label: 'Warehouse operations', icon: Truck, roles: ['WAREHOUSE_MANAGER'] },
     ],
   },
   {
@@ -139,7 +141,7 @@ export const NAVIGATION = [
   },
 ];
 
-export const hasDedicatedWorkspace = (role) => role === 'DIRECTOR' || role === 'PURCHASER';
+export const hasDedicatedWorkspace = (role) => role === 'DIRECTOR' || role === 'PURCHASER' || role === 'WAREHOUSE_MANAGER';
 
 export function navigationItemIsVisible(item, { role, hiddenModules = new Set() } = {}) {
   const hidden = hiddenModules instanceof Set ? hiddenModules : new Set(hiddenModules ?? []);
@@ -155,6 +157,7 @@ export const NAV_ENTITLEMENTS = {
   intelligence: 'ANALYTICS',
   integrations: 'INTEGRATIONS',
   'purchase-orders': 'PURCHASING',
+  'warehouse-workspace': 'WMS',
   transfers: 'WMS',
   picking: 'WMS',
   putaway: 'WMS',
@@ -206,6 +209,7 @@ export const PRIMARY_NAV_BY_ROLE = {
   AUDITOR: ['dashboard', 'reports', 'inventory', 'exceptions', 'approvals', 'command-center', 'alerts'],
   DIRECTOR: ['director'],
   PURCHASER: ['purchase-orders'],
+  WAREHOUSE_MANAGER: ['warehouse-workspace'],
 };
 export const MAX_PRIMARY_NAV = 8;
 
@@ -226,6 +230,7 @@ export function splitNavigation(groups, role) {
 export const PAGE_META = {
   dashboard: ['Operations overview', 'Live work, stock risk and performance across your locations.'],
   director: ['Company overview', 'Compare stock value, count accuracy, expiry exposure and open exceptions by location.'],
+  'warehouse-workspace': ['Warehouse operations', 'Track picking, inspect sealed cartons and dispatch verified transfers.'],
   inventory: ['Items and stock', 'Search current stock, inspect lots and open item-level details.'],
   'stock-update': ['Stock update', 'Add, remove or set branch stock manually or from a 5,000+ row lot-wise Excel file.'],
   'import-wizard': ['ERP file import', 'Preview, validate and post purchase, sales, return or opening-stock files in safe batches - then reconcile or reverse.'],

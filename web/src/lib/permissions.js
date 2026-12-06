@@ -50,6 +50,7 @@ const HOME_QUEUES = {
   AUDITOR: ['reports', 'command-center'],
   DIRECTOR: ['director'],
   PURCHASER: ['purchase-orders'],
+  WAREHOUSE_MANAGER: ['warehouse-workspace'],
 };
 
 export function getRoleHome(role, { hiddenModules } = {}) {

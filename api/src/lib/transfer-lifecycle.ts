@@ -64,6 +64,7 @@ const PATCH_TRANSITIONS: Record<Role, Partial<Record<TransferStatus, TransferSta
   AUDITOR: {},
   DIRECTOR: {},
   PURCHASER: {},
+  WAREHOUSE_MANAGER: { CONFIRMED: ['DISPATCHED'] },
 };
 
 export function allowedTransferTransitions(role: Role, from: TransferStatus): TransferStatus[] {

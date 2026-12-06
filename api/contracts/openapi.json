@@ -3665,7 +3665,8 @@
               "WAREHOUSE_PICKER",
               "AUDITOR",
               "DIRECTOR",
-              "PURCHASER"
+              "PURCHASER",
+              "WAREHOUSE_MANAGER"
             ]
           },
           "assignedLocationIds": {
@@ -6699,6 +6700,284 @@
           },
           "moreBranchRequests": {
             "type": "boolean"
+          }
+        }
+      },
+      "WarehouseTransferSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "source",
+          "destination",
+          "createdAt",
+          "lines",
+          "cartonCount",
+          "packed"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "destination": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lines": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cartonCount": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "packed": {
+            "type": "boolean"
+          }
+        }
+      },
+      "WarehouseIssueSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "type",
+          "status",
+          "priority"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          }
+        }
+      },
+      "WarehouseWorkspace": {
+        "type": "object",
+        "required": [
+          "locations",
+          "picking",
+          "outbound",
+          "receiving",
+          "exceptions"
+        ],
+        "properties": {
+          "locations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "picking": {
+            "type": "object",
+            "required": [
+              "more",
+              "rows"
+            ],
+            "properties": {
+              "more": {
+                "type": "boolean"
+              },
+              "rows": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/WarehouseTransferSummary"
+                }
+              }
+            }
+          },
+          "outbound": {
+            "type": "object",
+            "required": [
+              "more",
+              "rows"
+            ],
+            "properties": {
+              "more": {
+                "type": "boolean"
+              },
+              "rows": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/WarehouseTransferSummary"
+                }
+              }
+            }
+          },
+          "receiving": {
+            "type": "object",
+            "required": [
+              "more",
+              "rows"
+            ],
+            "properties": {
+              "more": {
+                "type": "boolean"
+              },
+              "rows": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/WarehouseTransferSummary"
+                }
+              }
+            }
+          },
+          "exceptions": {
+            "type": "object",
+            "required": [
+              "more",
+              "rows"
+            ],
+            "properties": {
+              "more": {
+                "type": "boolean"
+              },
+              "rows": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/WarehouseIssueSummary"
+                }
+              }
+            }
+          }
+        }
+      },
+      "WarehouseVerification": {
+        "type": "object",
+        "required": [
+          "status",
+          "revision",
+          "canVerify",
+          "canDispatch",
+          "holdReason",
+          "verification",
+          "cartons"
+        ],
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "canVerify": {
+            "type": "boolean"
+          },
+          "canDispatch": {
+            "type": "boolean"
+          },
+          "holdReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "verification": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "revision",
+                  "challan",
+                  "cartons"
+                ],
+                "properties": {
+                  "revision": {
+                    "type": "string"
+                  },
+                  "challan": {
+                    "type": "string"
+                  },
+                  "cartons": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cartons": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "cartonNumber",
+                "lines"
+              ],
+              "properties": {
+                "cartonNumber": {
+                  "type": "string"
+                },
+                "lines": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "item",
+                      "code",
+                      "lot",
+                      "quantity"
+                    ],
+                    "properties": {
+                      "item": {
+                        "type": "string"
+                      },
+                      "code": {
+                        "type": "string"
+                      },
+                      "lot": {
+                        "type": "string"
+                      },
+                      "quantity": {
+                        "type": "number"
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -10361,7 +10640,8 @@
                       "WAREHOUSE_PICKER",
                       "AUDITOR",
                       "DIRECTOR",
-                      "PURCHASER"
+                      "PURCHASER",
+                      "WAREHOUSE_MANAGER"
                     ]
                   },
                   "assignedLocationIds": {
@@ -21051,7 +21331,8 @@
                       "WAREHOUSE_PICKER",
                       "AUDITOR",
                       "DIRECTOR",
-                      "PURCHASER"
+                      "PURCHASER",
+                      "WAREHOUSE_MANAGER"
                     ]
                   },
                   "assignedLocationIds": {
@@ -31357,6 +31638,315 @@
             }
           }
         ]
+      }
+    },
+    "/warehouse-workspace": {
+      "get": {
+        "operationId": "getWarehouseWorkspace",
+        "summary": "Read Warehouse Manager queues for assigned locations.",
+        "tags": [
+          "Warehouse"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WarehouseWorkspace"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Permission denied."
+          },
+          "404": {
+            "description": "Transfer not found."
+          },
+          "409": {
+            "description": "Transfer is not ready or the evidence changed."
+          },
+          "501": {
+            "description": "A connected database is required."
+          }
+        }
+      }
+    },
+    "/warehouse-workspace/transfers/{transferId}/verification": {
+      "get": {
+        "operationId": "getWarehouseTransferVerification",
+        "summary": "Read sealed carton evidence for a source warehouse.",
+        "tags": [
+          "Warehouse"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WarehouseVerification"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Permission denied."
+          },
+          "404": {
+            "description": "Transfer not found."
+          },
+          "409": {
+            "description": "Transfer is not ready or the evidence changed."
+          },
+          "501": {
+            "description": "A connected database is required."
+          }
+        },
+        "parameters": [
+          {
+            "name": "transferId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "postWarehouseTransferVerification",
+        "summary": "Verify inspected cartons or place dispatch on hold.",
+        "tags": [
+          "Warehouse"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Permission denied."
+          },
+          "404": {
+            "description": "Transfer not found."
+          },
+          "409": {
+            "description": "Transfer is not ready or the evidence changed."
+          },
+          "501": {
+            "description": "A connected database is required."
+          }
+        },
+        "parameters": [
+          {
+            "name": "transferId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "revision",
+                      "challan",
+                      "cartons"
+                    ],
+                    "properties": {
+                      "revision": {
+                        "type": "string"
+                      },
+                      "challan": {
+                        "type": "string"
+                      },
+                      "cartons": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "packageId",
+                            "quantities"
+                          ],
+                          "properties": {
+                            "packageId": {
+                              "type": "string"
+                            },
+                            "quantities": {
+                              "type": "array",
+                              "items": {
+                                "type": "number",
+                                "exclusiveMinimum": 0
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "revision",
+                      "holdReason"
+                    ],
+                    "properties": {
+                      "revision": {
+                        "type": "string"
+                      },
+                      "holdReason": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/warehouse-workspace/transfers/{transferId}/dispatch": {
+      "post": {
+        "operationId": "postWarehouseTransferDispatch",
+        "summary": "Dispatch the verified shipment once.",
+        "tags": [
+          "Warehouse"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "status",
+                    "duplicate"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string"
+                    },
+                    "duplicate": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Permission denied."
+          },
+          "404": {
+            "description": "Transfer not found."
+          },
+          "409": {
+            "description": "Transfer is not ready or the evidence changed."
+          },
+          "501": {
+            "description": "A connected database is required."
+          }
+        },
+        "parameters": [
+          {
+            "name": "transferId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "carrier": {
+                    "type": "string"
+                  },
+                  "awb": {
+                    "type": "string"
+                  },
+                  "vehicleNo": {
+                    "type": "string"
+                  },
+                  "expectedArrivalAt": {
+                    "type": "string"
+                  }
+                },
+                "anyOf": [
+                  {
+                    "required": [
+                      "carrier"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "awb"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "vehicleNo"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
       }
     }
   }

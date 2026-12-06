@@ -142,6 +142,18 @@ Purchasers can draft from a purchase plan and submit their own drafts for review
 PO approval, receiving and supplier maintenance stay with the established roles.
 Android, iOS and Windows open this workspace through the existing web handoff.
 
+## Warehouse Manager
+
+The Warehouse Manager home shows picking progress, packed transfers, inbound
+receiving and QC exceptions at assigned locations. A separate verifier enters
+the challan, checks each sealed carton label and records the observed quantities.
+The picker and the packer cannot verify their own work. A discrepancy can place
+dispatch on hold. Changes to sealed evidence require re-verification.
+
+The warehouse dispatch command records transport details, the audit entry and
+the transfer event together. Repeating a completed dispatch returns the same
+status. Android, iOS and Windows open the workspace through the web handoff.
+
 ## Remaining work
 
 - **Page-level entitlement checks** - e.g., whether a
@@ -152,5 +164,6 @@ Android, iOS and Windows open this workspace through the existing web handoff.
   "keep existing business screens operational... do not redesign pages
   independently" instruction.
 - Purchaser branch-request decisions and packing-list assignment still need
-  scoped transfer workflows. Warehouse Manager needs a dedicated role and
-  independent verification and dispatch queues.
+  scoped transfer workflows.
+- Warehouse Manager receiving and QC decisions, the picker correction handoff,
+  and staged operation with physical scanners remain open.

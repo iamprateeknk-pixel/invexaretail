@@ -4303,6 +4303,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/warehouse-workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Warehouse Manager queues for assigned locations. */
+        get: operations["getWarehouseWorkspace"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/warehouse-workspace/transfers/{transferId}/verification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read sealed carton evidence for a source warehouse. */
+        get: operations["getWarehouseTransferVerification"];
+        put?: never;
+        /** Verify inspected cartons or place dispatch on hold. */
+        post: operations["postWarehouseTransferVerification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/warehouse-workspace/transfers/{transferId}/dispatch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Dispatch the verified shipment once. */
+        post: operations["postWarehouseTransferDispatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -5388,7 +5440,7 @@ export interface components {
             /** Format: email */
             email: string;
             /** @enum {string} */
-            role: "ADMIN" | "ADMIN_USER" | "BRANCH_MANAGER" | "STORE_USER" | "WAREHOUSE_PICKER" | "AUDITOR" | "DIRECTOR" | "PURCHASER";
+            role: "ADMIN" | "ADMIN_USER" | "BRANCH_MANAGER" | "STORE_USER" | "WAREHOUSE_PICKER" | "AUDITOR" | "DIRECTOR" | "PURCHASER" | "WAREHOUSE_MANAGER";
             assignedLocationIds: string[];
         };
         UserPermission: {
@@ -6211,6 +6263,68 @@ export interface components {
                 lines: number;
             }[];
             moreBranchRequests: boolean;
+        };
+        WarehouseTransferSummary: {
+            id: string;
+            status: string;
+            source: string;
+            destination: string;
+            /** Format: date-time */
+            createdAt: string;
+            lines: number;
+            cartonCount: number | null;
+            packed: boolean;
+        };
+        WarehouseIssueSummary: {
+            id: string;
+            title: string;
+            type: string;
+            status: string;
+            priority: string;
+            location?: string;
+        };
+        WarehouseWorkspace: {
+            locations: {
+                id: string;
+                name: string;
+            }[];
+            picking: {
+                more: boolean;
+                rows: components["schemas"]["WarehouseTransferSummary"][];
+            };
+            outbound: {
+                more: boolean;
+                rows: components["schemas"]["WarehouseTransferSummary"][];
+            };
+            receiving: {
+                more: boolean;
+                rows: components["schemas"]["WarehouseTransferSummary"][];
+            };
+            exceptions: {
+                more: boolean;
+                rows: components["schemas"]["WarehouseIssueSummary"][];
+            };
+        };
+        WarehouseVerification: {
+            status: string;
+            revision: string;
+            canVerify: boolean;
+            canDispatch: boolean;
+            holdReason: string | null;
+            verification: {
+                revision: string;
+                challan: string;
+                cartons: string[];
+            } | null;
+            cartons: {
+                cartonNumber: string;
+                lines: {
+                    item: string;
+                    code: string;
+                    lot: string;
+                    quantity: number;
+                }[];
+            }[];
         };
     };
     responses: never;
@@ -9267,7 +9381,7 @@ export interface operations {
                 "application/json": {
                     name?: string;
                     /** @enum {string} */
-                    role?: "ADMIN" | "ADMIN_USER" | "BRANCH_MANAGER" | "STORE_USER" | "WAREHOUSE_PICKER" | "AUDITOR" | "DIRECTOR" | "PURCHASER";
+                    role?: "ADMIN" | "ADMIN_USER" | "BRANCH_MANAGER" | "STORE_USER" | "WAREHOUSE_PICKER" | "AUDITOR" | "DIRECTOR" | "PURCHASER" | "WAREHOUSE_MANAGER";
                     assignedLocationIds?: string[];
                     password?: string;
                 };
@@ -15587,7 +15701,7 @@ export interface operations {
                     email: string;
                     password: string;
                     /** @enum {string} */
-                    role: "ADMIN" | "ADMIN_USER" | "BRANCH_MANAGER" | "STORE_USER" | "WAREHOUSE_PICKER" | "AUDITOR" | "DIRECTOR" | "PURCHASER";
+                    role: "ADMIN" | "ADMIN_USER" | "BRANCH_MANAGER" | "STORE_USER" | "WAREHOUSE_PICKER" | "AUDITOR" | "DIRECTOR" | "PURCHASER" | "WAREHOUSE_MANAGER";
                     assignedLocationIds?: string[];
                 };
             };
@@ -21923,6 +22037,288 @@ export interface operations {
                 content?: never;
             };
             /** @description This report requires a connected database. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getWarehouseWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WarehouseWorkspace"];
+                };
+            };
+            /** @description Invalid request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Permission denied. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Transfer not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Transfer is not ready or the evidence changed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A connected database is required. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getWarehouseTransferVerification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                transferId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WarehouseVerification"];
+                };
+            };
+            /** @description Invalid request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Permission denied. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Transfer not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Transfer is not ready or the evidence changed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A connected database is required. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    postWarehouseTransferVerification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                transferId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    revision: string;
+                    challan: string;
+                    cartons: {
+                        packageId: string;
+                        quantities: number[];
+                    }[];
+                } | {
+                    revision: string;
+                    holdReason: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success: boolean;
+                    };
+                };
+            };
+            /** @description Invalid request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Permission denied. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Transfer not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Transfer is not ready or the evidence changed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A connected database is required. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    postWarehouseTransferDispatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                transferId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    carrier?: string;
+                    awb?: string;
+                    vehicleNo?: string;
+                    expectedArrivalAt?: string;
+                } | unknown | unknown | unknown;
+            };
+        };
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        status: string;
+                        duplicate: boolean;
+                    };
+                };
+            };
+            /** @description Invalid request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Permission denied. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Transfer not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Transfer is not ready or the evidence changed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A connected database is required. */
             501: {
                 headers: {
                     [name: string]: unknown;
