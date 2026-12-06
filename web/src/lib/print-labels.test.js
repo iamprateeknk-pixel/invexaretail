@@ -1,6 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildItemLabelDocument, buildTransferSlipDocument } from './print-labels.js';
+import { buildCartonLabelDocument, buildItemLabelDocument, buildTransferSlipDocument } from './print-labels.js';
+
+test('replacement cartons print one label per page with embedded QR codes and escaped text', async () => {
+  const html = await buildCartonLabelDocument('transfer-<demo>', [
+    { cartonNumber: '2', packageId: 'PKG-A' },
+    { cartonNumber: '3', packageId: 'PKG-B' },
+  ]);
+  assert.match(html, /size: 76mm 50mm/);
+  assert.match(html, /break-after: page/);
+  assert.match(html, /transfer-&lt;demo&gt;/);
+  assert.doesNotMatch(html, /transfer-<demo>/);
+  const images = [...html.matchAll(/src="(data:image\/png;base64,[^"]+)"/g)].map((match) => match[1]);
+  assert.equal(images.length, 2);
+  assert.notEqual(images[0], images[1]);
+  assert.match(html, /alt="QR code for PKG-A"/);
+});
 
 test('item labels print the lot barcode when a lot is selected', () => {
   const label = buildItemLabelDocument({

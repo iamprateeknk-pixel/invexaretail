@@ -4373,6 +4373,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/picker/packing-corrections/{transferId}/labels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Prepare current replacement carton labels and audit the initial print request or reprint. */
+        post: operations["preparePickerCorrectionLabels"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/warehouse-workspace/transfers/{transferId}/receipt": {
         parameters: {
             query?: never;
@@ -22560,6 +22577,85 @@ export interface operations {
                 content?: never;
             };
             /** @description The hold changed or the quantities do not match the confirmed lots. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A connected database is required. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    preparePickerCorrectionLabels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                transferId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    requestId: string;
+                    firstPackageId: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Current labels and idempotent audit outcome. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        duplicate: boolean;
+                        reprint: boolean;
+                        labels: {
+                            cartonNumber: string;
+                            packageId: string;
+                        }[];
+                    };
+                };
+            };
+            /** @description Invalid print request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Warehouse Picker access required. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No printable correction assigned to this picker. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The current labels or correction changed. */
             409: {
                 headers: {
                     [name: string]: unknown;

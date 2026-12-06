@@ -104,11 +104,25 @@ integration('warehouse dispatch and receiving are independently scoped, with ret
   assert.equal(old.status, 'VOID');
   const replacement = rework[0].body.labels[0].packageId;
   assert.notEqual(replacement, 'PKG-01');
+  const printPath = `${correction}/labels`;
+  const print = { requestId: randomUUID(), firstPackageId: replacement };
+  assert.equal((await call(otherPicker.token, printPath, print, '')).status, 404);
+  assert.equal((await call(foreignPicker.token, printPath, print, '')).status, 404);
+  assert.equal((await call(packer.token, printPath, { ...print, firstPackageId: 'PKG-01' }, '')).status, 409);
+  const prepared = await call(packer.token, printPath, print, '');
+  assert.equal(prepared.status, 200, JSON.stringify(prepared.body));
+  assert.deepEqual(prepared.body, { duplicate: false, reprint: false, labels: rework[0].body.labels });
+  const printReplay = await call(packer.token, printPath, print, '');
+  assert.deepEqual(printReplay.body, { ...prepared.body, duplicate: true });
+  const reprint = await call(packer.token, printPath, { ...print, requestId: randomUUID() }, '');
+  assert.deepEqual(reprint.body, { ...prepared.body, reprint: true });
+  assert.equal(await prisma.auditLog.count({ where: { entityId: transfer.id, action: 'WAREHOUSE_CORRECTION_LABELS_PREPARED' } }), 2);
   assert.equal((await call(verifier.token, dispatch, { vehicleNo: 'TRUCK-01' })).status, 409);
   const current = await call(verifier.token, evidence);
   assert.notEqual(current.body.revision, detail.body.revision);
   assert.equal((await call(verifier.token, evidence, { ...verifyBody, revision: current.body.revision,
     cartons: [{ packageId: replacement, quantities: [4] }] })).status, 200);
+  assert.equal((await call(packer.token, printPath, { ...print, requestId: randomUUID() }, '')).status, 404);
   const results = await Promise.all([
     call(verifier.token, dispatch, { vehicleNo: 'TRUCK-01' }),
     call(verifier.token, dispatch, { vehicleNo: 'TRUCK-01' }),

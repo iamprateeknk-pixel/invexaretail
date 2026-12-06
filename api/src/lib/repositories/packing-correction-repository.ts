@@ -14,6 +14,7 @@ import { readItemLotLabels } from './item-repository.js';
 
 type Correction = { holdId: string; requestId: string; cartons: { lines: CartonLine[]; weightKg?: number }[] };
 type Label = { cartonNumber: string; packageId: string };
+const LABELS_PREPARED = 'WAREHOUSE_CORRECTION_LABELS_PREPARED';
 
 function pickerDenials(db: Prisma.TransactionClient, userIds: string[], action: 'VIEW' | 'EDIT') {
   return db.userPermission.findMany({ where: { userId: { in: userIds }, permission: { module: 'TRANSFER', action: { in: ['VIEW', action] } },
@@ -77,6 +78,14 @@ async function readCorrection(ctx: TenantContext, id: string, action: 'VIEW' | '
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
   });
   return { row, latest };
+}
+
+async function lockCorrection(ctx: TenantContext, id: string, db: Prisma.TransactionClient) {
+  const scoped = await readCorrection(ctx, id, 'EDIT', db);
+  const locked = await db.$queryRaw<{ id: string }[]>`SELECT id FROM "Transfer" WHERE id = ${id} AND "companyId" = ${ctx.companyId}
+    AND "sourceLocationId" = ${scoped.row.sourceLocationId} FOR UPDATE`;
+  if (!locked.length) throw new DomainError('NOT_FOUND', 'Packing correction not found.');
+  return readCorrection(ctx, id, 'EDIT', db);
 }
 
 function requireAssignedHold(ctx: TenantContext, current: Awaited<ReturnType<typeof readCorrection>>) {
@@ -143,11 +152,7 @@ export async function submitPackingCorrection(ctx: TenantContext, id: string, in
   const { companyId, userId, role } = ctx;
   const fingerprint = createHash('sha256').update(JSON.stringify(input)).digest('hex');
   const result = await prisma.$transaction(async (db) => {
-    const scoped = await readCorrection(ctx, id, 'EDIT', db);
-    const locked = await db.$queryRaw<{ id: string }[]>`SELECT id FROM "Transfer" WHERE id = ${id} AND "companyId" = ${companyId}
-      AND "sourceLocationId" = ${scoped.row.sourceLocationId} FOR UPDATE`;
-    if (!locked.length) throw new DomainError('NOT_FOUND', 'Packing correction not found.');
-    const current = await readCorrection(ctx, id, 'EDIT', db);
+    const current = await lockCorrection(ctx, id, db);
     const { row } = current;
     const saved = await db.auditLog.findFirst({ where: { entityType: 'Transfer', entityId: id, actorId: userId, action: PACKING_CORRECTED,
       metadata: { path: ['requestId'], equals: input.requestId } } });
@@ -203,4 +208,39 @@ export async function submitPackingCorrection(ctx: TenantContext, id: string, in
     }
   }
   return { duplicate: result.duplicate, labels: result.labels };
+}
+
+export async function prepareCorrectionLabels(ctx: TenantContext, id: string, input: { requestId: string; firstPackageId: string }) {
+  const result = await prisma.$transaction(async (db) => {
+    const { row, latest } = await lockCorrection(ctx, id, db);
+    if (row.status !== 'CONFIRMED' || latest?.action !== PACKING_CORRECTED || latest.actorId !== ctx.userId) {
+      throw new DomainError('NOT_FOUND', 'Replacement labels are unavailable for this correction.');
+    }
+    const { labels } = latest.metadata as { labels: Label[] };
+    const sealed = row.cartons.filter(({ status }) => status === 'SEALED');
+    if (labels[0]?.packageId !== input.firstPackageId || labels.length !== sealed.length ||
+      labels.some(({ cartonNumber, packageId }) => !sealed.some((carton) => carton.cartonNumber === cartonNumber && carton.qrCode === packageId))) {
+      throw new DomainError('CONFLICT', 'The carton labels changed. Reopen the correction for the current labels.');
+    }
+    const auditScope = { entityType: 'Transfer', entityId: id, action: LABELS_PREPARED, actorId: ctx.userId };
+    const duplicate = await db.auditLog.findFirst({
+      where: { ...auditScope, metadata: { path: ['requestId'], equals: input.requestId } },
+      select: { metadata: true },
+    });
+    if (duplicate) {
+      const prior = duplicate.metadata as { correctionId: string; reprint: boolean };
+      if (prior.correctionId !== latest.id) throw new DomainError('CONFLICT', 'This print request belongs to a previous correction.');
+      return { labels, duplicate: true, reprint: prior.reprint };
+    }
+    const previous = await db.auditLog.findFirst({
+      where: { ...auditScope, metadata: { path: ['correctionId'], equals: latest.id } },
+      select: { id: true },
+    });
+    const reprint = Boolean(previous);
+    const metadata = { correctionId: latest.id, requestId: input.requestId, labels, reprint };
+    const audit = await db.auditLog.create({ data: { ...auditScope, actorRole: ctx.role, metadata } });
+    return { labels, duplicate: false, reprint, audit: { ...audit, metadata, createdAt: audit.createdAt.toISOString() } };
+  });
+  if (result.audit) rememberPersistedAudit(result.audit);
+  return { labels: result.labels, duplicate: result.duplicate, reprint: result.reprint };
 }

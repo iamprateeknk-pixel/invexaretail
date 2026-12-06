@@ -6,6 +6,35 @@ export function buildItemLabelDocument({ source, item, lot, locationName }) {
   return { title: String(code ?? ''), html };
 }
 
+export async function buildCartonLabelDocument(transferId, labels) {
+  const { toDataURL } = await import('qrcode');
+  const pages = await Promise.all(labels.map(async ({ cartonNumber, packageId }) => {
+    const qr = await toDataURL(packageId, { scale: 10, margin: 4, errorCorrectionLevel: 'M' });
+    return `<section class="label"><h1>Transfer carton ${escapeHtml(cartonNumber)}</h1>
+      <p class="reference">Transfer ${escapeHtml(transferId)}</p>
+      <img src="${escapeHtml(qr)}" alt="QR code for ${escapeHtml(packageId)}">
+      <p class="code">${escapeHtml(packageId)}</p></section>`;
+  }));
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Replacement carton labels</title>
+    <style>
+      @page { size: 76mm 50mm; margin: 3mm }
+      body { margin: 0; font: 10pt system-ui, sans-serif; color: #000; background: #fff }
+      .label { box-sizing: border-box; width: 70mm; height: 44mm; text-align: center; break-after: page }
+      .label:last-of-type { break-after: auto }
+      h1, p { margin: 0; overflow-wrap: anywhere }
+      h1 { font-size: 12pt }
+      .reference { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+      img { display: block; width: 27mm; height: 27mm; margin: 0 auto; image-rendering: pixelated }
+      .code { font: 8pt monospace }
+      button { margin: 10px; padding: 6px 12px }
+      @media print { button { display: none } }
+    </style></head><body>
+      <button type="button">Print</button>
+      ${pages.join('')}
+      <script>document.querySelector('button').addEventListener('click', () => window.print())</script>
+    </body></html>`;
+}
+
 export function buildTransferSlipDocument(transfer, printedAt) {
   const html = `
       <!DOCTYPE html>
