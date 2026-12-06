@@ -16,6 +16,7 @@ import {
   KeyRound,
   Lock,
   LogOut,
+  MoreHorizontal,
   Shield,
   SlidersHorizontal,
   Smartphone,
@@ -26,6 +27,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -80,10 +82,6 @@ function ControlPlaneWorkspace() {
     setRuntime,
     health,
     setHealth,
-    billing,
-    setBilling,
-    integrations,
-    setIntegrations,
     userEmail,
     setUserEmail,
     userName,
@@ -104,14 +102,6 @@ function ControlPlaneWorkspace() {
     setAuditEvents,
     nextPlanId,
     setNextPlanId,
-    createdApiKey,
-    setCreatedApiKey,
-    webhookUrl,
-    setWebhookUrl,
-    webhookEvents,
-    setWebhookEvents,
-    createdWebhook,
-    setCreatedWebhook,
     platformToken,
     controlToken,
     company,
@@ -299,9 +289,14 @@ function ControlPlaneWorkspace() {
     );
   }
 
+  function signOut() {
+    clearControlSession();
+    setSession(null);
+  }
+
   return (
     <div className="flex min-h-svh flex-col bg-muted/30 md:flex-row">
-      <Toaster richColors position="top-right" />
+      <Toaster richColors closeButton position="bottom-right" />
       <aside className="hidden w-64 shrink-0 border-r bg-sidebar md:flex md:flex-col">
         <div className="border-b px-4 py-4">
           <p className="text-[10px] font-bold tracking-[0.18em] text-muted-foreground uppercase">Control Plane</p>
@@ -327,8 +322,8 @@ function ControlPlaneWorkspace() {
           })}
         </nav>
         <div className="grid gap-2 border-t p-3">
-          <Button variant="outline" onClick={exitCompany}><ArrowLeft className="size-4" />Exit company</Button>
-          <Button variant="ghost" onClick={() => { clearControlSession(); setSession(null); }}><LogOut className="size-4" />Sign out</Button>
+          <Button variant="outline" disabled={loading} onClick={exitCompany}><ArrowLeft className="size-4" />Exit company</Button>
+          <Button variant="ghost" disabled={loading} onClick={signOut}><LogOut className="size-4" />Sign out</Button>
         </div>
       </aside>
       <nav
@@ -356,11 +351,22 @@ function ControlPlaneWorkspace() {
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-xl font-semibold">{NAV.find((item) => item.id === section)?.label}</h1>
-            <p className="text-sm text-muted-foreground">Make changes, save them to the draft, then publish to make them live. Simple shows plain choices; Advanced also shows technical keys.</p>
+            {section === 'studio' && <p className="text-sm text-muted-foreground">Save changes to the draft, then publish them to make them live.</p>}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <ModeSwitch />
+            {section === 'studio' && <ModeSwitch />}
             {lockBadge}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="icon" className="size-11 md:hidden" aria-label="Company session" disabled={loading}>
+                  <MoreHorizontal aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={exitCompany}>Exit company</DropdownMenuItem>
+                <DropdownMenuItem onSelect={signOut}>Sign out</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </div>
         {error && <Alert variant="destructive" className="mb-4"><AlertDescription>{error}</AlertDescription></Alert>}
@@ -375,9 +381,9 @@ function ControlPlaneWorkspace() {
 
         {section === 'mobile' && <MobileSection key={company?.id} {...cp} />}
 
-        {section === 'integrations' && <IntegrationsSection {...cp} />}
+        {section === 'integrations' && <IntegrationsSection key={controlToken} {...cp} />}
 
-        {section === 'billing' && <BillingSection {...cp} />}
+        {section === 'billing' && <BillingSection key={controlToken} {...cp} />}
 
         {section === 'health' && <HealthSection {...cp} />}
       </main>

@@ -4,6 +4,14 @@ const STORAGE_KEY = 'invexa_control_session';
 
 export { isControlPlaneDeployment, isControlPlaneHash, isControlPlaneRoute } from './control-route.js';
 
+export function parseAbsoluteUrl(value) {
+  try {
+    return new URL(value);
+  } catch {
+    return null;
+  }
+}
+
 // The control session is tab-scoped (sessionStorage): it ends with the tab instead of lingering in
 // localStorage, and a leftover entry from the old localStorage design is removed on first read.
 export function readControlSession() {
