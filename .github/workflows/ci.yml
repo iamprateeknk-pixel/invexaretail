@@ -512,6 +512,23 @@ jobs:
       - name: Run browser accessibility and item-stock-detail journey
         run: npm run test:e2e
 
+      - name: Record web build assets and npm build dependencies
+        working-directory: .
+        run: |
+          node scripts/web-build-inventory.mjs web "$RUNNER_TEMP/web-assets.json"
+          npm --prefix web sbom --package-lock-only --sbom-format cyclonedx --sbom-type application > "$RUNNER_TEMP/web-build.npm.cdx.json"
+          jq -e '.bomFormat == "CycloneDX" and (.components | length > 0)' "$RUNNER_TEMP/web-build.npm.cdx.json" >/dev/null
+
+      - name: Upload web build inventory
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-build-inventory-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/web-assets.json
+            ${{ runner.temp }}/web-build.npm.cdx.json
+          if-no-files-found: error
+          retention-days: 30
+
   admin-panel:
     name: Admin panel Control Plane build
     runs-on: ubuntu-latest
@@ -545,6 +562,18 @@ jobs:
           ! grep -R --include="*.js" --include="*.jsx" --include="*.html" --exclude="*.test.js" "Admin panel is ready" dist src
           grep -R "control-email" dist
           grep -qi "x-invexa-panel" nginx.conf
+
+      - name: Record standalone Control Plane build assets
+        working-directory: .
+        run: node scripts/web-build-inventory.mjs admin-panel "$RUNNER_TEMP/admin-assets.json"
+
+      - name: Upload standalone Control Plane build inventory
+        uses: actions/upload-artifact@v7
+        with:
+          name: admin-build-inventory-${{ github.sha }}
+          path: ${{ runner.temp }}/admin-assets.json
+          if-no-files-found: error
+          retention-days: 30
 
   mobile:
     name: Mobile static analysis
