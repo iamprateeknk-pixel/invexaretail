@@ -14,12 +14,12 @@ const integration = process.env.TEST_DATABASE_URL ? test : test.skip;
 
 integration('warehouse verification is independent, branch-scoped and required for atomic dispatch', async (t) => {
   const f = await seedStockParityFixture();
-  async function user(companyId: string, locationId: string) {
+  async function user(companyId: string, locationId: string, role: 'WAREHOUSE_MANAGER' | 'STORE_USER' = 'WAREHOUSE_MANAGER') {
     const id = randomUUID();
     const email = `${id}@test.invexa.local`;
-    await prisma.user.create({ data: { id, email, name: 'Warehouse manager', companyId, role: 'WAREHOUSE_MANAGER',
+    await prisma.user.create({ data: { id, email, name: 'Warehouse user', companyId, role,
       passwordHash: 'fixture', assignedLocations: JSON.stringify([locationId]) } });
-    createEnhancedUser({ id, email, name: 'Warehouse manager', companyId, role: 'WAREHOUSE_MANAGER',
+    createEnhancedUser({ id, email, name: 'Warehouse user', companyId, role,
       passwordHash: 'fixture', status: 'active', branchIds: [], locationIds: [locationId] });
     return { id, token: generateJWT(id, companyId) };
   }
@@ -27,6 +27,7 @@ integration('warehouse verification is independent, branch-scoped and required f
   const packer = await user(f.companyA, f.locationA2);
   const destinationManager = await user(f.companyA, f.locationA);
   const foreign = await user(f.companyB, f.locationB);
+  const receiver = await user(f.companyA, f.locationA, 'STORE_USER');
   const transfer = await prisma.transfer.create({
     data: { companyId: f.companyA, sourceLocationId: f.locationA2, destinationLocationId: f.locationA,
       requestedById: packer.id, status: 'CONFIRMED', cartonCount: 1,
@@ -83,6 +84,7 @@ integration('warehouse verification is independent, branch-scoped and required f
   assert.deepEqual(results.map(({ body }) => body.duplicate).sort(), [false, true]);
   assert.equal(await prisma.auditLog.count({ where: { entityId: transfer.id, action: 'TRANSFER_DISPATCHED' } }), 1);
   assert.equal(await prisma.domainEventOutbox.count({ where: { companyId: f.companyA, actorId: verifier.id, topic: 'transfer.changed' } }), 1);
+  assert.equal(await prisma.userNotification.count({ where: { companyId: f.companyA, userId: receiver.id, type: 'transfer.dispatched' } }), 1);
   const persisted = await prisma.transfer.findUnique({ where: { id: transfer.id, companyId: f.companyA } });
   assert.equal(persisted?.status, 'DISPATCHED');
   assert.equal((await call(destinationManager.token)).body.receiving.rows[0].id, transfer.id);

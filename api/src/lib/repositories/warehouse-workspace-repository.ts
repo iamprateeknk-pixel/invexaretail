@@ -4,11 +4,13 @@ import { rememberPersistedAudit } from '../audit.js';
 import { prisma } from '../db.js';
 import { transitionTransferStatus } from '../domain-policies.js';
 import { DomainError } from '../errors.js';
+import { listUsersByCompany } from '../enterprise-repository.js';
 import { recordOutboxEventInTransaction } from '../event-bus.js';
 import { parseAssignedLocations } from '../persistence.js';
 import type { TenantContext } from '../tenant-context.js';
+import { notifyTransferDispatched } from '../transfer-assignment.js';
 import type { DispatchDetails } from '../transfer-packing.js';
-import { logisticsOf, transferCartonRowToRecord } from '../transfer-record-mapper.js';
+import { logisticsOf, transferCartonRowToRecord, transferRowToRecord } from '../transfer-record-mapper.js';
 import { readItemLotLabels } from './item-repository.js';
 
 const QUEUE_LIMIT = 25;
@@ -78,7 +80,8 @@ async function readWarehouseTransfer(ctx: TenantContext, id: string, action: Act
   const assigned = await allowedWarehouseIds(ctx, action, db);
   const row = await db.transfer.findFirst({
     where: { id, companyId, sourceLocationId: { in: assigned }, sourceLocation: { companyId } },
-    include: { cartons: { where: { status: 'SEALED' }, orderBy: { id: 'asc' } } },
+    include: { cartons: { where: { status: 'SEALED' }, orderBy: { id: 'asc' } },
+      sourceLocation: { select: { name: true } } },
   });
   if (!row || !await db.location.findFirst({ where: { id: row.destinationLocationId, companyId }, select: { id: true } })) {
     throw new DomainError('NOT_FOUND', 'Transfer not found.');
@@ -180,8 +183,11 @@ export async function dispatchWarehouseTransfer(ctx: TenantContext, id: string, 
       entityId: id, action: 'TRANSFER_DISPATCHED', metadata } });
     await recordOutboxEventInTransaction(db, { topic: 'transfer.changed', companyId,
       locationIds: [transfer.row.sourceLocationId, transfer.row.destinationLocationId], actorId: ctx.userId });
-    return { duplicate: false, status: 'DISPATCHED', audit: { ...event, metadata, createdAt: event.createdAt.toISOString() } };
+    return { duplicate: false, status: 'DISPATCHED', audit: { ...event, metadata, createdAt: event.createdAt.toISOString() },
+      dispatched: { ...transferRowToRecord(transfer.row), status: 'DISPATCHED' as const, dispatch },
+      sourceName: transfer.row.sourceLocation.name };
   });
   if (result.audit) rememberPersistedAudit(result.audit);
+  if (result.dispatched) await notifyTransferDispatched(result.dispatched, companyId, listUsersByCompany(companyId), result.sourceName);
   return { duplicate: result.duplicate, status: result.status };
 }
