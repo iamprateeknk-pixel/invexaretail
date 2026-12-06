@@ -73,7 +73,7 @@ export function StudioListEditor(props) {
 }
 
 function StudioListEditorBody({
-  title, description, entries, idOf, newEntry, renderEntry, summarize, save, remove, onSaved, addLabel = 'Add', emptyText = 'Nothing here yet.', notLive, canAdd = true, canRemove = () => true,
+  title, description, entries, idOf, newEntry, renderEntry, summarize, save, remove, onSaved, addLabel = 'Add', emptyText = 'Nothing here yet.', notLive, canAdd = true, canRemove = () => true, canSave = true,
 }) {
   const [items, setItems] = useState(entries);
   const [saving, setSaving] = useState(false);
@@ -134,7 +134,7 @@ function StudioListEditorBody({
         {error && <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 p-2 text-sm text-destructive">{error}</p>}
         <div className="flex flex-wrap gap-2">
           {canAdd && <Button type="button" variant="outline" onClick={() => setItems((current) => [...current, newEntry(current)])}><Plus className="size-4" />{addLabel}</Button>}
-          <Button type="button" onClick={saveAll} disabled={saving || !dirty}><Save className="size-4" />{saving ? 'Saving…' : 'Save changes'}</Button>
+          <Button type="button" onClick={saveAll} disabled={saving || !dirty || !canSave}><Save className="size-4" />{saving ? 'Saving…' : 'Save changes'}</Button>
           <Button type="button" variant="ghost" onClick={() => setItems(entries)} disabled={saving || !dirty}><RotateCcw className="size-4" />Discard</Button>
         </div>
       </CardContent>

@@ -74,8 +74,6 @@ function ControlPlaneWorkspace() {
     setCompanies,
     section,
     setSection,
-    draft,
-    setDraft,
     users,
     setUsers,
     runtime,
@@ -373,7 +371,7 @@ function ControlPlaneWorkspace() {
 
         {section === 'overview' && <OverviewSection {...cp} />}
 
-        {section === 'studio' && <StudioSection {...cp} />}
+        {section === 'studio' && <StudioSection key={controlToken} {...cp} />}
 
         {section === 'users' && <UsersSection {...cp} />}
 
