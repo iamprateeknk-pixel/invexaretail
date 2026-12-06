@@ -59,6 +59,19 @@ after the API rejected a competing pick and an over-pick. Receiving one good,
 one damaged and one short unit reconciled source, transit, sellable stock and
 quarantine. Replaying the receipt made no further change.
 
+The G02 warehouse correction extension passed on the local staging stack
+against API revision `d0d64d674906` in 13.7 seconds. The run used a freshly
+migrated disposable PostgreSQL 17 database, a real worker, and Chromium
+through the loopback HTTPS proxy. Before the run, both readiness endpoints
+reported the same revision. The Warehouse Manager held the shipment. The
+test proved the legacy dispatcher could not bypass the hold, another source
+picker could not open the correction, the old package label became invalid,
+and repeating the assigned picker’s correction returned the same new label.
+The manager verified that label, dispatched, uploaded a fixture photo and
+completed destination QC. Stock reconciled after the short and damaged
+receipt and its replay. Hosted staging and physical scanner acceptance remain
+open.
+
 On `44c2d31`, all nine staging specs passed together in 30.8 seconds. The
 local rehearsal used fresh PostgreSQL fixtures, a dedicated worker, and
 loopback HTTPS. Before sign-in, the readiness checks confirmed the staging

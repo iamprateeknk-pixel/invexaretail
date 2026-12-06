@@ -68,7 +68,7 @@ Transfers, counts and fulfilled orders create staging records. Keep them as evid
 |---|---|---|
 | `01-login.spec.js` | login | Wrong password → 401; right password → token + company-scoped user; browser sign-in works; the stored session never contains a refresh credential |
 | `02-stock-check.spec.js` | stock check | `GET /stock/:locationId` rows satisfy `available = onHand − reserved`; the stocked item is findable via item search and its detail names the location |
-| `03-transfer.spec.js` | transfer from assignment to receipt | Two eligible pickers exercise the assignment fence and over-pick rejection. A short, damaged receipt and its replay reconcile source, transit, destination, and quarantine. |
+| `03-transfer.spec.js` | transfer from assignment to corrected cartons and QC receipt | Two eligible pickers exercise assignment and over-pick checks. A Warehouse Manager holds the shipment, verifies a replacement label and dispatches it. The destination checklist and damage photo precede receipt. The correction and receipt replays preserve source, transit, destination, and quarantine balances. |
 | `04-count.spec.js` | count conflict, submission and replay | At `E2E_COUNT_LOCATION`, a stale revision creates no count, the original count ID is returned on replay, changed quantity is rejected, and exactly one count is recorded with unchanged book stock. The browser check opens Stock counts. |
 | `05-order-fulfil.spec.js` | signed marketplace delivery, fulfilment, return and refund | Replaying a signed delivery keeps one order and one reservation. Fulfilment deducts one unit, the return restores it once, and concurrent finance requests record one refund decision. The browser check opens Channel orders. |
 | `06-late-import.spec.js` | late import and reversal | At `E2E_IMPORT_LOCATION`, the same rows are deduplicated, one late sale posts, the invalid row is exported, and reversal restores stock without moving the sales checkpoint. |
@@ -78,7 +78,17 @@ Transfers, counts and fulfilled orders create staging records. Keep them as evid
 
 ## Transfer settings
 
-Set `E2E_PICKER_EMAIL`, `E2E_PICKER_PASSWORD`, `E2E_SECOND_PICKER_EMAIL`, and `E2E_SECOND_PICKER_PASSWORD` for two distinct warehouse pickers in the same staging company, both assigned to `E2E_TRANSFER_SOURCE`. Set `E2E_TRANSFER_SOURCE` and `E2E_TRANSFER_DESTINATION` to distinct dedicated location IDs. The source needs a lot with at least four available units and the fixture should have no active receipt checklist for that item. The transfer journey skips when these settings are absent.
+Set `E2E_PICKER_EMAIL`, `E2E_PICKER_PASSWORD`, `E2E_SECOND_PICKER_EMAIL`, and
+`E2E_SECOND_PICKER_PASSWORD` for two distinct warehouse pickers in the staging
+company, both assigned to `E2E_TRANSFER_SOURCE`. Set
+`E2E_WAREHOUSE_MANAGER_EMAIL` and `E2E_WAREHOUSE_MANAGER_PASSWORD` for a
+Warehouse Manager in the same company, with access to both transfer locations.
+Set `E2E_TRANSFER_SOURCE` and `E2E_TRANSFER_DESTINATION` to distinct dedicated
+location IDs. The first qualifying stocked source lot needs at least four
+available units, a scannable item code, and an active receipt checklist.
+The journey uploads a fixture damage photo and records passing checks for
+the good stock. It skips with a configuration message if credentials or
+location IDs are missing.
 
 Set `E2E_COUNT_LOCATION` to the dedicated staging location for the count journey. It needs a stocked lot without a pending count by the test admin. The count is retained with its original receipt.
 
