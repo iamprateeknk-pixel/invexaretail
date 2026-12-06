@@ -29,7 +29,11 @@ SessionController _controllerFor(String role) => SessionController(
 void main() {
   tearDown(() => debugDefaultTargetPlatformOverride = null);
 
-  for (final entry in {'DIRECTOR': 'Open company overview', 'PURCHASER': 'Open purchasing'}.entries) {
+  for (final entry in {
+    'DIRECTOR': 'Open company overview',
+    'PURCHASER': 'Open purchasing',
+    'WAREHOUSE_MANAGER': 'Open warehouse operations',
+  }.entries) {
     testWidgets('${entry.key} home opens the dedicated workspace without starting operational sync', (tester) async {
       final requests = <Uri>[];
       final controller = SessionController(

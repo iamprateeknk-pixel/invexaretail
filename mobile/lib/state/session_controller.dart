@@ -135,7 +135,7 @@ class SessionController extends ChangeNotifier {
       queuedActions.where((row) => row.status != 'pending').length;
 
   bool get isSignedIn => user != null && (api.token ?? '').isNotEmpty;
-  bool get usesDedicatedWorkspace => user?.role == 'DIRECTOR' || user?.role == 'PURCHASER';
+  bool get usesDedicatedWorkspace => user?.role == 'DIRECTOR' || user?.role == 'PURCHASER' || user?.role == 'WAREHOUSE_MANAGER';
   bool get isStoreUser => user?.role == 'STORE_USER';
   // Warehouse pickers also work off count assignments (the server's
   // /count-assignments/mine and /stock-counts already accept both roles) -

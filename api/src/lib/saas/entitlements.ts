@@ -19,7 +19,7 @@ const FEATURE_SEGMENTS: Record<EntitlementFeature, Set<string>> = {
   INTEGRATIONS: new Set(['webhook-subscriptions', 'webhook-deliveries']),
   PURCHASING: new Set(['purchase-orders', 'suppliers', 'reorder-rules']),
   ADVANCED_WORKFLOW: new Set(['approval-rules', 'tolerance-rules', 'evidence-rules']),
-  WMS: new Set(['transfers', 'waves', 'picks', 'putaway', 'receiving', 'picker', 'picker-tasks', 'pick-waves', 'putaway-tasks', 'bins']),
+  WMS: new Set(['warehouse-workspace', 'transfers', 'waves', 'picks', 'putaway', 'receiving', 'picker', 'picker-tasks', 'pick-waves', 'putaway-tasks', 'bins']),
   INVENTORY: new Set(['stock', 'items', 'counts', 'imports', 'locations', 'opening-stock', 'stock-adjustments', 'stock-takes', 'cycle-counts']),
 };
 
@@ -29,6 +29,7 @@ export const NAV_ENTITLEMENTS: Record<string, EntitlementFeature> = {
   integrations: 'INTEGRATIONS',
   'purchase-orders': 'PURCHASING',
   transfers: 'WMS',
+  'warehouse-workspace': 'WMS',
   picking: 'WMS',
   putaway: 'WMS',
   inventory: 'INVENTORY',

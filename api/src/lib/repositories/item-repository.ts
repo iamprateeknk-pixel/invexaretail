@@ -51,6 +51,13 @@ export async function findOrderableItemDetails(ctx: TenantContext, itemIds: read
   });
 }
 
+export async function readItemLotLabels(ctx: TenantContext, itemIds: string[], lotIds: string[]) {
+  return prisma.item.findMany({
+    where: { companyId: ctx.companyId, id: { in: itemIds } },
+    select: { id: true, code: true, name: true, lots: { where: { id: { in: lotIds } }, select: { id: true, lotNo: true } } },
+  });
+}
+
 export async function listItems(ctx: TenantContext, filter: { status?: string } = {}): Promise<ItemRecord[]> {
   if (databaseEnabled) {
     const rows = await prisma.item.findMany({ where: { companyId: ctx.companyId, ...(filter.status ? { status: filter.status } : {}) } });

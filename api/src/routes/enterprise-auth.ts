@@ -158,6 +158,17 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
     return;
   }
   if (rejectSuspendedCompany(user.companyId, res)) return;
+  if (user.role === 'WAREHOUSE_MANAGER') {
+    const path = req.originalUrl.split('?', 1)[0];
+    const read = req.method === 'GET' || req.method === 'HEAD';
+    const account = /^\/api\/v1\/auth\/(?:2fa|passkeys|logout-all|web-handoff|setup-biometric)(?:\/|$)/i;
+    const scopedRead = read && /^\/api\/v1\/(?:workspace\/profile|warehouse-workspace(?:\/transfers\/[^/]+\/verification)?)\/?$/i.test(path);
+    const scopedWrite = req.method === 'POST' && /^\/api\/v1\/warehouse-workspace\/transfers\/[^/]+\/(?:verification|dispatch)\/?$/i.test(path);
+    if (user.companyId !== req.companyId || (!account.test(path) && !scopedRead && !scopedWrite)) {
+      res.status(403).json({ error: 'Warehouse Manager access is limited to the warehouse workspace and account settings.', code: 'WAREHOUSE_MANAGER_SCOPE' });
+      return;
+    }
+  }
   if (user.role === 'DIRECTOR' || user.role === 'PURCHASER') {
     const path = req.originalUrl.split('?', 1)[0];
     const account = /^\/api\/v1\/auth\/(?:2fa|passkeys|logout-all|web-handoff|setup-biometric)(?:\/|$)/i;

@@ -56,7 +56,11 @@ class _HomeShellState extends State<HomeShell> {
     final controller = widget.controller;
     final role = controller.user?.role ?? '';
     if (controller.usesDedicatedWorkspace) {
-      final title = role == 'PURCHASER' ? 'Purchasing' : 'Company overview';
+      final (title, action) = switch (role) {
+        'WAREHOUSE_MANAGER' => ('Warehouse operations', 'Open warehouse operations'),
+        'PURCHASER' => ('Purchasing', 'Open purchasing'),
+        _ => ('Company overview', 'Open company overview'),
+      };
       return Scaffold(
         appBar: AppBar(
           title: Text(title),
@@ -74,7 +78,7 @@ class _HomeShellState extends State<HomeShell> {
             child: FilledButton.icon(
               onPressed: () => _openWorkspace(controller),
               icon: const Icon(Icons.open_in_browser_outlined),
-              label: Text(role == 'PURCHASER' ? 'Open purchasing' : 'Open company overview'),
+              label: Text(action),
             ),
           ),
         ),

@@ -274,7 +274,7 @@ router.post('/companies/:companyId/users', (req: Request, res: Response) => {
     }
 
     // Validate role
-    const validRoles = ['ADMIN', 'BRANCH_MANAGER', 'STORE_USER', 'WAREHOUSE_PICKER', 'AUDITOR', 'DIRECTOR', 'PURCHASER'];
+    const validRoles = ['ADMIN', 'BRANCH_MANAGER', 'STORE_USER', 'WAREHOUSE_PICKER', 'AUDITOR', 'DIRECTOR', 'PURCHASER', 'WAREHOUSE_MANAGER'];
     if (!validRoles.includes(role)) {
       return res.status(400).json({ error: 'Invalid role' });
     }

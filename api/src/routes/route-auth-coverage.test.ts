@@ -17,6 +17,7 @@ import transferEvidenceRouter from './transfer-evidence.js';
 import transferLabelsRouter from './transfer-labels.js';
 import importsRouter from './imports.js';
 import reportsRouter from './reports.js';
+import warehouseWorkspaceRouter from './warehouse-workspace.js';
 import entitiesRouter from './entities.js';
 import catalogProcurementRouter from './catalog-procurement.js';
 import operationsExtensionRouter from './operations-extension.js';
@@ -65,7 +66,7 @@ test('no route on the operational routers answers a request that carries no cred
   seedEnhancedUsersForMemoryMode(seedUsers, hashPassword('x'));
   const routers: Array<[string, Router]> = [
     ['offline-commands', offlineCommandsRouter],
-    ['core', coreRouter], ['transfers', transfersRouter], ['branches', branchesRouter], ['location-order', locationOrderRouter], ['items', itemsRouter], ['bundles', bundlesRouter], ['transfer-evidence', transferEvidenceRouter], ['transfer-labels', transferLabelsRouter], ['imports', importsRouter], ['reports', reportsRouter], ['entities', entitiesRouter], ['catalog-procurement', catalogProcurementRouter], ['operations-extension', operationsExtensionRouter],
+    ['core', coreRouter], ['transfers', transfersRouter], ['branches', branchesRouter], ['location-order', locationOrderRouter], ['items', itemsRouter], ['bundles', bundlesRouter], ['transfer-evidence', transferEvidenceRouter], ['transfer-labels', transferLabelsRouter], ['imports', importsRouter], ['reports', reportsRouter], ['warehouse-workspace', warehouseWorkspaceRouter], ['entities', entitiesRouter], ['catalog-procurement', catalogProcurementRouter], ['operations-extension', operationsExtensionRouter],
     ['campaigns', campaignsRouter], ['item-master', itemMasterRouter], ['import-control-center', importControlCenterRouter],
     ['transfer-logistics', transferLogisticsRouter], ['command-center', commandCenterRouter],
   ];
