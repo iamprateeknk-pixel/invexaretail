@@ -4320,6 +4320,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/warehouse-workspace/transfers/{transferId}/receipt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read assigned inbound transfer lot quantities and quality checks */
+        get: operations["readWarehouseInboundReceipt"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/warehouse-workspace/transfers/{transferId}/verification": {
         parameters: {
             query?: never;
@@ -20929,9 +20946,13 @@ export interface operations {
                     damagedQty?: number;
                     shortageQty?: number;
                     excessQty?: number;
+                    /** @description Warehouse Managers must supply this array, including lineId, templateId, templateVersion and all results for each lot requiring QC. */
                     qcInspections?: {
                         itemId?: string;
                         lineId?: string;
+                        templateId?: string;
+                        /** Format: date-time */
+                        templateVersion?: string;
                         results?: {
                             [key: string]: unknown;
                         };
@@ -22099,6 +22120,84 @@ export interface operations {
                 content?: never;
             };
             /** @description A connected database is required. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    readWarehouseInboundReceipt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                transferId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Warehouse inbound receipt details */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        revision: string;
+                        canReceive: boolean;
+                        lines: {
+                            lineId: string;
+                            itemId: string;
+                            lotId: string;
+                            item: string;
+                            code: string;
+                            lot: string;
+                            remaining: number;
+                            qc: {
+                                templateId: string;
+                                /** Format: date-time */
+                                templateVersion: string;
+                                checks: {
+                                    key: string;
+                                    label: string;
+                                }[];
+                            } | null;
+                        }[];
+                    };
+                };
+            };
+            /** @description Sign-in required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Warehouse Manager access required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Transfer not found at an assigned destination */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Transfer is no longer receivable */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Connected database required */
             501: {
                 headers: {
                     [name: string]: unknown;

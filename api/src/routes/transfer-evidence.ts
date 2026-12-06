@@ -15,6 +15,9 @@ import { DEFAULT_TENANT_ID } from '../lib/saas/tenant-scope.js';
 import type { TenantContext } from '../lib/tenant-context.js';
 import { evidenceMime, saveTransferEvidence, listTransferEvidence, readTransferEvidence } from '../lib/transfer-evidence.js';
 import type { EnhancedUserRecord } from '../lib/enterprise-repository.js';
+import { databaseEnabled } from '../lib/persistence.js';
+import { findWarehouseInboundTransfer } from '../lib/repositories/warehouse-workspace-repository.js';
+import { isReceivableStatus } from '../lib/transfer-lifecycle.js';
 
 const router = Router();
 router.use(extractToken, requireAuth, enforcePermissionOverrides);
@@ -42,12 +45,17 @@ function tenantContext(req: Request): TenantContext {
 
 router.post('/transfers/:transferId/evidence', upload.single('evidence'), async (req: Request, res: Response) => {
   const transferId = firstParam(req.params.transferId);
-  const transfer = findTransferForCompany(transferId, req.companyId ?? DEFAULT_COMPANY_ID);
-  if (!transfer) return res.status(404).json({ message: 'Transfer was not found.' });
-  const context = accessContext(req.user!);
-  if (!['ADMIN', 'ADMIN_USER', 'STORE_USER', 'WAREHOUSE_PICKER'].includes(context.role)
+  if (!req.apiKey && req.user!.role === 'WAREHOUSE_MANAGER') {
+    const transfer = databaseEnabled && await findWarehouseInboundTransfer(tenantContext(req), transferId, 'EDIT');
+    if (!transfer || !isReceivableStatus(transfer.status)) return res.status(404).json({ message: 'Transfer was not found.' });
+  } else {
+    const transfer = findTransferForCompany(transferId, req.companyId ?? DEFAULT_COMPANY_ID);
+    if (!transfer) return res.status(404).json({ message: 'Transfer was not found.' });
+    const context = accessContext(req.user!);
+    if (!['ADMIN', 'ADMIN_USER', 'STORE_USER', 'WAREHOUSE_PICKER'].includes(context.role)
       || (!canAccessLocation(context, transfer.sourceLocationId) && !canAccessLocation(context, transfer.destinationLocationId))) {
-    return res.status(403).json({ message: 'Transfer evidence upload access denied.' });
+      return res.status(403).json({ message: 'Transfer evidence upload access denied.' });
+    }
   }
   if (!req.file) return res.status(400).json({ message: 'Evidence file is required.' });
   try { evidenceMime(req.file.buffer); }

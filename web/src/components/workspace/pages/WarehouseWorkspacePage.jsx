@@ -10,6 +10,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { apiRequest } from '@/lib/api-client';
 import { formatDateTime, statusBadgeVariant } from '@/lib/workspace';
 import { useWorkspace } from '../WorkspaceContext';
+import { WarehouseReceiptForm } from './WarehouseReceiptForm';
 
 const base = '/api/v1/warehouse-workspace';
 const label = (status) => status.replaceAll('_', ' ');
@@ -35,7 +36,7 @@ function ReadState({ result, refresh, title }) {
   return <LoadingState label={`Loading ${title}…`} />;
 }
 
-function Queue({ title, group, onVerify, exception = false }) {
+function Queue({ title, group, onVerify, onReceive, exception = false }) {
   return (
     <Card className="min-w-0">
       <CardHeader><CardTitle role="heading" aria-level={2}>{title}</CardTitle></CardHeader>
@@ -51,6 +52,7 @@ function Queue({ title, group, onVerify, exception = false }) {
                 <p className="text-muted-foreground">{exception ? [row.location, label(row.priority)].filter(Boolean).join(' · ')
                   : `${row.id} · ${row.lines} lines · ${formatDateTime(row.createdAt)}`}</p>
                 {onVerify && row.packed && <Button size="sm" variant="outline" onClick={(event) => onVerify(row, event.currentTarget)}>Review cartons</Button>}
+                {onReceive && <Button size="sm" variant="outline" onClick={(event) => onReceive(row, event.currentTarget)}>Receive transfer</Button>}
               </li>
             ))}
           </ul>
@@ -146,6 +148,14 @@ function TransferEvidence({ token, row, onChanged }) {
   );
 }
 
+function InboundReceipt({ token, row, onChanged }) {
+  const path = `${base}/transfers/${encodeURIComponent(row.id)}/receipt`;
+  const { result, refresh } = useWarehouseRead(path, token);
+  if (!result?.data) return <ReadState result={result} refresh={refresh} title="receipt details" />;
+  return <WarehouseReceiptForm key={result.data.revision} data={result.data} token={token} transferId={row.id}
+    onSaved={onChanged} onReload={refresh} />;
+}
+
 function WarehouseWorkspace({ token }) {
   const { result, refresh } = useWarehouseRead(base, token);
   const [selected, setSelected] = useState(null);
@@ -162,7 +172,8 @@ function WarehouseWorkspace({ token }) {
             <div className="grid gap-4 lg:grid-cols-2">
               <Queue title="Verification and dispatch" group={result.data.outbound} onVerify={(row, element) => { trigger.current = element; setSelected(row); }} />
               <Queue title="Picking progress" group={result.data.picking} />
-              <Queue title="Inbound receiving" group={result.data.receiving} />
+              <Queue title="Inbound receiving" group={result.data.receiving}
+                onReceive={(row, element) => { trigger.current = element; setSelected({ ...row, inbound: true }); }} />
               <Queue title="QC and inbound exceptions" group={result.data.exceptions} exception />
             </div>
           </div>
@@ -175,10 +186,11 @@ function WarehouseWorkspace({ token }) {
           else document.getElementById('warehouse-queue-refresh')?.focus();
         }}>
           <SheetHeader>
-            <SheetTitle>Warehouse transfer</SheetTitle>
+            <SheetTitle>{selected.inbound ? 'Receive warehouse transfer' : 'Warehouse transfer'}</SheetTitle>
             <SheetDescription>{selected.source} to {selected.destination} · {selected.id}</SheetDescription>
           </SheetHeader>
-          <TransferEvidence key={selected.id} token={token} row={selected} onChanged={refresh} />
+          {selected.inbound ? <InboundReceipt key={selected.id} token={token} row={selected} onChanged={refresh} />
+            : <TransferEvidence key={selected.id} token={token} row={selected} onChanged={refresh} />}
         </SheetContent>}
       </Sheet>
     </>

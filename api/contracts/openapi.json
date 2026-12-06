@@ -30032,6 +30032,7 @@
                   },
                   "qcInspections": {
                     "type": "array",
+                    "description": "Warehouse Managers must supply this array, including lineId, templateId, templateVersion and all results for each lot requiring QC.",
                     "items": {
                       "type": "object",
                       "properties": {
@@ -30040,6 +30041,13 @@
                         },
                         "lineId": {
                           "type": "string"
+                        },
+                        "templateId": {
+                          "type": "string"
+                        },
+                        "templateVersion": {
+                          "type": "string",
+                          "format": "date-time"
                         },
                         "results": {
                           "type": "object",
@@ -31675,6 +31683,153 @@
           },
           "501": {
             "description": "A connected database is required."
+          }
+        }
+      }
+    },
+    "/warehouse-workspace/transfers/{transferId}/receipt": {
+      "get": {
+        "operationId": "readWarehouseInboundReceipt",
+        "tags": [
+          "Warehouse"
+        ],
+        "summary": "Read assigned inbound transfer lot quantities and quality checks",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "transferId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Warehouse inbound receipt details",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "revision",
+                    "canReceive",
+                    "lines"
+                  ],
+                  "properties": {
+                    "revision": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "canReceive": {
+                      "type": "boolean"
+                    },
+                    "lines": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "lineId",
+                          "itemId",
+                          "lotId",
+                          "item",
+                          "code",
+                          "lot",
+                          "remaining",
+                          "qc"
+                        ],
+                        "properties": {
+                          "lineId": {
+                            "type": "string"
+                          },
+                          "itemId": {
+                            "type": "string"
+                          },
+                          "lotId": {
+                            "type": "string"
+                          },
+                          "item": {
+                            "type": "string"
+                          },
+                          "code": {
+                            "type": "string"
+                          },
+                          "lot": {
+                            "type": "string"
+                          },
+                          "remaining": {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          "qc": {
+                            "oneOf": [
+                              {
+                                "type": "object",
+                                "required": [
+                                  "templateId",
+                                  "templateVersion",
+                                  "checks"
+                                ],
+                                "properties": {
+                                  "templateId": {
+                                    "type": "string"
+                                  },
+                                  "templateVersion": {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  "checks": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "required": [
+                                        "key",
+                                        "label"
+                                      ],
+                                      "properties": {
+                                        "key": {
+                                          "type": "string"
+                                        },
+                                        "label": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in required"
+          },
+          "403": {
+            "description": "Warehouse Manager access required"
+          },
+          "404": {
+            "description": "Transfer not found at an assigned destination"
+          },
+          "409": {
+            "description": "Transfer is no longer receivable"
+          },
+          "501": {
+            "description": "Connected database required"
           }
         }
       }

@@ -59,7 +59,9 @@ import { transferReceiveChanged } from '../lib/receive-revision.js';
 import { requireEvidenceForDamage } from '../lib/evidence-rules.js';
 import { assertReceiptQcComplete } from '../lib/qc-receive.js';
 import { type InspectionLike, quarantineFailedLines, verdictForLine } from '../lib/qc-gate.js';
-import { type QcCheckResult } from '../lib/qc-inspection.js';
+import { evaluateInspection, type QcCheckResult } from '../lib/qc-inspection.js';
+import { inboundInspectionsSchema } from '../lib/warehouse-inbound-qc.js';
+import { findWarehouseInboundTransfer } from '../lib/repositories/warehouse-workspace-repository.js';
 import { createPutawayTask } from '../lib/putaway.js';
 import type { TenantContext } from '../lib/tenant-context.js';
 import { persistBinStockDelta, STAGING_BIN_ID } from '../lib/bin-stock.js';
@@ -667,12 +669,16 @@ router.get('/transfers/:transferId/export.xls', async (req: Request, res: Respon
 });
 
 router.post('/transfers/:transferId/receive', async (req: Request, res: Response) => {
-  if (!canReceiveTransfer(req.user!.role)) return sendError(res, 403, 'FORBIDDEN', 'Only operational admins and destination store users can receive transfers.');
+  const manager = !req.apiKey && req.user!.role === 'WAREHOUSE_MANAGER';
+  if (!manager && !canReceiveTransfer(req.user!.role)) return sendError(res, 403, 'FORBIDDEN', 'Receiving requires an operational admin or an assigned receiver.');
   const transferId = firstParam(req.params.transferId);
   const ctx = tenantContext(req);
+  if (manager && (!databaseEnabled || !await findWarehouseInboundTransfer(ctx, transferId, 'EDIT'))) {
+    return sendError(res, 404, 'NOT_FOUND', 'Transfer not found.');
+  }
   const transfer = await findTransferFromDb(ctx, transferId);
   if (!transfer) return sendError(res, 404, 'NOT_FOUND', 'Transfer not found.');
-  if (!canAccessLocation(accessContext(req.user!), transfer.destinationLocationId)) {
+  if (!manager && !canAccessLocation(accessContext(req.user!), transfer.destinationLocationId)) {
     return sendError(res, 403, 'FORBIDDEN', 'Receiving is limited to the assigned destination.');
   }
 
@@ -722,6 +728,11 @@ router.post('/transfers/:transferId/receive', async (req: Request, res: Response
     return sendError(res, 400, 'VALIDATION_FAILED', 'Multi-lot transfers require a separate receipt line for every item and lot.');
   }
   const bodyInspections = Array.isArray(req.body.qcInspections) ? req.body.qcInspections : [];
+  const managerQc = manager ? inboundInspectionsSchema.safeParse(req.body.qcInspections) : null;
+  if (manager && (!managerQc?.success || !input.receiveRevision || !input.lines || input.offlinePermit
+    || receiptLines.some((line) => !line.lineId))) {
+    return sendError(res, 400, 'VALIDATION_FAILED', 'Warehouse receipts require the current revision, lot lines, and QC results.');
+  }
   const requestFingerprint = receiptRequestFingerprint({ notes, lines: receiptLines,
     expectedRevision: input.receiveRevision, qcInspections: bodyInspections });
   if (prior) {
@@ -742,7 +753,10 @@ router.post('/transfers/:transferId/receive', async (req: Request, res: Response
   if (!beginReceiptRequest(ctx, requestId)) return sendError(res, 409, 'CONFLICT', 'This receipt request ID is unavailable.');
   try {
 
-  const damagedLines = receiptLines.filter((line) => line.damagedQty > 0);
+  const failedLines = new Set(managerQc?.success ? managerQc.data.filter(({ results }) => evaluateInspection(results) === 'FAIL').map(({ lineId }) => lineId) : []);
+  const damagedLines = receiptLines.map((line) => ({
+    ...line, damagedQty: line.damagedQty + (line.lineId && failedLines.has(line.lineId) ? line.receivedQty : 0),
+  })).filter((line) => line.damagedQty > 0);
   if (damagedLines.length > 0) {
     const destinationLocation = await prisma.location.findUnique({ where: { id: transfer.destinationLocationId }, select: { branchId: true } }).catch(() => null);
     for (const line of damagedLines) {
@@ -754,7 +768,7 @@ router.post('/transfers/:transferId/receive', async (req: Request, res: Response
     }
   }
 
-  {
+  if (!manager) {
     const { listMemoryQcTemplates, listMemoryQcInspections } = await import('../lib/qc-inspection.js');
     const templates = databaseEnabled
       ? await prisma.qcChecklistTemplate.findMany({ where: { active: true, createdBy: { companyId: req.companyId ?? DEFAULT_COMPANY_ID } } }).catch(() => listMemoryQcTemplates().filter((row) => row.active))
@@ -789,6 +803,7 @@ router.post('/transfers/:transferId/receive', async (req: Request, res: Response
       requestId, transferId, destinationLocationId: transfer.destinationLocationId,
       receivedById: req.user!.id, notes, lines: receiptLines,
       tenant: ctx, expectedRevision: input.receiveRevision, requestFingerprint, offlinePermit: input.offlinePermit,
+      warehouseInspections: managerQc?.success ? managerQc.data : undefined,
     });
 
     let status: TransferRecord['status'];
@@ -804,6 +819,7 @@ router.post('/transfers/:transferId/receive', async (req: Request, res: Response
       }
       status = persisted.status;
       summary = persisted;
+      receiptLines = persisted.postedLines ?? receiptLines;
       // Mirror committed database state only after the transaction succeeds.
       if (findTransferForCompany(transfer.id, ctx.companyId)) {
         updateTransferStatus(transfer.id, status);
