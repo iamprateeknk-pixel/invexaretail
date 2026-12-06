@@ -70,3 +70,30 @@ test('the purchase register remains readable when suppliers fail, then recovers 
   await expect(page.getByRole('cell', { name: 'PO-0001' })).toBeVisible();
   expect(attempts).toBe(2);
 });
+
+test('older purchase orders can be retried without losing the loaded register', async ({ page }) => {
+  await mockApi(page);
+  const cursors = [];
+  const row = (id, number) => ({ id, number, supplierId: 'supplier', locationId: 'loc-1', status: 'SENT', lines: [] });
+  await page.route('**/api/v1/purchase-orders**', (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname !== '/api/v1/purchase-orders') return route.fallback();
+    const cursor = url.searchParams.get('cursor');
+    if (!cursor) return route.fulfill({ json: { purchaseOrders: [row('po-2', 'PO-NEWER')], nextCursor: 'po-2' } });
+    cursors.push(cursor);
+    if (cursors.length === 1) return route.fulfill({ status: 503, json: { message: 'Page temporarily unavailable' } });
+    return route.fulfill({ json: { purchaseOrders: [row('po-1', 'PO-OLDER')], nextCursor: null } });
+  });
+  await page.goto('/#/purchase-orders');
+  await submitSignIn(page);
+  const older = page.getByRole('button', { name: 'Load older orders' });
+  await expect(page.getByRole('cell', { name: 'PO-NEWER' })).toBeVisible();
+  await older.press('Enter');
+  await expect(page.getByRole('alert')).toHaveText('Page temporarily unavailable');
+  await expect(page.getByRole('cell', { name: 'PO-NEWER' })).toBeVisible();
+  await older.press('Enter');
+  await expect(page.getByRole('cell', { name: 'PO-OLDER' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'PO-NEWER' })).toHaveCount(1);
+  await expect(older).toHaveCount(0);
+  expect(cursors).toEqual(['po-2', 'po-2']);
+});
