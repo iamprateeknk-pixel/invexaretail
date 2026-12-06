@@ -54,10 +54,34 @@ class _HomeShellState extends State<HomeShell> {
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
+    final role = controller.user?.role ?? '';
+    if (role == 'DIRECTOR') {
+      return Scaffold(
+        appBar: AppBar(
+          title: const Text('Company overview'),
+          actions: [
+            IconButton(
+              tooltip: 'Sign out',
+              onPressed: controller.logout,
+              icon: const Icon(Icons.logout),
+            ),
+          ],
+        ),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: FilledButton.icon(
+              onPressed: () => _openWorkspace(controller),
+              icon: const Icon(Icons.open_in_browser_outlined),
+              label: const Text('Open company overview'),
+            ),
+          ),
+        ),
+      );
+    }
     final unsynced = controller.queuedCounts.length + controller.queuedActions.length;
     final needsReview = controller.attentionCount;
     final colors = Theme.of(context).colorScheme;
-    final role = controller.user?.role ?? '';
     final navigation = controller.mobileNavigation;
     final home = PlatformCaps.hasDesktopWebView
         ? desktopHomeForRole(role, navigation: navigation)
@@ -184,6 +208,15 @@ class _HomeShellState extends State<HomeShell> {
   /// The full web workspace: embedded (and signed in via a one-time code) where a web view
   /// exists; otherwise the default browser, without the code, so it never lands in browser history.
   Future<void> _openWorkspace(SessionController controller) async {
+    if (PlatformCaps.hasDesktopWebView) {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => Scaffold(
+          appBar: AppBar(title: const Text('Workspace')),
+          body: _pageFor('workspace', controller),
+        )),
+      );
+      return;
+    }
     if (PlatformCaps.hasEmbeddedWebView) {
       await Navigator.of(context).push(
         MaterialPageRoute<void>(

@@ -4235,6 +4235,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/director/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read company totals and compare locations as a Director. */
+        get: operations["getDirectorOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/director/locations/{locationId}/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read bounded stock, expiry, exception and count evidence for a company location. */
+        get: operations["getDirectorLocationEvidence"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -5320,7 +5354,7 @@ export interface components {
             /** Format: email */
             email: string;
             /** @enum {string} */
-            role: "ADMIN" | "ADMIN_USER" | "BRANCH_MANAGER" | "STORE_USER" | "WAREHOUSE_PICKER" | "AUDITOR";
+            role: "ADMIN" | "ADMIN_USER" | "BRANCH_MANAGER" | "STORE_USER" | "WAREHOUSE_PICKER" | "AUDITOR" | "DIRECTOR";
             assignedLocationIds: string[];
         };
         UserPermission: {
@@ -6023,6 +6057,80 @@ export interface components {
             };
             /** @description Signed, single-use, 5-minute token that carries the server challenge; send it back with the authenticator response. */
             challengeToken: string;
+        };
+        DirectorOverview: {
+            totals: {
+                /** @description Recorded stock value as a decimal string, or null when a usable cost is unavailable. */
+                stockValue: string | null;
+                unvaluedLots: number;
+                reviewedCounts: number;
+                withinTolerance: number;
+                expiryAlerts: number;
+                openExceptions: number;
+            };
+            branches: {
+                id: string;
+                name: string;
+                /** @description Recorded stock value as a decimal string, or null when a usable cost is unavailable. */
+                stockValue: string | null;
+                unvaluedLots: number;
+                reviewedCounts: number;
+                withinTolerance: number;
+                expiryAlerts: number;
+                openExceptions: number;
+            }[];
+            countWindowDays: number;
+        };
+        DirectorLocationEvidence: {
+            location: {
+                id: string;
+                name: string;
+            };
+            limitPerSection: number;
+            stock: {
+                id: string;
+                itemCode: string;
+                itemName: string;
+                lotNo: string;
+                /** @description Decimal serialized as text. */
+                onHand: string;
+                /** @description Recorded stock value as a decimal string, or null when a usable cost is unavailable. */
+                value: string | null;
+            }[];
+            expiry: {
+                id: string;
+                item: {
+                    code: string;
+                    name: string;
+                };
+                /** Format: date-time */
+                expiryDate: string;
+                lot: {
+                    lotNo: string;
+                };
+            }[];
+            exceptions: {
+                id: string;
+                title: string;
+                status: string;
+                priority: string;
+                /** Format: date-time */
+                dueAt: string | null;
+            }[];
+            counts: {
+                id: string;
+                item: {
+                    code: string;
+                    name: string;
+                };
+                /** @description Decimal serialized as text. */
+                physicalQty: string;
+                /** @description Decimal serialized as text. */
+                bookQty: string;
+                /** Format: date-time */
+                countDate: string;
+                reviewStatus: string;
+            }[];
         };
     };
     responses: never;
@@ -9079,7 +9187,7 @@ export interface operations {
                 "application/json": {
                     name?: string;
                     /** @enum {string} */
-                    role?: "ADMIN" | "ADMIN_USER" | "BRANCH_MANAGER" | "STORE_USER" | "WAREHOUSE_PICKER" | "AUDITOR";
+                    role?: "ADMIN" | "ADMIN_USER" | "BRANCH_MANAGER" | "STORE_USER" | "WAREHOUSE_PICKER" | "AUDITOR" | "DIRECTOR";
                     assignedLocationIds?: string[];
                     password?: string;
                 };
@@ -15301,7 +15409,7 @@ export interface operations {
                     email: string;
                     password: string;
                     /** @enum {string} */
-                    role: "ADMIN" | "ADMIN_USER" | "BRANCH_MANAGER" | "STORE_USER" | "WAREHOUSE_PICKER" | "AUDITOR";
+                    role: "ADMIN" | "ADMIN_USER" | "BRANCH_MANAGER" | "STORE_USER" | "WAREHOUSE_PICKER" | "AUDITOR" | "DIRECTOR";
                     assignedLocationIds?: string[];
                 };
             };
@@ -21551,6 +21659,97 @@ export interface operations {
                         };
                     };
                 };
+            };
+        };
+    };
+    getDirectorOverview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Report result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectorOverview"];
+                };
+            };
+            /** @description A valid user session is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Director report access is restricted. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description This report requires a connected database. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getDirectorLocationEvidence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                locationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Report result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectorLocationEvidence"];
+                };
+            };
+            /** @description A valid user session is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Director report access is restricted. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Location evidence is unavailable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description This report requires a connected database. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

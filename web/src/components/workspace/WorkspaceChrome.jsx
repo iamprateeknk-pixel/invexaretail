@@ -244,7 +244,7 @@ export function WorkspaceChrome({ children }) {
             <Button variant="ghost" size="icon" className="lg:hidden" onClick={openMobileNavigation} aria-label="Open navigation">
               <Menu className="size-5" />
             </Button>
-            <div className="relative hidden md:block">
+            {role !== 'DIRECTOR' && <div className="relative hidden md:block">
               <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 value={globalSearch}
@@ -270,21 +270,21 @@ export function WorkspaceChrome({ children }) {
               >
                 Search
               </button>
-            </div>
+            </div>}
           </div>
 
           <div className="flex items-center gap-2">
-            <div className="hidden items-center gap-2 xl:flex">
+            {role !== 'DIRECTOR' && <div className="hidden items-center gap-2 xl:flex">
               <span className={`size-2 rounded-full ${liveStatus === 'live' ? 'bg-emerald-500' : liveStatus === 'offline' ? 'bg-destructive' : 'bg-amber-500'}`} />
               <span className="text-xs text-muted-foreground">{liveStatus === 'live' ? 'Live sync' : liveStatus === 'offline' ? 'Offline (read-only)' : liveStatus === 'polling' ? 'Polling sync' : 'Sync reconnecting'}</span>
-            </div>
+            </div>}
             <Button variant="ghost" size="icon" onClick={() => setDarkMode((value) => !value)} aria-label="Toggle theme">
               {darkMode ? <Sun className="size-4" /> : <Moon className="size-4" />}
             </Button>
-            <Button variant="ghost" size="icon" className="relative" onClick={() => navigateTo('alerts')} aria-label="Open notifications">
+            {role !== 'DIRECTOR' && <Button variant="ghost" size="icon" className="relative" onClick={() => navigateTo('alerts')} aria-label="Open notifications">
               <Bell className="size-4" />
               {notifications.length > 0 && <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-destructive ring-2 ring-background" />}
-            </Button>
+            </Button>}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" className="gap-2 px-2">
@@ -325,7 +325,7 @@ export function WorkspaceChrome({ children }) {
               <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">{pageMeta[0]}</h1>
               <p className="mt-1 max-w-2xl text-sm text-muted-foreground">{pageMeta[1]}</p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            {role !== 'DIRECTOR' && <div className="flex flex-wrap items-center gap-2">
               <Select value={locationId} onValueChange={setLocationId}>
                 <SelectTrigger className="w-48 bg-background">
                   <Warehouse className="size-4 text-muted-foreground" />
@@ -344,7 +344,7 @@ export function WorkspaceChrome({ children }) {
               {(liveStatus === 'reconnecting' || liveStatus === 'stale') && <Badge variant="warning" title="Live updates paused - refreshing periodically until reconnected">{liveStatus === 'stale' ? 'Sync stale' : 'Reconnecting…'}</Badge>}
               {apiError && <Badge variant="destructive" title={apiError}>Stock sync failed</Badge>}
               {!apiError && moduleWarning && <Badge variant="warning" title={moduleWarning}>Module limited</Badge>}
-            </div>
+            </div>}
           </div>
           {children}
         </main>

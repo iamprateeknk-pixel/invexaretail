@@ -13,6 +13,7 @@ enum Role {
   STORE_USER
   WAREHOUSE_PICKER
   AUDITOR
+  DIRECTOR
 }
 
 enum UserStatus {

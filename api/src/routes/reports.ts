@@ -23,12 +23,13 @@ import { buildInventoryHealth, lotUnitCost, summarizeServiceLevel, type HealthSa
 import { resolvePrice, type PriceCandidate } from '../lib/price-resolution.js';
 import { sendError } from '../lib/errors.js';
 import { canAccessLocation } from '../lib/inventory.js';
-import { accessContext } from './core-shared.js';
+import { accessContext, firstParam } from './core-shared.js';
 import { canAccessLocation as canAccessOrderLocation } from './opext-shared.js';
 import { controlPlane } from '../lib/saas/control-plane.js';
 import { readStudioRuntime } from '../lib/saas/studio-versions.js';
 import { canViewStudioReports, STUDIO_REPORT_SOURCES, studioReportDefinition } from '../lib/saas/studio-report-config.js';
 import { findScheduledStudioReport, runStudioReport } from '../lib/repositories/studio-report-repository.js';
+import { mayReadDirectorReport, readDirectorLocationEvidence, readDirectorOverview } from '../lib/repositories/director-repository.js';
 import { featureForEntitlementPath } from '../lib/saas/entitlements.js';
 
 const router = Router();
@@ -56,6 +57,26 @@ function requireDatabaseForReport(res: Response): boolean {
   res.status(501).json({ message: 'This report requires a connected database.' });
   return false;
 }
+
+router.get('/director/overview', async (req, res) => {
+  if (req.user!.role !== 'DIRECTOR' || req.apiKey) return sendError(res, 403, 'FORBIDDEN', 'Director access is required.');
+  if (!requireDatabaseForReport(res)) return;
+  const ctx = tenantContextFor(req);
+  if (!await mayReadDirectorReport(ctx)) return sendError(res, 403, 'FORBIDDEN', 'Company-wide report access is denied.');
+  res.set('Cache-Control', 'no-store');
+  return res.json(await readDirectorOverview(ctx));
+});
+
+router.get('/director/locations/:locationId/evidence', async (req, res) => {
+  if (req.user!.role !== 'DIRECTOR' || req.apiKey) return sendError(res, 403, 'FORBIDDEN', 'Director access is required.');
+  if (!requireDatabaseForReport(res)) return;
+  const ctx = tenantContextFor(req);
+  const locationId = firstParam(req.params.locationId);
+  const evidence = await mayReadDirectorReport(ctx, locationId) ? await readDirectorLocationEvidence(ctx, locationId) : null;
+  if (!evidence) return sendError(res, 404, 'NOT_FOUND', 'Location not found.');
+  res.set('Cache-Control', 'no-store');
+  return res.json(evidence);
+});
 
 for (const [path, dataset] of STUDIO_REPORT_SOURCES) {
   router.get(`/reports/studio/${path}`, async (req, res) => {

@@ -3663,7 +3663,8 @@
               "BRANCH_MANAGER",
               "STORE_USER",
               "WAREHOUSE_PICKER",
-              "AUDITOR"
+              "AUDITOR",
+              "DIRECTOR"
             ]
           },
           "assignedLocationIds": {
@@ -6196,6 +6197,312 @@
           "challengeToken": {
             "type": "string",
             "description": "Signed, single-use, 5-minute token that carries the server challenge; send it back with the authenticator response."
+          }
+        }
+      },
+      "DirectorOverview": {
+        "type": "object",
+        "required": [
+          "totals",
+          "branches",
+          "countWindowDays"
+        ],
+        "properties": {
+          "totals": {
+            "type": "object",
+            "required": [
+              "stockValue",
+              "unvaluedLots",
+              "reviewedCounts",
+              "withinTolerance",
+              "expiryAlerts",
+              "openExceptions"
+            ],
+            "properties": {
+              "stockValue": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Recorded stock value as a decimal string, or null when a usable cost is unavailable."
+              },
+              "unvaluedLots": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "reviewedCounts": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "withinTolerance": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "expiryAlerts": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "openExceptions": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "branches": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "stockValue",
+                "unvaluedLots",
+                "reviewedCounts",
+                "withinTolerance",
+                "expiryAlerts",
+                "openExceptions"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "stockValue": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Recorded stock value as a decimal string, or null when a usable cost is unavailable."
+                },
+                "unvaluedLots": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "reviewedCounts": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "withinTolerance": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "expiryAlerts": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "openExceptions": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "countWindowDays": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "DirectorLocationEvidence": {
+        "type": "object",
+        "required": [
+          "location",
+          "limitPerSection",
+          "stock",
+          "expiry",
+          "exceptions",
+          "counts"
+        ],
+        "properties": {
+          "location": {
+            "type": "object",
+            "required": [
+              "id",
+              "name"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          },
+          "limitPerSection": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "stock": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "itemCode",
+                "itemName",
+                "lotNo",
+                "onHand",
+                "value"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "itemCode": {
+                  "type": "string"
+                },
+                "itemName": {
+                  "type": "string"
+                },
+                "lotNo": {
+                  "type": "string"
+                },
+                "onHand": {
+                  "type": "string",
+                  "description": "Decimal serialized as text."
+                },
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Recorded stock value as a decimal string, or null when a usable cost is unavailable."
+                }
+              }
+            }
+          },
+          "expiry": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "item",
+                "expiryDate",
+                "lot"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "item": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "name"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "expiryDate": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "lot": {
+                  "type": "object",
+                  "required": [
+                    "lotNo"
+                  ],
+                  "properties": {
+                    "lotNo": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "exceptions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "title",
+                "status",
+                "priority",
+                "dueAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "priority": {
+                  "type": "string"
+                },
+                "dueAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "counts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "item",
+                "physicalQty",
+                "bookQty",
+                "countDate",
+                "reviewStatus"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "item": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "name"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "physicalQty": {
+                  "type": "string",
+                  "description": "Decimal serialized as text."
+                },
+                "bookQty": {
+                  "type": "string",
+                  "description": "Decimal serialized as text."
+                },
+                "countDate": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "reviewStatus": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       }
@@ -9856,7 +10163,8 @@
                       "BRANCH_MANAGER",
                       "STORE_USER",
                       "WAREHOUSE_PICKER",
-                      "AUDITOR"
+                      "AUDITOR",
+                      "DIRECTOR"
                     ]
                   },
                   "assignedLocationIds": {
@@ -20469,7 +20777,8 @@
                       "BRANCH_MANAGER",
                       "STORE_USER",
                       "WAREHOUSE_PICKER",
-                      "AUDITOR"
+                      "AUDITOR",
+                      "DIRECTOR"
                     ]
                   },
                   "assignedLocationIds": {
@@ -30700,6 +31009,79 @@
         "security": [
           {
             "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/director/overview": {
+      "get": {
+        "operationId": "getDirectorOverview",
+        "tags": [
+          "Reporting"
+        ],
+        "summary": "Read company totals and compare locations as a Director.",
+        "responses": {
+          "200": {
+            "description": "Report result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectorOverview"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "A valid user session is required."
+          },
+          "403": {
+            "description": "Director report access is restricted."
+          },
+          "501": {
+            "description": "This report requires a connected database."
+          }
+        }
+      }
+    },
+    "/director/locations/{locationId}/evidence": {
+      "get": {
+        "operationId": "getDirectorLocationEvidence",
+        "tags": [
+          "Reporting"
+        ],
+        "summary": "Read bounded stock, expiry, exception and count evidence for a company location.",
+        "responses": {
+          "200": {
+            "description": "Report result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectorLocationEvidence"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "A valid user session is required."
+          },
+          "403": {
+            "description": "Director report access is restricted."
+          },
+          "501": {
+            "description": "This report requires a connected database."
+          },
+          "404": {
+            "description": "Location evidence is unavailable."
+          }
+        },
+        "parameters": [
+          {
+            "name": "locationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ]
       }

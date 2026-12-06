@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
-export type Role = 'ADMIN' | 'ADMIN_USER' | 'BRANCH_MANAGER' | 'STORE_USER' | 'WAREHOUSE_PICKER' | 'AUDITOR';
+import type { Role } from './roles.js';
+export type { Role } from './roles.js';
 export type DailyMovementRecord = { id: string; dedupeKey: string; itemId: string; lotId?: string; locationId: string; movementType: string; qtyDelta: number; transactionAt: string; sourceType: 'SALES' | 'PURCHASE' | 'ADJUSTMENT'; sourceReference: string; importBatchId?: string; createdById: string; metadata?: Record<string, unknown> };
 export type SyncCheckpointRecord = { locationId: string; sourceType: 'SALES' | 'PURCHASE'; syncedThroughAt: string; lastImportBatchId: string };
 

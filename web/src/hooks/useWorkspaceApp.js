@@ -51,7 +51,8 @@ export function useWorkspaceApp() {
     setLoading,
     addNotification,
   });
-  const { session, authToken, role } = auth;
+  const { session, authToken: sessionToken, role } = auth;
+  const authToken = role === 'DIRECTOR' ? '' : sessionToken;
 
   const countDomain = useWorkspaceCounts({
     authToken,
@@ -293,6 +294,7 @@ export function useWorkspaceApp() {
   const { markNotificationRead, liveStatus, campaignRevision, liveRevision, landingProfile } = useWorkspaceHydration({
     activeSection: core.activeSection,
     authToken,
+    profileToken: sessionToken,
     items: core.items,
     loadAppDataRef,
     locationId: core.locationId,
@@ -366,7 +368,7 @@ export function useWorkspaceApp() {
     landingIdentity.current = identity;
     const hash = window.location.hash;
     if (hash.replace(/^#\/?/, '')) return;
-    const home = landingProfile.available ? getRoleHome(role, { hiddenModules }) : 'dashboard';
+    const home = landingProfile.available || role === 'DIRECTOR' ? getRoleHome(role, { hiddenModules }) : 'dashboard';
     if (home === 'dashboard') return;
     automaticHome.current = sectionHash(home);
     setActiveSection(home, { replace: true });

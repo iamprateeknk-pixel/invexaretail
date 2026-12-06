@@ -62,6 +62,7 @@ const PATCH_TRANSITIONS: Record<Role, Partial<Record<TransferStatus, TransferSta
     PARTIAL: ['PICKING', 'READY_FOR_ADMIN'],
   },
   AUDITOR: {},
+  DIRECTOR: {},
 };
 
 export function allowedTransferTransitions(role: Role, from: TransferStatus): TransferStatus[] {

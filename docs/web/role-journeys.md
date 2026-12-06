@@ -118,6 +118,20 @@ navigation profile is unavailable. Explicit links retain their destination and
 its permission check. Signing out clears an automatically chosen route that is
 still open so the next account can start from its own queue.
 
+## Director
+
+The Director lands on Company overview. It shows recorded stock value, reviewed
+count accuracy over 90 days, active expiry alerts and open exceptions. The
+location comparison opens a read-only evidence drawer with recent count
+reviews, active alerts, open exceptions and stock balances at recorded lot
+cost. Company totals include open cases without a location.
+
+Director requests are scoped to one company. A report-view denial prevents a
+company-wide summary, and evidence at a denied location is unavailable.
+Account settings remain accessible. Native clients link to the web overview.
+Local evidence covers a phone-width keyboard journey and database isolation.
+Staged data and device acceptance are pending.
+
 ## Remaining work
 
 - **Page-level entitlement checks** - e.g., whether a
@@ -127,5 +141,4 @@ still open so the next account can start from its own queue.
   page-specific, and are the page-rebuild phase's job per the guide's own
   "keep existing business screens operational... do not redesign pages
   independently" instruction.
-- Director, Purchaser and Warehouse Manager still need separate operational
-  roles and authorization. These landings use the six existing API roles.
+- Purchaser and Warehouse Manager still need dedicated roles and authorization.

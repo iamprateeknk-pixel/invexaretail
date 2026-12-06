@@ -9,6 +9,9 @@ export type PermissionAction = typeof PERMISSION_ACTIONS[number];
 
 export function classifyPermission(method: string, path: string): { module: PermissionModule; action: PermissionAction } | null {
   const value = path.toLowerCase();
+  if ((method === 'GET' || method === 'HEAD') && value.startsWith('/director/')) {
+    return { module: 'REPORT', action: 'VIEW' };
+  }
   let module: PermissionModule | null =
     value.includes('import') ? 'IMPORT' :
     value.includes('transfer') || value.includes('picker') ? 'TRANSFER' :

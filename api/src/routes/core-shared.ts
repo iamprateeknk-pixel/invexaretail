@@ -11,6 +11,7 @@ import { type AccessContext, type Role } from '../lib/inventory.js';
 import { findCompanyProfile, listItems } from '../lib/repository.js';
 import { isOperationalItem } from '../lib/item-master.js';
 import { type TenantContext } from '../lib/tenant-context.js';
+import { ROLE_IDS } from '../lib/roles.js';
 
 export const INVENTORY_ROLES: readonly string[] = ['ADMIN', 'ADMIN_USER', 'BRANCH_MANAGER', 'STORE_USER', 'WAREHOUSE_PICKER', 'AUDITOR'];
 
@@ -56,7 +57,7 @@ export function inactiveItemMessage(itemIds: string[]): string | null {
   return null;
 }
 
-export const VALID_ROLES: readonly Role[] = ['ADMIN', 'ADMIN_USER', 'BRANCH_MANAGER', 'STORE_USER', 'WAREHOUSE_PICKER', 'AUDITOR'];
+export const VALID_ROLES: readonly Role[] = ROLE_IDS;
 export const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 export function requireAdmin(req: Request, res: Response): boolean {

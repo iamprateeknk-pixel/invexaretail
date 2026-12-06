@@ -2,22 +2,13 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../db.js';
 import { canAccessLocation } from '../inventory.js';
 import { seesInactiveItems } from '../item-master.js';
-import { LOT_COST_DECIMAL_PATTERN, LOT_COST_FIELDS, LOT_COST_TEXT_LIMIT, LOT_COST_WHITESPACE, MAX_FINITE_DECIMAL } from '../lot-cost.js';
+import { MAX_FINITE_DECIMAL } from '../lot-cost.js';
+import { recordedLotUnitCost } from './lot-cost-sql.js';
 import { projectStudioReportRow, STUDIO_REPORT_ROW_LIMIT, type StudioReportDataset, type studioReportDefinition } from '../saas/studio-report-config.js';
 import type { TenantContext } from '../tenant-context.js';
 
 type Definition = NonNullable<ReturnType<typeof studioReportDefinition>>;
 type QueryRow = { reportData: Record<string, string | number | null>; total: bigint };
-
-function recordedLotCost(field: typeof LOT_COST_FIELDS[number]) {
-  const text = Prisma.sql`btrim(lot."attributes" ->> ${field}::text, ${LOT_COST_WHITESPACE}::text)`;
-  return Prisma.sql`
-    (SELECT parsed.cost FROM (
-      SELECT CASE WHEN length(${text}) <= ${LOT_COST_TEXT_LIMIT} AND ${text} ~ ${LOT_COST_DECIMAL_PATTERN}
-        THEN (${text})::numeric END AS cost
-    ) AS parsed WHERE parsed.cost > 0 AND parsed.cost <= ${MAX_FINITE_DECIMAL}::numeric)
-  `;
-}
 
 function reportSource(ctx: TenantContext, locationId: string, dataset: StudioReportDataset, fields: Set<string>, assignedLocationIds: string[]) {
   const { companyId } = ctx;
@@ -58,7 +49,7 @@ function reportSource(ctx: TenantContext, locationId: string, dataset: StudioRep
       ` : Prisma.empty;
       const valuation = hasValue ? Prisma.sql`
         LEFT JOIN LATERAL (
-          SELECT round(ledger."onHand" * coalesce(${Prisma.join(LOT_COST_FIELDS.map(recordedLotCost))}), 2) AS amount
+          SELECT round(ledger."onHand" * ${recordedLotUnitCost(Prisma.sql`lot."attributes"`)}, 2) AS amount
         ) AS valuation ON TRUE
       ` : Prisma.empty;
       const value = hasValue
