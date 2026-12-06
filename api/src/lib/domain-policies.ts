@@ -22,6 +22,7 @@ import { prisma } from './db.js';
 import { databaseEnabled } from './persistence.js';
 import type { Role, TransferStatus } from './inventory.js';
 import { allowedTransferTransitions } from './transfer-lifecycle.js';
+import { PACKING_HELD } from './transfer-packing.js';
 import { PO_STATUSES, allowedPoMoves, type PoStatus } from './po-lifecycle.js';
 import { nextReturnStatus, type ReturnStatus, type ReturnAction } from './returns-rma.js';
 import type { Prisma } from '@prisma/client';
@@ -92,12 +93,24 @@ export async function transitionTransferStatus(input: {
   role: Role;
   actorId: string;
   reason?: string;
-}, db: Prisma.TransactionClient = prisma): Promise<void> {
+}, transaction?: Prisma.TransactionClient): Promise<void> {
+  if (input.to === 'DISPATCHED' && !transaction) {
+    return prisma.$transaction((tx) => transitionTransferStatus(input, tx));
+  }
+  const db = transaction ?? prisma;
+  if (input.to === 'DISPATCHED') {
+    await db.$queryRaw`SELECT id FROM "Transfer" WHERE id = ${input.entityId} AND "companyId" = ${input.companyId} FOR UPDATE`;
+  }
   const current = await db.transfer.findFirst({
     where: { id: input.entityId, companyId: input.companyId },
     select: { status: true },
   });
   if (!current) throw new DomainError('NOT_FOUND', 'Transfer was not found in this company.');
+  if (input.to === 'DISPATCHED' && input.role !== 'WAREHOUSE_MANAGER' && await db.auditLog.findFirst({
+    where: { entityType: 'Transfer', entityId: input.entityId, action: PACKING_HELD }, select: { id: true },
+  })) {
+    throw new DomainError('CONFLICT', 'A Warehouse Manager must verify and dispatch this transfer from the warehouse workspace.');
+  }
   const from = current.status as TransferStatus;
   const to = (input.to === 'SUBMITTED'
     ? 'REQUESTED'

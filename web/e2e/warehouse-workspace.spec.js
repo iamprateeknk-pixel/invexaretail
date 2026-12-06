@@ -1,6 +1,51 @@
 import { expect, test } from '@playwright/test';
 import { mockApi, submitSignIn } from './support.js';
 
+test('assigned picker replaces cartons and recovers labels after closing the sheet', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockApi(page, 'WAREHOUSE_PICKER');
+  const base = '**/api/v1/picker/packing-corrections';
+  const attempts = [];
+  const task = { transferId: 'WH-456', source: 'Central', destination: 'North', reason: 'Check lot on carton 1' };
+  const labels = [{ cartonNumber: '2', packageId: 'PKG-REPLACEMENT' }];
+  let submitted = false;
+  await page.route(base, (route) => route.fulfill({ json: {
+    rows: [{ ...task, status: submitted ? 'SUBMITTED' : 'OPEN' }], more: false,
+  } }));
+  await page.route(base + '/WH-456', (route) => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: {
+      holdId: 'hold-a', reason: task.reason, canSubmit: !submitted,
+      lots: submitted ? [] : [{ itemId: 'rice', lotId: 'lot-1', item: 'Rice', lot: 'L1', requestedQty: 3.125 }],
+      cartons: [{ cartonNumber: '1', packageId: 'PKG-OLD' }],
+      submittedLabels: submitted ? labels : undefined,
+    } });
+    attempts.push(route.request().postDataJSON());
+    if (attempts.length === 1) return route.abort('connectionrefused');
+    submitted = true;
+    return route.fulfill({ json: { duplicate: false, labels } });
+  });
+  await page.goto('/');
+  await submitSignIn(page);
+  await page.getByRole('button', { name: 'Open correction' }).press('Enter');
+  const sheet = page.getByRole('dialog', { name: 'Correct packing' });
+  await expect(sheet.getByText(task.reason)).toBeVisible();
+  const send = sheet.getByRole('button', { name: 'Submit corrected cartons' });
+  await expect(send).toBeDisabled();
+  await sheet.getByLabel('Rice · Lot L1 · Confirmed 3.125').fill('3.125');
+  await send.press('Enter');
+  await expect(sheet.getByRole('alert')).toBeVisible();
+  await send.press('Enter');
+  await expect(sheet.getByRole('status')).toHaveText('Correction submitted for independent verification.');
+  await expect(sheet.getByText('PKG-REPLACEMENT')).toBeVisible();
+  expect(attempts[1]).toEqual(attempts[0]);
+  expect(attempts[0].cartons[0].lines[0]).toEqual({ itemId: 'rice', lotId: 'lot-1', quantity: 3.125 });
+  await sheet.getByRole('button', { name: 'Close' }).press('Escape');
+  await expect(page.getByRole('button', { name: 'Refresh corrections' })).toBeFocused();
+  await page.getByRole('button', { name: 'View replacement labels' }).press('Enter');
+  await expect(sheet.getByText('PKG-REPLACEMENT')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
 test('Warehouse Manager independently checks cartons before dispatching', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mockApi(page, 'WAREHOUSE_MANAGER');

@@ -6887,6 +6887,10 @@
           "canVerify",
           "canDispatch",
           "holdReason",
+          "canHold",
+          "resubmitted",
+          "correctionPickerId",
+          "correctionPickers",
           "verification",
           "cartons"
         ],
@@ -6902,6 +6906,16 @@
           },
           "canDispatch": {
             "type": "boolean"
+          },
+          "canHold": { "type": "boolean" },
+          "resubmitted": { "type": "boolean" },
+          "correctionPickerId": { "type": ["string", "null"] },
+          "correctionPickers": {
+            "type": "array",
+            "items": { "type": "object", "required": ["id", "name"], "properties": {
+              "id": { "type": "string" },
+              "name": { "type": "string" }
+            } }
           },
           "holdReason": {
             "type": [
@@ -31687,6 +31701,355 @@
         }
       }
     },
+    "/picker/packing-corrections": {
+      "get": {
+        "operationId": "listPickerPackingCorrections",
+        "summary": "List open and submitted packing corrections assigned to the picker.",
+        "tags": [
+          "Warehouse"
+        ],
+        "responses": {
+          "200": {
+            "description": "Assigned correction queue.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "more",
+                    "rows"
+                  ],
+                  "properties": {
+                    "more": {
+                      "type": "boolean"
+                    },
+                    "rows": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "transferId",
+                          "source",
+                          "destination",
+                          "reason",
+                          "heldAt",
+                          "status"
+                        ],
+                        "properties": {
+                          "transferId": {
+                            "type": "string"
+                          },
+                          "source": {
+                            "type": "string"
+                          },
+                          "destination": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string"
+                          },
+                          "heldAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "OPEN",
+                              "SUBMITTED"
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Warehouse Picker access required."
+          },
+          "404": {
+            "description": "Correction not found at an assigned source."
+          },
+          "501": {
+            "description": "A connected database is required."
+          }
+        }
+      }
+    },
+    "/picker/packing-corrections/{transferId}": {
+      "get": {
+        "operationId": "readPickerPackingCorrection",
+        "summary": "Get the hold reason, confirmed lot quantities and labels.",
+        "tags": [
+          "Warehouse"
+        ],
+        "parameters": [
+          {
+            "name": "transferId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Correction details or previously generated labels.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "holdId",
+                    "reason",
+                    "canSubmit",
+                    "lots",
+                    "cartons"
+                  ],
+                  "properties": {
+                    "holdId": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "canSubmit": {
+                      "type": "boolean"
+                    },
+                    "lots": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "itemId",
+                          "lotId",
+                          "item",
+                          "lot",
+                          "requestedQty",
+                          "allowsFraction"
+                        ],
+                        "properties": {
+                          "itemId": {
+                            "type": "string"
+                          },
+                          "lotId": {
+                            "type": "string"
+                          },
+                          "item": {
+                            "type": "string"
+                          },
+                          "lot": {
+                            "type": "string"
+                          },
+                          "requestedQty": {
+                            "type": "number"
+                          },
+                          "allowsFraction": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    },
+                    "cartons": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "cartonNumber",
+                          "packageId"
+                        ],
+                        "properties": {
+                          "cartonNumber": {
+                            "type": "string"
+                          },
+                          "packageId": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "submittedLabels": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "cartonNumber",
+                          "packageId"
+                        ],
+                        "properties": {
+                          "cartonNumber": {
+                            "type": "string"
+                          },
+                          "packageId": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Warehouse Picker access required."
+          },
+          "404": {
+            "description": "Correction not found at an assigned source."
+          },
+          "501": {
+            "description": "A connected database is required."
+          }
+        }
+      },
+      "post": {
+        "operationId": "submitPickerPackingCorrection",
+        "summary": "Void the old carton labels and resubmit replacement cartons for independent verification.",
+        "tags": [
+          "Warehouse"
+        ],
+        "parameters": [
+          {
+            "name": "transferId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "holdId",
+                  "requestId",
+                  "cartons"
+                ],
+                "properties": {
+                  "holdId": {
+                    "type": "string"
+                  },
+                  "requestId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "cartons": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "lines"
+                      ],
+                      "properties": {
+                        "lines": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "itemId",
+                              "lotId",
+                              "quantity"
+                            ],
+                            "properties": {
+                              "itemId": {
+                                "type": "string"
+                              },
+                              "lotId": {
+                                "type": "string"
+                              },
+                              "quantity": {
+                                "type": "number",
+                                "exclusiveMinimum": 0,
+                                "multipleOf": 0.001
+                              }
+                            }
+                          }
+                        },
+                        "weightKg": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Replacement carton labels.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "duplicate",
+                    "labels"
+                  ],
+                  "properties": {
+                    "duplicate": {
+                      "type": "boolean"
+                    },
+                    "labels": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "cartonNumber",
+                          "packageId"
+                        ],
+                        "properties": {
+                          "cartonNumber": {
+                            "type": "string"
+                          },
+                          "packageId": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid carton or request fields."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Warehouse Picker access required."
+          },
+          "404": {
+            "description": "Correction not found at an assigned source."
+          },
+          "409": {
+            "description": "The hold changed or the quantities do not match the confirmed lots."
+          },
+          "501": {
+            "description": "A connected database is required."
+          }
+        }
+      }
+    },
     "/warehouse-workspace/transfers/{transferId}/receipt": {
       "get": {
         "operationId": "readWarehouseInboundReceipt",
@@ -31992,7 +32355,8 @@
                       },
                       "holdReason": {
                         "type": "string"
-                      }
+                      },
+                      "pickerId": { "type": "string", "description": "Eligible source picker for the correction." }
                     }
                   }
                 ]

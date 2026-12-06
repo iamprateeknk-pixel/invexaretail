@@ -69,7 +69,8 @@ function TransferEvidence({ token, row, onChanged }) {
   const [labels, setLabels] = useState({});
   const [quantities, setQuantities] = useState({});
   const [challan, setChallan] = useState('');
-  const [holdReason, setHoldReason] = useState('');
+  const [holdReason, setHoldReason] = useState(null);
+  const [correctionPicker, setCorrectionPicker] = useState('');
   const [carrier, setCarrier] = useState('');
   const [vehicleNo, setVehicleNo] = useState('');
   const [awb, setAwb] = useState('');
@@ -77,6 +78,8 @@ function TransferEvidence({ token, row, onChanged }) {
   const [busy, setBusy] = useState(false);
   const data = result?.data;
   if (!data) return <ReadState result={result} refresh={refresh} title="carton evidence" />;
+  const pickers = data.correctionPickers ?? [];
+  const correctionNote = holdReason ?? data.holdReason ?? '';
 
   const cartons = data.cartons.map(({ cartonNumber, lines }) => ({
     packageId: labels[cartonNumber]?.trim() ?? '',
@@ -99,7 +102,15 @@ function TransferEvidence({ token, row, onChanged }) {
   return (
     <div className="space-y-4 px-4 pb-4">
       {feedback && <p role="alert" className="text-sm text-destructive">{feedback}</p>}
-      {data.holdReason && <p role="status" className="rounded-md border p-3 text-sm">On hold. {data.holdReason}</p>}
+      {data.holdReason && (
+        <div className="space-y-2 rounded-md border p-3 text-sm">
+          <p role="status">On hold. {data.holdReason} {data.correctionPickerId
+            ? `Waiting for ${pickers.find(({ id }) => id === data.correctionPickerId)?.name ?? 'the assigned picker'}.`
+            : 'Assign a picker to continue.'}</p>
+          <Button type="button" size="sm" variant="outline" onClick={refresh}>Check for corrected cartons</Button>
+        </div>
+      )}
+      {data.resubmitted && <p role="status" className="rounded-md border p-3 text-sm">The picker resealed the cartons. Scan the replacement labels and verify the challan.</p>}
       {data.verification && <p role="status" className="rounded-md border p-3 text-sm">Verified challan {data.verification.challan}</p>}
       {data.canVerify && !data.verification && (
         <>
@@ -125,11 +136,22 @@ function TransferEvidence({ token, row, onChanged }) {
           <Button disabled={busy || !valid || !challan.trim()} onClick={() => submit('verification', { revision: data.revision, challan, cartons })}>Verify cartons</Button>
         </>
       )}
-      {data.canVerify && <div className="grid gap-2">
+      {(data.canHold ?? data.canVerify) && <div className="grid gap-2">
         <Label htmlFor="warehouse-hold">Discrepancy note</Label>
-        <Textarea id="warehouse-hold" value={holdReason} onChange={(event) => setHoldReason(event.target.value)} maxLength={2000} />
-        <Button variant="outline" className="justify-self-start" disabled={busy || holdReason.trim().length < 3}
-          onClick={() => submit('verification', { revision: data.revision, holdReason })}>Place on hold</Button>
+        <Textarea id="warehouse-hold" value={correctionNote} onChange={(event) => setHoldReason(event.target.value)} maxLength={2000} />
+        {pickers.length > 0 && <>
+          <Label htmlFor="warehouse-correction-picker">Correction picker</Label>
+          <select id="warehouse-correction-picker" className="h-10 rounded-md border bg-background px-2 text-sm"
+            value={correctionPicker || data.correctionPickerId || ''} onChange={(event) => setCorrectionPicker(event.target.value)}>
+            <option value="">Use assigned or original picker</option>
+            {pickers.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+          </select>
+        </>}
+        <Button variant="outline" className="justify-self-start" disabled={busy || correctionNote.trim().length < 3}
+          onClick={() => submit('verification', { revision: data.revision, holdReason: correctionNote,
+            pickerId: correctionPicker || data.correctionPickerId || undefined })}>
+          {data.holdReason ? 'Update correction assignment' : 'Send back for correction'}
+        </Button>
       </div>}
       {data.canDispatch && (
         <div className="grid gap-2">
