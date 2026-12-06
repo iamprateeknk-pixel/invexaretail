@@ -39,6 +39,7 @@ export const ROLE_LABELS = {
   WAREHOUSE_PICKER: 'Warehouse Picker',
   AUDITOR: 'Auditor',
   DIRECTOR: 'Director',
+  PURCHASER: 'Purchaser',
 };
 
 export const REPORT_TYPE_LABELS = {
@@ -114,7 +115,7 @@ export const NAVIGATION = [
       { id: 'transfers', label: 'Transfers', icon: Truck },
       { id: 'picking', label: 'Picking & receiving', icon: PackageCheck, roles: ['ADMIN', 'ADMIN_USER', 'WAREHOUSE_PICKER'] },
       { id: 'putaway', label: 'Bins & putaway', icon: PackageSearch, roles: ['ADMIN', 'ADMIN_USER', 'WAREHOUSE_PICKER'] },
-      { id: 'purchase-orders', label: 'Purchase orders', icon: ShoppingCart },
+      { id: 'purchase-orders', label: 'Purchase orders', icon: ShoppingCart, roles: ['ADMIN', 'ADMIN_USER', 'BRANCH_MANAGER', 'STORE_USER', 'WAREHOUSE_PICKER', 'AUDITOR', 'PURCHASER'] },
       { id: 'orders', label: 'Channel orders', icon: ShoppingBag, roles: ['ADMIN', 'ADMIN_USER'] },
       { id: 'qc', label: 'Quality control', icon: ClipboardList, roles: ['ADMIN', 'ADMIN_USER', 'BRANCH_MANAGER'] },
       { id: 'assets', label: 'Check-in / out', icon: RotateCcw },
@@ -138,10 +139,12 @@ export const NAVIGATION = [
   },
 ];
 
+export const hasDedicatedWorkspace = (role) => role === 'DIRECTOR' || role === 'PURCHASER';
+
 export function navigationItemIsVisible(item, { role, hiddenModules = new Set() } = {}) {
   const hidden = hiddenModules instanceof Set ? hiddenModules : new Set(hiddenModules ?? []);
   if (hidden.has(item.id)) return false;
-  if (role === 'DIRECTOR' && !item.roles) return false;
+  if (hasDedicatedWorkspace(role) && !item.roles) return false;
   if (item.adminOnly && role !== 'ADMIN') return false;
   if (item.roles && !item.roles.includes(role)) return false;
   return true;
@@ -202,6 +205,7 @@ export const PRIMARY_NAV_BY_ROLE = {
   ADMIN_USER: ['dashboard', 'command-center', 'inventory', 'counts', 'transfers', 'orders', 'reports', 'exceptions'],
   AUDITOR: ['dashboard', 'reports', 'inventory', 'exceptions', 'approvals', 'command-center', 'alerts'],
   DIRECTOR: ['director'],
+  PURCHASER: ['purchase-orders'],
 };
 export const MAX_PRIMARY_NAV = 8;
 

@@ -158,12 +158,19 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
     return;
   }
   if (rejectSuspendedCompany(user.companyId, res)) return;
-  if (user.role === 'DIRECTOR') {
+  if (user.role === 'DIRECTOR' || user.role === 'PURCHASER') {
     const path = req.originalUrl.split('?', 1)[0];
     const account = /^\/api\/v1\/auth\/(?:2fa|passkeys|logout-all|web-handoff|setup-biometric)(?:\/|$)/i;
-    const directorRead = /^\/api\/v1\/(?:workspace\/profile|director\/overview|director\/locations\/[^/]+\/evidence)\/?$/i;
-    if (user.companyId !== req.companyId || (!account.test(path) && (!(req.method === 'GET' || req.method === 'HEAD') || !directorRead.test(path)))) {
-      res.status(403).json({ error: 'Director access is limited to the company overview and account settings.', code: 'DIRECTOR_SCOPE' });
+    const read = req.method === 'GET' || req.method === 'HEAD';
+    const workspace = user.role === 'DIRECTOR'
+      ? read && /^\/api\/v1\/(?:workspace\/profile|director\/overview|director\/locations\/[^/]+\/evidence)\/?$/i.test(path)
+      : (read && /^\/api\/v1\/(?:workspace\/profile|suppliers|purchase-orders(?:\/(?:workspace|plan|deliveries))?)\/?$/i.test(path))
+        || (req.method === 'POST' && /^\/api\/v1\/purchase-orders\/plan\/draft\/?$/i.test(path))
+        || (req.method === 'PATCH' && /^\/api\/v1\/purchase-orders\/[^/]+\/status\/?$/i.test(path));
+    if (user.companyId !== req.companyId || (!account.test(path) && !workspace)) {
+      const message = user.role === 'DIRECTOR' ? 'Director access is limited to the company overview and account settings.'
+        : 'Purchaser access is limited to purchasing and account settings.';
+      res.status(403).json({ error: message, code: `${user.role}_SCOPE` });
       return;
     }
   }

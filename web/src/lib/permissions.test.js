@@ -3,7 +3,7 @@ import test from 'node:test';
 import { NAVIGATION } from './workspace.js';
 import { canAccessSection, getRoleHome } from './permissions.js';
 
-const ALL_ROLES = ['ADMIN', 'ADMIN_USER', 'BRANCH_MANAGER', 'STORE_USER', 'WAREHOUSE_PICKER', 'AUDITOR', 'DIRECTOR'];
+const ALL_ROLES = ['ADMIN', 'ADMIN_USER', 'BRANCH_MANAGER', 'STORE_USER', 'WAREHOUSE_PICKER', 'AUDITOR', 'DIRECTOR', 'PURCHASER'];
 const ALL_SECTION_IDS = NAVIGATION.flatMap((group) => group.items.map((item) => item.id));
 
 test('canAccessSection agrees with NAVIGATION for every role x section combination', () => {
@@ -18,7 +18,7 @@ test('canAccessSection agrees with NAVIGATION for every role x section combinati
   // this same function.
   for (const item of NAVIGATION.flatMap((group) => group.items)) {
     for (const role of ALL_ROLES) {
-      const expected = item.roles ? item.roles.includes(role) : role !== 'DIRECTOR';
+      const expected = item.roles ? item.roles.includes(role) : !['DIRECTOR', 'PURCHASER'].includes(role);
       const expectedWithAdminOnly = item.adminOnly ? role === 'ADMIN' : expected;
       assert.equal(
         canAccessSection(item.id, { role }),
@@ -34,6 +34,14 @@ test('Director has a company overview and no operational deep links', () => {
   assert.equal(canAccessSection('director', { role: 'DIRECTOR' }), true);
   assert.equal(canAccessSection('director', { role: 'AUDITOR' }), false);
   assert.equal(canAccessSection('entity', { role: 'DIRECTOR' }), false);
+});
+
+test('Purchaser lands in purchasing and cannot open stock, transfers or administration', () => {
+  assert.equal(getRoleHome('PURCHASER'), 'purchase-orders');
+  assert.equal(canAccessSection('purchase-orders', { role: 'PURCHASER' }), true);
+  for (const section of ['stock-update', 'transfers', 'admin', 'entity']) {
+    assert.equal(canAccessSection(section, { role: 'PURCHASER' }), false, section);
+  }
 });
 
 test('canAccessSection denies a section hidden by pack/entitlement even for a role NAVIGATION would otherwise allow', () => {

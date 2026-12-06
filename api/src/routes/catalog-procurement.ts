@@ -26,6 +26,7 @@ import { planPoReceipt, statusAfterReceipt, type ItemRules, type ReceiptLineInpu
 import { groupBySupplier, OPEN_PO_STATUSES, planPurchases, type PlanInput } from '../lib/po-planning.js';
 import { createPurchasePlanDrafts } from '../lib/purchase-plan-draft.js';
 import { readPurchaseDeliveries } from '../lib/repositories/purchase-delivery-repository.js';
+import { readPurchaserLocationIds, readPurchaserWorkspace } from '../lib/repositories/purchaser-repository.js';
 import { assertReceiptQcComplete } from '../lib/qc-receive.js';
 import { quarantineFailedLines, verdictForLine, type InspectionLike } from '../lib/qc-gate.js';
 import { evaluateInspection, type QcCheckResult } from '../lib/qc-inspection.js';
@@ -70,6 +71,10 @@ function requireAdmin(req: Request, res: Response): boolean {
     return false;
   }
   return true;
+}
+
+function isPurchaser(req: Request): boolean {
+  return req.user?.role === 'PURCHASER' && !req.apiKey;
 }
 
 function requireReportingRole(req: Request, res: Response): boolean {
@@ -373,6 +378,9 @@ router.put('/reorder-rules/:itemId', async (req, res) => {
 });
 
 router.get('/suppliers', async (req, res) => {
+  if (isPurchaser(req) && !(await readPurchaserLocationIds(tenantContext(req), 'VIEW')).length) {
+    return res.json({ suppliers: [] });
+  }
   const suppliers = await prisma.supplier.findMany({ where: { companyId: req.companyId ?? DEFAULT_COMPANY_ID }, orderBy: { name: 'asc' } });
   return res.json({ suppliers: suppliers.map(presentSupplier) });
 });
@@ -492,19 +500,26 @@ router.get('/suppliers/:id/score', async (req, res) => {
 // instead of loading every purchase order the company has ever raised on each request.
 router.get('/purchase-orders', async (req, res) => {
   const companyId = req.companyId ?? DEFAULT_COMPANY_ID;
+  const allowed = isPurchaser(req) ? await readPurchaserLocationIds(tenantContext(req), 'VIEW') : undefined;
   const locationId = typeof req.query.locationId === 'string' && req.query.locationId ? req.query.locationId : undefined;
   if (locationId) {
+    if (allowed && !allowed.includes(locationId)) return sendError(res, 404, 'NOT_FOUND', 'Location not found.');
     const location = await prisma.location.findFirst({ where: { id: locationId, companyId }, select: { id: true } });
     if (!location) return sendError(res, 404, 'NOT_FOUND', 'Location not found.');
     // Ownership was resolved from Postgres above. Apply role/location restrictions to that result.
     const { role, assignedLocationIds } = accessContext(req.user!);
-    if (!canAccessLocation({ role, assignedLocationIds }, locationId)) return sendError(res, 403, 'FORBIDDEN', 'Location access denied.');
+    if (!allowed && !canAccessLocation({ role, assignedLocationIds }, locationId)) return sendError(res, 403, 'FORBIDDEN', 'Location access denied.');
   }
   const requested = Number(req.query.limit);
   const limit = Number.isFinite(requested) && requested > 0 ? Math.min(Math.floor(requested), 500) : 200;
   const cursor = typeof req.query.cursor === 'string' && req.query.cursor ? req.query.cursor : null;
+  const buyerScope = allowed ? { locationId: { in: allowed }, supplier: { companyId }, lines: { every: { item: { companyId } } } } : {};
+  const where = { ...buyerScope, ...(locationId ? { locationId } : {}) };
+  if (allowed && cursor && !await prisma.purchaseOrder.findFirst({ where: { ...where, companyId, id: cursor }, select: { id: true } })) {
+    return sendError(res, 404, 'NOT_FOUND', 'Page not found.');
+  }
   const rows = decimalsToNumbers(await prisma.purchaseOrder.findMany({
-    where: { companyId, ...(locationId ? { locationId } : {}) },
+    where: { ...where, companyId },
     include: { supplier: true, lines: { include: { item: true } } },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     take: limit + 1,
@@ -514,13 +529,25 @@ router.get('/purchase-orders', async (req, res) => {
   return res.json({ purchaseOrders, nextCursor: rows.length > limit ? purchaseOrders[purchaseOrders.length - 1].id : null });
 });
 
+router.get('/purchase-orders/workspace', async (req, res) => {
+  if (!isPurchaser(req)) return sendError(res, 403, 'FORBIDDEN', 'Purchaser access is required.');
+  const ctx = tenantContext(req);
+  const [allowed, draftLocations, submitLocations] = await Promise.all([
+    readPurchaserLocationIds(ctx, 'VIEW'), readPurchaserLocationIds(ctx, 'CREATE'), readPurchaserLocationIds(ctx, 'EDIT'),
+  ]);
+  res.set('Cache-Control', 'no-store');
+  return res.json({ ...await readPurchaserWorkspace(ctx, allowed), draftLocations, submitLocations });
+});
+
 router.get('/purchase-orders/deliveries', async (req, res) => {
-  if (!requireAdmin(req, res)) return;
+  if (!isPurchaser(req) && !requireAdmin(req, res)) return;
   const { locationId } = req.query;
   if (locationId !== undefined && (typeof locationId !== 'string' || !locationId || locationId.length > 191)) {
     return sendError(res, 400, 'VALIDATION_FAILED', 'Choose a valid destination.');
   }
-  const delivery = await readPurchaseDeliveries(tenantContext(req), typeof locationId === 'string' ? locationId : undefined);
+  const ctx = tenantContext(req);
+  const allowed = isPurchaser(req) ? await readPurchaserLocationIds(ctx, 'VIEW') : undefined;
+  const delivery = await readPurchaseDeliveries(ctx, typeof locationId === 'string' ? locationId : undefined, allowed);
   if (!delivery) return sendError(res, 404, 'NOT_FOUND', 'Location not found.');
   res.set('Cache-Control', 'no-store');
   return res.json(delivery);
@@ -771,12 +798,21 @@ router.post('/purchase-orders/:id/receive', async (req, res) => {
 });
 
 router.patch('/purchase-orders/:id/status', async (req, res) => {
-  if (!requireAdmin(req, res)) return;
+  const buyer = isPurchaser(req);
+  if (!buyer && !requireAdmin(req, res)) return;
   // Shape validation runs here, before the lookup — exactly where the
   // isPoStatus check used to run.
   if (parseBody(req, res, purchaseOrderStatusSchema) === null) return;
   const to = req.body.status;
-  const order = decimalsToNumbers(await prisma.purchaseOrder.findFirst({ where: { id: req.params.id, companyId: req.companyId ?? DEFAULT_COMPANY_ID }, include: { lines: true, supplierInvoices: { select: { status: true } } } }));
+  if (buyer && to !== 'SUBMITTED') return sendError(res, 403, 'FORBIDDEN', 'Purchasers may submit their drafts for approval.');
+  const ctx = tenantContext(req);
+  const allowed = buyer ? await readPurchaserLocationIds(ctx, 'EDIT') : undefined;
+  const order = decimalsToNumbers(await prisma.purchaseOrder.findFirst({
+    where: { id: req.params.id, companyId: ctx.companyId,
+      ...(allowed ? { locationId: { in: allowed }, createdById: ctx.userId, supplier: { companyId: ctx.companyId },
+        lines: { every: { item: { companyId: ctx.companyId } } } } : {}) },
+    include: { lines: true, supplierInvoices: { select: { status: true } } },
+  }));
   if (!order) return sendError(res, 404, 'NOT_FOUND', 'Purchase order not found.');
   const note = typeof req.body.note === 'string' ? req.body.note.trim().slice(0, 2000) : '';
   const check = checkPoMove({
@@ -819,32 +855,38 @@ router.patch('/purchase-orders/:id/status', async (req, res) => {
 
 // Blueprint v4 §22 planning: recommend, with the working shown. Creating draft POs is a separate call.
 router.get('/purchase-orders/plan', async (req, res) => {
-  if (!requireAdmin(req, res)) return;
+  const buyer = isPurchaser(req);
+  if (!buyer && !requireAdmin(req, res)) return;
   const locationId = typeof req.query.locationId === 'string' ? req.query.locationId : '';
   if (!locationId) return sendError(res, 400, 'VALIDATION_FAILED', 'locationId is required.');
+  const ctx = tenantContext(req);
+  const { companyId } = ctx;
+  const assigned = buyer ? await readPurchaserLocationIds(ctx, 'VIEW') : undefined;
+  if (assigned && !assigned.includes(locationId)) return sendError(res, 404, 'NOT_FOUND', 'Location not found.');
   const location = await prisma.location.findFirst({ where: { id: locationId, companyId: req.companyId ?? DEFAULT_COMPANY_ID } });
   if (!location) return sendError(res, 404, 'NOT_FOUND', 'Location not found.');
   const windowDays = Number(req.query.windowDays) > 0 ? Math.min(Number(req.query.windowDays), 180) : 30;
   const since = new Date(Date.now() - windowDays * 86_400_000);
 
-  const rules = await prisma.reorderRule.findMany({ where: { locationId, companyId: req.companyId ?? DEFAULT_COMPANY_ID } });
+  const rules = await prisma.reorderRule.findMany({ where: { locationId, companyId, item: { companyId } } });
   const itemIds = rules.map((rule) => rule.itemId);
   if (!itemIds.length) return res.json({ locationId, windowDays, suggestions: [], groups: [], skipped: [], note: 'No reorder rules are set for this location.' });
 
   const [items, ledger, openLines, transfers, sales, lastLines, suppliers] = await Promise.all([
-    prisma.item.findMany({ where: { id: { in: itemIds } }, select: { id: true, code: true, name: true, decimalQuantity: true } }),
-    prisma.stockLedger.findMany({ where: { locationId, itemId: { in: itemIds } }, select: { itemId: true, onHand: true, reserved: true, lot: { select: { status: true, expiryDate: true } } } }),
+    prisma.item.findMany({ where: { id: { in: itemIds }, companyId }, select: { id: true, code: true, name: true, decimalQuantity: true } }),
+    prisma.stockLedger.findMany({ where: { locationId, companyId, itemId: { in: itemIds } }, select: { itemId: true, onHand: true, reserved: true, lot: { select: { status: true, expiryDate: true } } } }),
     prisma.purchaseOrderLine.findMany({
-      where: { itemId: { in: itemIds }, purchaseOrder: { locationId, status: { in: [...OPEN_PO_STATUSES] } } },
+      where: { itemId: { in: itemIds }, purchaseOrder: { locationId, companyId, status: { in: [...OPEN_PO_STATUSES] } } },
       select: { itemId: true, quantity: true, receivedQty: true },
     }),
     prisma.transfer.findMany({
       where: { destinationLocationId: locationId, status: { in: ['DISPATCHED', 'IN_TRANSIT', 'PARTIAL_RECEIVED'] }, companyId: req.companyId ?? DEFAULT_COMPANY_ID },
       include: { lines: true },
     }),
-    loadSalesEvents({ since, locationId, itemIds }),
+    loadSalesEvents({ since, locationId, itemIds, companyId }),
     prisma.purchaseOrderLine.findMany({
-      where: { itemId: { in: itemIds }, purchaseOrder: { status: { not: 'CANCELLED' } } },
+      where: { itemId: { in: itemIds }, purchaseOrder: { companyId, supplier: { companyId },
+        ...(assigned ? { locationId: { in: assigned } } : {}), status: { not: 'CANCELLED' } } },
       select: { itemId: true, unitCost: true, purchaseOrder: { select: { supplierId: true, createdAt: true } } },
       orderBy: { createdAt: 'desc' },
     }),
@@ -870,7 +912,8 @@ router.get('/purchase-orders/plan', async (req, res) => {
   // Lead time measured from each supplier's own completed orders (placed -> last receipt), so the plan
   // can use real delivery times and their variability instead of a default (audit O-3).
   const history = await prisma.purchaseOrder.findMany({
-    where: { companyId: req.companyId ?? DEFAULT_COMPANY_ID, status: { in: ['RECEIVED', 'CLOSED'] }, createdAt: { gte: new Date(Date.now() - 365 * 86_400_000) } },
+    where: { companyId, supplier: { companyId }, ...(assigned ? { locationId: { in: assigned } } : {}),
+      status: { in: ['RECEIVED', 'CLOSED'] }, createdAt: { gte: new Date(Date.now() - 365 * 86_400_000) } },
     select: { id: true, supplierId: true, createdAt: true, approvedAt: true, sentAt: true, updatedAt: true },
   });
   const receipts = history.length
@@ -912,11 +955,16 @@ router.get('/purchase-orders/plan', async (req, res) => {
 
 // The human action: turn chosen suggestions into DRAFT purchase orders, one per supplier.
 router.post('/purchase-orders/plan/draft', async (req, res) => {
-  if (!requireAdmin(req, res)) return;
+  const buyer = isPurchaser(req);
+  if (!buyer && !requireAdmin(req, res)) return;
   const input = parseBody(req, res, poPlanDraftSchema);
   if (!input) return;
+  const ctx = tenantContext(req);
+  if (buyer && !(await readPurchaserLocationIds(ctx, 'CREATE')).includes(input.locationId)) {
+    return sendError(res, 404, 'NOT_FOUND', 'Location not found.');
+  }
   try {
-    const purchaseOrders = await createPurchasePlanDrafts(tenantContext(req), input.locationId, input.groups);
+    const purchaseOrders = await createPurchasePlanDrafts(ctx, input.locationId, input.groups);
     return res.status(201).json({ purchaseOrders });
   } catch (error) {
     if (isDomainError(error)) return sendError(res, statusForErrorCode(error.code), error.code, error.message);

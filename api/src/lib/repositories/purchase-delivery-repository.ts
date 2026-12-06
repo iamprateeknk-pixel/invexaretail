@@ -12,10 +12,10 @@ const DELIVERY_FIELDS = {
   supplier: { select: { name: true } },
 } satisfies Prisma.PurchaseOrderSelect;
 
-export async function readPurchaseDeliveries(ctx: TenantContext, locationId?: string, now = new Date()) {
+export async function readPurchaseDeliveries(ctx: TenantContext, locationId?: string, allowedLocations?: string[], now = new Date()) {
   const { companyId } = ctx;
   const locations = await prisma.location.findMany({
-    where: { companyId, ...(locationId ? { id: locationId } : {}) },
+    where: { companyId, ...(allowedLocations ? { id: { in: allowedLocations } } : {}), ...(locationId ? { AND: { id: locationId } } : {}) },
     select: { id: true, name: true },
   });
   if (locationId && locations.length === 0) return null;

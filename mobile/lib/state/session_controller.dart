@@ -135,6 +135,7 @@ class SessionController extends ChangeNotifier {
       queuedActions.where((row) => row.status != 'pending').length;
 
   bool get isSignedIn => user != null && (api.token ?? '').isNotEmpty;
+  bool get usesDedicatedWorkspace => user?.role == 'DIRECTOR' || user?.role == 'PURCHASER';
   bool get isStoreUser => user?.role == 'STORE_USER';
   // Warehouse pickers also work off count assignments (the server's
   // /count-assignments/mine and /stock-counts already accept both roles) -
@@ -418,7 +419,7 @@ class SessionController extends ChangeNotifier {
   // ---- Live sync (blueprint v4 §11) --------------------------------------
 
   void startLive() {
-    if (!isSignedIn || user?.role == 'DIRECTOR') return;
+    if (!isSignedIn || usesDedicatedWorkspace) return;
     _live ??= LiveEventClient(
       url: '${api.baseUrl}/api/v1/events',
       tokenProvider: () => api.token,
@@ -440,7 +441,7 @@ class SessionController extends ChangeNotifier {
   /// by the API client, then the live cursor resumes (server replays what was
   /// missed), then the outbox flushes, then the slices are reconciled.
   void resumeLive() {
-    if (!isSignedIn || user?.role == 'DIRECTOR') return;
+    if (!isSignedIn || usesDedicatedWorkspace) return;
     startLive();
     unawaited(_reconnectSync());
   }
@@ -539,7 +540,7 @@ class SessionController extends ChangeNotifier {
   /// Loads everything the home screens need. Independent reads run in parallel;
   /// only stock and putaway wait for the location list (they need a location).
   Future<void> refreshAll({bool refreshPolicy = true}) async {
-    if (user?.role == 'DIRECTOR') return;
+    if (usesDedicatedWorkspace) return;
     error = null;
     _snapshotExpiry?.cancel();
     offlineReadsUnavailable = false;
@@ -1025,7 +1026,7 @@ class SessionController extends ChangeNotifier {
   }
 
   Future<void> flushQueue({DateTime? now, Random? random}) {
-    if (!isSignedIn || user?.role == 'DIRECTOR') return Future.value();
+    if (!isSignedIn || usesDedicatedWorkspace) return Future.value();
     final generation = api.sessionGeneration;
     final running = _queueReplay;
     if (running?.generation == generation) return running!.completion;

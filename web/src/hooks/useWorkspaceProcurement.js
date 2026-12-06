@@ -4,6 +4,7 @@ import { emptyReceiptLine, receiptBody } from '../lib/procurement';
 
 export function useWorkspaceProcurement({
   authToken,
+  role,
   activeSection,
   setSubmitLoading,
   setModalOpen,
@@ -26,8 +27,10 @@ export function useWorkspaceProcurement({
     const controller = new AbortController();
     const headers = { Authorization: `Bearer ${authToken}` };
     const options = { headers, signal: controller.signal };
-    Promise.allSettled([apiRequest('/api/v1/suppliers', options), apiRequest('/api/v1/purchase-orders', options)])
-      .then(([supplierResponse, orderResponse]) => {
+    Promise.allSettled([
+      apiRequest('/api/v1/suppliers', options), apiRequest('/api/v1/purchase-orders', options),
+      role === 'PURCHASER' ? apiRequest('/api/v1/purchase-orders/workspace', options) : null,
+    ]).then(([supplierResponse, orderResponse, purchaserResponse]) => {
         if (controller.signal.aborted) return;
         setSuppliers(supplierResponse.value?.suppliers ?? []);
         setPurchaseOrders(orderResponse.value?.purchaseOrders ?? []);
@@ -35,10 +38,12 @@ export function useWorkspaceProcurement({
           token: authToken, attempt: registerAttempt,
           suppliersError: supplierResponse.reason,
           ordersError: orderResponse.reason,
+          purchaser: purchaserResponse.value,
+          purchaserError: purchaserResponse.reason,
         });
       });
     return () => controller.abort();
-  }, [activeSection, authToken, registerAttempt]);
+  }, [activeSection, authToken, role, registerAttempt]);
 
   async function createSupplier() {
     if (!newSupplier.name.trim()) return;

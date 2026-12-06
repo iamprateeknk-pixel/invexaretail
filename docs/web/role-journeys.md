@@ -132,6 +132,16 @@ Account settings remain accessible. Native clients link to the web overview.
 Local evidence covers a phone-width keyboard journey and database isolation.
 Staged data and device acceptance are pending.
 
+## Purchaser
+
+Purchasers open Purchase Orders with branch requests, supplier terms, purchase
+suggestions and a delivery calendar. An administrator assigns destination
+locations in user settings. The workspace uses the current database assignments
+and purchase permission overrides for its read, draft and submission controls.
+Purchasers can draft from a purchase plan and submit their own drafts for review.
+PO approval, receiving and supplier maintenance stay with the established roles.
+Android, iOS and Windows open this workspace through the existing web handoff.
+
 ## Remaining work
 
 - **Page-level entitlement checks** - e.g., whether a
@@ -141,4 +151,6 @@ Staged data and device acceptance are pending.
   page-specific, and are the page-rebuild phase's job per the guide's own
   "keep existing business screens operational... do not redesign pages
   independently" instruction.
-- Purchaser and Warehouse Manager still need dedicated roles and authorization.
+- Purchaser branch-request decisions and packing-list assignment still need
+  scoped transfer workflows. Warehouse Manager needs a dedicated role and
+  independent verification and dispatch queues.

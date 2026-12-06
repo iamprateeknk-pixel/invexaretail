@@ -4,7 +4,7 @@ This records the implemented entry points, owning code, available evidence and o
 
 ## Retail workspace
 
-The [navigation catalog][navigation] defines which roles and entitlements can see a section. The [permission gate][permissions] applies the same check to direct links. The listed API entry points own the action permissions, inputs and state transitions. A visible page alone does not confer any write permission. The [role journeys](role-journeys.md) describe the seven available role homes. Purchaser and Warehouse Manager still need dedicated role-home evidence for blueprint §17.
+The [navigation catalog][navigation] defines which roles and entitlements can see a section. The [permission gate][permissions] applies the same check to direct links. The listed API entry points own the action permissions, inputs and state transitions. A visible page alone does not confer any write permission. The [role journeys](role-journeys.md) describe the eight available role homes. The Warehouse Manager role home remains open for blueprint §17.
 
 | Route | Web implementation | API owner | Available evidence | Handoff still owed |
 | --- | --- | --- | --- | --- |
@@ -22,7 +22,7 @@ The [navigation catalog][navigation] defines which roles and entitlements can se
 | `#/transfers` | [Transfers][transfers] | [Transfer router][transfers-api] | [Phone receiving][roles] · [Transfer reconciliation][g02] | Hosted dispatch and partial/damaged receiving, scanner and print checks |
 | `#/picking` | [Picking and receiving][picking] | [Pick tasks][core-picking] | [Assigned picker and phone task flow][roles] · G02 | Warehouse Manager verification queue and hardware acceptance |
 | `#/putaway` | [Bins and putaway][putaway] | [Warehouse][warehouse-api] | [Putaway scope][putaway-api] · [Purchase receipt][g01] | Scanner feedback, unavailable bins and resume on a signed device |
-| `#/purchase-orders` | [Purchase orders][purchase-orders] | [Procurement][procurement] | [Purchase API][purchase-api], [phone purchase plan](../../web/e2e/purchase-plan.spec.js), [delivery calendar](../../web/e2e/purchase-deliveries.spec.js) and [receipt journey][g01] · G01 | Purchaser queue, approval boundaries and hosted receipt evidence |
+| `#/purchase-orders` | [Purchase orders][purchase-orders] | [Procurement][procurement] | [Purchase API][purchase-api], [Purchaser journey](../../web/e2e/purchaser-workspace.spec.js), [delivery calendar](../../web/e2e/purchase-deliveries.spec.js) and [receipt journey][g01] · G01 | Branch-request decisions, hosted receipt and physical-device handoff evidence |
 | `#/orders` | [Channel orders][orders] | [Operations][operations] | [Marketplace replay to refund][g04] · G04 | Hosted delivery, return and refund with operator acceptance |
 | `#/qc` | [Quality control][qc] | [QC and exceptions][qc-api] | [Tenant-scoped inspection references][qc-test] · G01 | Keyboard review of failed lots and quarantine disposition |
 | `#/assets` | [Equipment check-in and out][assets] | [Operations][operations] | [Register retry and cancelled return][roles] | Deployed check-in journey and offline state |

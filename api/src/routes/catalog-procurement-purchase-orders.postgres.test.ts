@@ -79,6 +79,70 @@ async function makePo(companyId: string, locationId: string, supplierId: string,
   });
 }
 
+integration('Purchaser only sees assigned branches and submits their own drafts for approval', async () => {
+  const company = await makeFixture();
+  const foreign = await makeFixture();
+  const buyerId = `buyer-${randomUUID()}`;
+  const email = `${buyerId}@example.test`;
+  await prisma.user.create({ data: {
+    id: buyerId, name: 'Buyer', email, passwordHash: 'fixture', companyId: company.companyId,
+    role: 'PURCHASER', assignedLocations: JSON.stringify([company.locationId]),
+  } });
+  createEnhancedUser({ id: buyerId, name: 'Buyer', email, passwordHash: 'fixture', companyId: company.companyId,
+    role: 'PURCHASER', status: 'active', branchIds: [], locationIds: [company.locationId] });
+  const another = await prisma.location.create({ data: {
+    name: 'Unassigned branch', code: `out-${randomUUID()}`, type: 'store', companyId: company.companyId,
+  } });
+  const item = await prisma.item.create({ data: {
+    companyId: company.companyId, code: `buyer-item-${randomUUID()}`, name: 'Draft item', unit: 'ea',
+  } });
+  const own = await makePo(company.companyId, company.locationId, company.supplierId, buyerId);
+  const adminDraft = await makePo(company.companyId, company.locationId, company.supplierId, company.userId);
+  await makePo(company.companyId, another.id, company.supplierId, buyerId);
+  const visibleRequest = await prisma.transfer.create({ data: { sourceLocationId: another.id,
+    destinationLocationId: company.locationId, companyId: company.companyId, requestedById: company.userId } });
+  await prisma.transfer.create({ data: { sourceLocationId: company.locationId,
+    destinationLocationId: another.id, companyId: company.companyId, requestedById: company.userId } });
+  const jwt = generateJWT(buyerId, company.companyId);
+  await withServer(async (call) => {
+    const workspace = await call('GET', '/purchase-orders/workspace', jwt);
+    assert.equal(workspace.status, 200, JSON.stringify(workspace.body));
+    assert.deepEqual(workspace.body.locations.map(({ id }: { id: string }) => id), [company.locationId]);
+    assert.deepEqual(workspace.body.branchRequests.map(({ id }: { id: string }) => id), [visibleRequest.id]);
+    const register = await call('GET', '/purchase-orders', jwt);
+    assert.equal(register.status, 200);
+    assert.deepEqual(new Set(register.body.purchaseOrders.map(({ id }: { id: string }) => id)), new Set([own.id, adminDraft.id]));
+    assert.equal((await call('GET', `/purchase-orders/plan?locationId=${company.locationId}`, jwt)).status, 200);
+    assert.equal((await call('GET', `/purchase-orders/plan?locationId=${another.id}`, jwt)).status, 404);
+    assert.equal((await call('GET', `/purchase-orders/deliveries?locationId=${foreign.locationId}`, jwt)).status, 404);
+    assert.equal((await call('GET', '/purchase-orders/deliveries', jwt)).status, 200);
+    const body = { locationId: company.locationId, groups: [{
+      supplierId: company.supplierId, lines: [{ itemId: item.id, quantity: 2, unitCost: 3 }],
+    }] };
+    assert.equal((await call('POST', '/purchase-orders/plan/draft', jwt, { ...body, locationId: another.id })).status, 404);
+    const created = await call('POST', '/purchase-orders/plan/draft', jwt, body);
+    assert.equal(created.status, 201);
+    assert.equal((await call('PATCH', `/purchase-orders/${adminDraft.id}/status`, jwt, { status: 'SUBMITTED' })).status, 404);
+    assert.equal((await call('PATCH', `/purchase-orders/${own.id}/status`, jwt, { status: 'SUBMITTED' })).status, 200);
+    assert.equal((await call('PATCH', `/purchase-orders/${own.id}/status`, jwt, { status: 'APPROVED' })).status, 403);
+    assert.equal((await call('POST', `/purchase-orders/${own.id}/receive`, jwt, {})).status, 403);
+    assert.equal((await call('GET', '/items', jwt)).status, 403);
+
+    const permission = await prisma.permission.upsert({
+      where: { module_action: { module: 'PURCHASE', action: 'EDIT' } },
+      update: {}, create: { module: 'PURCHASE', action: 'EDIT' },
+    });
+    await prisma.userPermission.create({
+      data: { userId: buyerId, permissionId: permission.id, scopeId: company.locationId, denied: true },
+    });
+    const pending = created.body.purchaseOrders[0].id;
+    assert.equal((await call('PATCH', `/purchase-orders/${pending}/status`, jwt, { status: 'SUBMITTED' })).status, 404);
+    assert.deepEqual((await call('GET', '/purchase-orders/workspace', jwt)).body.submitLocations, []);
+    await prisma.user.update({ where: { id: buyerId }, data: { assignedLocations: '[]' } });
+    assert.deepEqual((await call('GET', '/purchase-orders', jwt)).body.purchaseOrders, []);
+  });
+});
+
 integration('delivery calendar scopes and bounds its open order groups', async () => {
   const a = await makeFixture();
   const b = await makeFixture();

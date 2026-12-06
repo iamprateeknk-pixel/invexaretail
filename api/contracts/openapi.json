@@ -3664,7 +3664,8 @@
               "STORE_USER",
               "WAREHOUSE_PICKER",
               "AUDITOR",
-              "DIRECTOR"
+              "DIRECTOR",
+              "PURCHASER"
             ]
           },
           "assignedLocationIds": {
@@ -6621,6 +6622,83 @@
                 }
               }
             }
+          }
+        }
+      },
+      "PurchaserWorkspace": {
+        "type": "object",
+        "required": [
+          "locations",
+          "draftLocations",
+          "submitLocations",
+          "branchRequests",
+          "moreBranchRequests"
+        ],
+        "properties": {
+          "locations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "draftLocations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "submitLocations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "branchRequests": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "destinationLocationId",
+                "sourceName",
+                "createdAt",
+                "lines"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "destinationLocationId": {
+                  "type": "string"
+                },
+                "sourceName": {
+                  "type": "string"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "lines": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "moreBranchRequests": {
+            "type": "boolean"
           }
         }
       }
@@ -10282,7 +10360,8 @@
                       "STORE_USER",
                       "WAREHOUSE_PICKER",
                       "AUDITOR",
-                      "DIRECTOR"
+                      "DIRECTOR",
+                      "PURCHASER"
                     ]
                   },
                   "assignedLocationIds": {
@@ -17203,6 +17282,36 @@
         ]
       }
     },
+    "/purchase-orders/workspace": {
+      "get": {
+        "operationId": "getPurchaserWorkspace",
+        "summary": "Read assigned purchasing branches, allowed draft actions and the oldest outstanding branch requests.",
+        "tags": [
+          "purchase-orders"
+        ],
+        "responses": {
+          "200": {
+            "description": "The purchasing workspace.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurchaserWorkspace"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Purchaser access is required."
+          },
+          "501": {
+            "description": "A connected database is required."
+          }
+        }
+      }
+    },
     "/purchase-orders/deliveries": {
       "get": {
         "operationId": "getPurchaseDeliveries",
@@ -17237,7 +17346,7 @@
             "description": "Authentication required."
           },
           "403": {
-            "description": "Purchasing administration access is required."
+            "description": "Purchasing access is required."
           },
           "404": {
             "description": "Destination not found."
@@ -17251,7 +17360,7 @@
     "/purchase-orders/plan": {
       "get": {
         "operationId": "getPurchaseOrdersPlan",
-        "summary": "Plan what to buy for a location from its reorder rules, stock, open orders, transfers in transit and demand; grouped by supplier (Admin).",
+        "summary": "Plan what to buy from reorder rules, stock, open orders, inbound transfers and demand. Purchasers can plan for their assigned locations.",
         "tags": [
           "purchase-orders"
         ],
@@ -20941,7 +21050,8 @@
                       "STORE_USER",
                       "WAREHOUSE_PICKER",
                       "AUDITOR",
-                      "DIRECTOR"
+                      "DIRECTOR",
+                      "PURCHASER"
                     ]
                   },
                   "assignedLocationIds": {
@@ -22457,7 +22567,7 @@
     "/purchase-orders/{id}/status": {
       "patch": {
         "operationId": "patchPurchaseOrdersIdStatus",
-        "summary": "Move a purchase order along its lifecycle (DRAFT, SUBMITTED, APPROVED, SENT, PARTIALLY_RECEIVED, RECEIVED, CLOSED, CANCELLED). Illegal moves are refused; APPROVED also passes the value/branch approval policy gate. Admin only.",
+        "summary": "Move a purchase order along its lifecycle. A Purchaser can submit their own draft for review. Approvals require the existing administrative role and its value and branch policy.",
         "tags": [
           "Purchase orders"
         ],
@@ -26995,7 +27105,7 @@
     "/purchase-orders/plan/draft": {
       "post": {
         "operationId": "postPurchaseOrdersPlanDraft",
-        "summary": "Create one DRAFT purchase order per supplier group in a single transaction (Admin).",
+        "summary": "Create one draft per supplier group. Purchasers must have draft access at the destination.",
         "tags": [
           "purchase-orders"
         ],
