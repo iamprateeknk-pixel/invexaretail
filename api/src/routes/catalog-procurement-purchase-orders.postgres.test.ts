@@ -13,6 +13,7 @@ import { generateJWT } from '../lib/otp-auth.js';
 import { createEnhancedUser } from '../lib/enterprise-repository.js';
 import { drainStudioAutomationRuns } from '../lib/saas/studio-automation-worker.js';
 import { STAGING_BIN_ID } from '../lib/bin-stock.js';
+import { seedStockParityFixture } from '../lib/repositories/stock-parity-harness.js';
 import catalogProcurementRouter from './catalog-procurement.js';
 import itemsRouter from './items.js';
 import operationsExtensionRouter from './operations-extension.js';
@@ -78,6 +79,77 @@ async function makePo(companyId: string, locationId: string, supplierId: string,
     data: { number: `PO-${randomUUID().slice(0, 8)}`, supplierId, locationId, createdById, companyId, status: 'DRAFT' },
   });
 }
+
+integration('Purchaser decides assigned branch requests once and hands packing to an eligible source picker', async () => {
+  const fixture = await seedStockParityFixture();
+  async function makeUser(companyId: string, role: 'PURCHASER' | 'WAREHOUSE_PICKER' | 'ADMIN', locationId: string) {
+    const id = randomUUID();
+    const email = `${id}@test.invexa.local`;
+    const name = `Fixture ${role}`;
+    await prisma.user.create({ data: { id, name, email, companyId, role, passwordHash: 'fixture', assignedLocations: JSON.stringify([locationId]) } });
+    createEnhancedUser({ id, name, email, companyId, role, passwordHash: 'fixture', status: 'active', branchIds: [], locationIds: [locationId] });
+    return { id, token: generateJWT(id, companyId) };
+  }
+  const buyer = await makeUser(fixture.companyA, 'PURCHASER', fixture.locationA2);
+  const requester = await makeUser(fixture.companyA, 'ADMIN', fixture.locationA);
+  const picker = await makeUser(fixture.companyA, 'WAREHOUSE_PICKER', fixture.locationA);
+  const wrongLocation = await makeUser(fixture.companyA, 'WAREHOUSE_PICKER', fixture.locationA2);
+  const foreign = await makeUser(fixture.companyB, 'PURCHASER', fixture.locationB);
+  const transfer = () => prisma.transfer.create({ data: {
+    companyId: fixture.companyA, sourceLocationId: fixture.locationA, destinationLocationId: fixture.locationA2,
+    requestedById: requester.id, lines: { create: { itemId: fixture.itemA1, lotId: fixture.lotA1, requestedQty: 2 } },
+  } });
+  const approved = await transfer();
+  const rejected = await transfer();
+  await prisma.auditLog.create({ data: { actorId: requester.id, actorRole: 'ADMIN', entityType: 'Transfer',
+    entityId: rejected.id, action: 'TRANSFER_REQUESTED' } });
+  const path = (id: string) => `/purchase-orders/branch-requests/${id}/review`;
+  await withServer(async (call) => {
+    const detail = await call('GET', path(approved.id), buyer.token);
+    assert.equal(detail.status, 200, JSON.stringify(detail.body));
+    assert.deepEqual(detail.body.pickers.map(({ id }: { id: string }) => id), [picker.id]);
+    assert.equal(detail.body.lines[0].quantity, 2);
+    assert.equal((await call('GET', path(approved.id), foreign.token)).status, 404);
+    assert.equal((await call('GET', path(approved.id), requester.token)).status, 403);
+    const body = { decision: 'APPROVE', pickerId: picker.id, priority: 'URGENT', revision: detail.body.revision, requestId: randomUUID() };
+    assert.equal((await call('POST', path(approved.id), foreign.token, body)).status, 404);
+    assert.equal((await call('POST', path(approved.id), buyer.token, { ...body, revision: 'a'.repeat(64) })).status, 409);
+    assert.equal((await call('POST', path(approved.id), buyer.token, { decision: 'REJECT', reason: 'Check reservation history.',
+      revision: detail.body.revision, requestId: randomUUID() })).status, 409);
+    assert.equal((await call('POST', path(approved.id), buyer.token, { ...body, pickerId: wrongLocation.id })).status, 409);
+    const [first, second] = await Promise.all([
+      call('POST', path(approved.id), buyer.token, body), call('POST', path(approved.id), buyer.token, body),
+    ]);
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    assert.equal(second.status, 200, JSON.stringify(second.body));
+    const result = await prisma.transfer.findFirstOrThrow({ where: { id: approved.id, companyId: fixture.companyA } });
+    assert.equal(result.status, 'PENDING_PICK');
+    assert.equal(result.assignedPickerId, picker.id);
+    assert.equal(await prisma.auditLog.count({ where: { entityId: approved.id, action: 'PURCHASER_BRANCH_REQUEST_APPROVED' } }), 1);
+    assert.equal(await prisma.userNotification.count({ where: { userId: picker.id, companyId: fixture.companyA, type: 'transfer.pick_assigned' } }), 1);
+    assert.equal((await call('POST', path(approved.id), buyer.token, { ...body, priority: 'NORMAL' })).status, 409);
+
+    const rejectDetail = await call('GET', path(rejected.id), buyer.token);
+    const reject = { decision: 'REJECT', reason: 'Branch confirmed demand was entered twice.', revision: rejectDetail.body.revision, requestId: randomUUID() };
+    assert.equal((await call('POST', path(rejected.id), buyer.token, reject)).status, 200);
+    assert.equal((await call('POST', path(rejected.id), buyer.token, reject)).body.duplicate, true);
+    const ledger = await prisma.stockLedger.findFirstOrThrow({ where: {
+      companyId: fixture.companyA, itemId: fixture.itemA1, lotId: fixture.lotA1, locationId: fixture.locationA,
+    } });
+    assert.equal(Number(ledger.reserved), 2);
+    assert.equal(Number(ledger.onHand), 10);
+    assert.equal(await prisma.auditLog.count({ where: { entityId: rejected.id, action: 'PURCHASER_BRANCH_REQUEST_REJECTED' } }), 1);
+
+    const denied = await transfer();
+    const permission = await prisma.permission.upsert({
+      where: { module_action: { module: 'PURCHASE', action: 'APPROVE' } }, update: {}, create: { module: 'PURCHASE', action: 'APPROVE' },
+    });
+    await prisma.userPermission.create({ data: { userId: buyer.id, permissionId: permission.id, scopeId: fixture.locationA2, denied: true } });
+    const readOnly = await call('GET', path(denied.id), buyer.token);
+    assert.equal(readOnly.body.canDecide, false);
+    assert.equal((await call('POST', path(denied.id), buyer.token, { ...body, revision: readOnly.body.revision, requestId: randomUUID() })).status, 404);
+  });
+});
 
 integration('Purchaser only sees assigned branches and submits their own drafts for approval', async () => {
   const company = await makeFixture();

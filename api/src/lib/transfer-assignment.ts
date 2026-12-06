@@ -68,13 +68,13 @@ async function notifySafely(input: NotificationInput): Promise<void> {
   }
 }
 
-export function notifyPickerAssigned(transfer: TransferRecord, companyId: string, sourceName: string, destinationName: string): Promise<void> {
+export function notifyPickerAssigned(transfer: TransferRecord, companyId: string, sourceName: string, destinationName: string, urgent = false): Promise<void> {
   if (!transfer.assignedPickerId) return Promise.resolve();
   const units = transfer.lines.reduce((sum, line) => sum + line.quantity, 0);
   return notifySafely({
     companyId,
     userIds: [transfer.assignedPickerId],
-    title: 'Transfer assigned to you for picking',
+    title: urgent ? 'Urgent transfer assigned to you for picking' : 'Transfer assigned to you for picking',
     body: `Transfer ${transfer.id}: ${transfer.lines.length} line(s), ${units} units from ${sourceName} to ${destinationName}.`,
     type: 'transfer.pick_assigned',
   });

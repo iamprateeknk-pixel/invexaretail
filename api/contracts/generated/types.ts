@@ -1998,6 +1998,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/purchase-orders/branch-requests/{transferId}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read scoped branch-request packing lines and eligible source pickers. */
+        get: operations["readPurchaserBranchRequest"];
+        put?: never;
+        /** Approve and assign packing or reject a reserved branch request. */
+        post: operations["decidePurchaserBranchRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/purchase-orders/workspace": {
         parameters: {
             query?: never;
@@ -13601,6 +13619,177 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["LegacyErrorMessage"];
                 };
+            };
+        };
+    };
+    readPurchaserBranchRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                transferId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Branch request review details. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        revision: string;
+                        source: string;
+                        destination: string;
+                        notes: string | null;
+                        canDecide: boolean;
+                        canReject: boolean;
+                        assignedPickerId: string | null;
+                        pickers: {
+                            id: string;
+                            name: string;
+                        }[];
+                        lines: {
+                            id: string;
+                            item: string;
+                            code: string;
+                            lot: string;
+                            quantity: number;
+                        }[];
+                    };
+                };
+            };
+            /** @description Invalid decision input. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Purchaser or independent approval access required. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Branch request not found in assigned scope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request changed or cannot be decided. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A connected database is required. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    decidePurchaserBranchRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                transferId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    decision: "APPROVE";
+                    /** Format: uuid */
+                    requestId: string;
+                    revision: string;
+                    pickerId: string;
+                    /** @enum {string} */
+                    priority: "NORMAL" | "URGENT";
+                } | {
+                    /** @enum {string} */
+                    decision: "REJECT";
+                    /** Format: uuid */
+                    requestId: string;
+                    revision: string;
+                    reason: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Recorded decision. Identical retries replay the original outcome. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        status: "PENDING_PICK" | "REJECTED";
+                        duplicate: boolean;
+                    };
+                };
+            };
+            /** @description Invalid decision input. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Purchaser or independent approval access required. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Branch request not found in assigned scope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request changed or cannot be decided. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A connected database is required. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

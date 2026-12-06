@@ -7,6 +7,7 @@ import { computeDemandStats } from '../lib/demand-forecast.js';
 import { computePeriodicReviewPolicy, projectPeriodicReview } from '../lib/periodic-review-policy.js';
 import { sellableParts } from '../lib/sellable-stock.js';
 import { type Request, type Response, Router } from 'express';
+import { z } from 'zod';
 
 import { prisma } from '../lib/db.js';
 import { extractToken, requireAuth } from './enterprise-auth.js';
@@ -27,6 +28,7 @@ import { groupBySupplier, OPEN_PO_STATUSES, planPurchases, type PlanInput } from
 import { createPurchasePlanDrafts } from '../lib/purchase-plan-draft.js';
 import { readPurchaseDeliveries } from '../lib/repositories/purchase-delivery-repository.js';
 import { readPurchaserLocationIds, readPurchaserWorkspace } from '../lib/repositories/purchaser-repository.js';
+import { decidePurchaserRequest, readPurchaserRequest } from '../lib/repositories/purchaser-request-repository.js';
 import { assertReceiptQcComplete } from '../lib/qc-receive.js';
 import { quarantineFailedLines, verdictForLine, type InspectionLike } from '../lib/qc-gate.js';
 import { evaluateInspection, type QcCheckResult } from '../lib/qc-inspection.js';
@@ -43,7 +45,7 @@ import type { TenantContext } from '../lib/tenant-context.js';
 import { applySavedViewFilter, type SavedViewFilterConfig } from '../lib/saved-view-filter.js';
 import { transitionPurchaseOrderStatus } from '../lib/domain-policies.js';
 import { isDomainError, sendError, statusForErrorCode } from '../lib/errors.js';
-import { accessContext, tenantContext } from './core-shared.js';
+import { accessContext, firstParam, tenantContext } from './core-shared.js';
 import { canAccessLocation } from '../lib/inventory.js';
 import { parseBody } from '../lib/validate.js';
 import {
@@ -537,6 +539,35 @@ router.get('/purchase-orders/workspace', async (req, res) => {
   ]);
   res.set('Cache-Control', 'no-store');
   return res.json({ ...await readPurchaserWorkspace(ctx, allowed), draftLocations, submitLocations });
+});
+
+const reviewFields = { revision: z.string().regex(/^[a-f0-9]{64}$/), requestId: z.uuid() };
+const purchaserRequestDecision = z.discriminatedUnion('decision', [
+  z.object({ ...reviewFields, decision: z.literal('APPROVE'), pickerId: z.string().trim().min(1).max(191), priority: z.enum(['NORMAL', 'URGENT']) }),
+  z.object({ ...reviewFields, decision: z.literal('REJECT'), reason: z.string().trim().min(5).max(1000) }),
+]);
+
+router.get('/purchase-orders/branch-requests/:transferId/review', async (req, res) => {
+  if (!isPurchaser(req)) return sendError(res, 403, 'FORBIDDEN', 'Purchaser access is required.');
+  try {
+    res.set('Cache-Control', 'no-store');
+    return res.json(await readPurchaserRequest(tenantContext(req), firstParam(req.params.transferId)));
+  } catch (error) {
+    if (!isDomainError(error)) throw error;
+    return sendError(res, statusForErrorCode(error.code), error.code, error.message);
+  }
+});
+
+router.post('/purchase-orders/branch-requests/:transferId/review', async (req, res) => {
+  if (!isPurchaser(req)) return sendError(res, 403, 'FORBIDDEN', 'Purchaser access is required.');
+  const input = parseBody(req, res, purchaserRequestDecision);
+  if (!input) return;
+  try {
+    return res.json(await decidePurchaserRequest(tenantContext(req), firstParam(req.params.transferId), input));
+  } catch (error) {
+    if (!isDomainError(error)) throw error;
+    return sendError(res, statusForErrorCode(error.code), error.code, error.message);
+  }
 });
 
 router.get('/purchase-orders/deliveries', async (req, res) => {

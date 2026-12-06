@@ -17576,6 +17576,284 @@
         ]
       }
     },
+    "/purchase-orders/branch-requests/{transferId}/review": {
+      "get": {
+        "operationId": "readPurchaserBranchRequest",
+        "tags": [
+          "purchase-orders"
+        ],
+        "summary": "Read scoped branch-request packing lines and eligible source pickers.",
+        "responses": {
+          "200": {
+            "description": "Branch request review details.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "revision",
+                    "source",
+                    "destination",
+                    "notes",
+                    "canDecide",
+                    "canReject",
+                    "assignedPickerId",
+                    "pickers",
+                    "lines"
+                  ],
+                  "properties": {
+                    "revision": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "source": {
+                      "type": "string"
+                    },
+                    "destination": {
+                      "type": "string"
+                    },
+                    "notes": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "canDecide": {
+                      "type": "boolean"
+                    },
+                    "canReject": {
+                      "type": "boolean"
+                    },
+                    "assignedPickerId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "pickers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "name"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "lines": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "item",
+                          "code",
+                          "lot",
+                          "quantity"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "item": {
+                            "type": "string"
+                          },
+                          "code": {
+                            "type": "string"
+                          },
+                          "lot": {
+                            "type": "string"
+                          },
+                          "quantity": {
+                            "type": "number"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid decision input."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Purchaser or independent approval access required."
+          },
+          "404": {
+            "description": "Branch request not found in assigned scope."
+          },
+          "409": {
+            "description": "Request changed or cannot be decided."
+          },
+          "501": {
+            "description": "A connected database is required."
+          }
+        },
+        "parameters": [
+          {
+            "name": "transferId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "decidePurchaserBranchRequest",
+        "tags": [
+          "purchase-orders"
+        ],
+        "summary": "Approve and assign packing or reject a reserved branch request.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "decision",
+                      "requestId",
+                      "revision",
+                      "pickerId",
+                      "priority"
+                    ],
+                    "properties": {
+                      "decision": {
+                        "type": "string",
+                        "enum": [
+                          "APPROVE"
+                        ]
+                      },
+                      "requestId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                      },
+                      "pickerId": {
+                        "type": "string"
+                      },
+                      "priority": {
+                        "type": "string",
+                        "enum": [
+                          "NORMAL",
+                          "URGENT"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "decision",
+                      "requestId",
+                      "revision",
+                      "reason"
+                    ],
+                    "properties": {
+                      "decision": {
+                        "type": "string",
+                        "enum": [
+                          "REJECT"
+                        ]
+                      },
+                      "requestId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                      },
+                      "reason": {
+                        "type": "string",
+                        "minLength": 5,
+                        "maxLength": 1000
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Recorded decision. Identical retries replay the original outcome.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "status",
+                    "duplicate"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "PENDING_PICK",
+                        "REJECTED"
+                      ]
+                    },
+                    "duplicate": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid decision input."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Purchaser or independent approval access required."
+          },
+          "404": {
+            "description": "Branch request not found in assigned scope."
+          },
+          "409": {
+            "description": "Request changed or cannot be decided."
+          },
+          "501": {
+            "description": "A connected database is required."
+          }
+        },
+        "parameters": [
+          {
+            "name": "transferId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/purchase-orders/workspace": {
       "get": {
         "operationId": "getPurchaserWorkspace",

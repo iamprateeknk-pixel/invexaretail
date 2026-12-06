@@ -139,6 +139,11 @@ suggestions and a delivery calendar. An administrator assigns destination
 locations in user settings. The workspace uses the current database assignments
 and purchase permission overrides for its read, draft and submission controls.
 Purchasers can draft from a purchase plan and submit their own drafts for review.
+For an assigned branch request, Purchasers can review the source, destination and
+lot quantities. Approval hands the packing list to an active source picker and
+records the selected priority. Rejection requires a reason and a recorded stock
+reservation. Approval and rejection each record one decision even if the client
+retries after losing the response.
 PO approval, receiving and supplier maintenance stay with the established roles.
 Android, iOS and Windows open this workspace through the existing web handoff.
 
@@ -157,7 +162,9 @@ pending.
 
 The warehouse dispatch command records transport details, the audit entry and
 the transfer event together. Repeating a completed dispatch returns the same
-status. Android, iOS and Windows open the workspace through the web handoff.
+status. Destination managers can record partial receipts, lot-level quality
+checks and damage photos. Failed checks move the affected quantity to quarantine.
+Android, iOS and Windows open the workspace through the web handoff.
 
 ## Remaining work
 
@@ -168,7 +175,5 @@ status. Android, iOS and Windows open the workspace through the web handoff.
   page-specific, and are the page-rebuild phase's job per the guide's own
   "keep existing business screens operational... do not redesign pages
   independently" instruction.
-- Purchaser branch-request decisions and packing-list assignment still need
-  scoped transfer workflows.
-- Warehouse Manager receiving and QC decisions, the picker correction handoff,
-  and staged operation with physical scanners remain open.
+- The picker correction handoff and staged operation with physical scanners
+  remain open.

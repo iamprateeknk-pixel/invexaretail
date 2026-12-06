@@ -1,14 +1,15 @@
 import { prisma } from '../db.js';
+import type { Prisma } from '@prisma/client';
 import { parseAssignedLocations } from '../persistence.js';
 import type { TenantContext } from '../tenant-context.js';
 
-export async function readPurchaserLocationIds(ctx: TenantContext, action: 'VIEW' | 'CREATE' | 'EDIT'): Promise<string[]> {
+export async function readPurchaserLocationIds(ctx: TenantContext, action: 'VIEW' | 'CREATE' | 'EDIT' | 'APPROVE', db: Prisma.TransactionClient = prisma): Promise<string[]> {
   const [user, overrides] = await Promise.all([
-    prisma.user.findFirst({
+    db.user.findFirst({
       where: { id: ctx.userId, companyId: ctx.companyId, role: 'PURCHASER', status: 'ACTIVE' },
       select: { assignedLocations: true },
     }),
-    prisma.userPermission.findMany({
+    db.userPermission.findMany({
       where: { userId: ctx.userId, permission: { module: 'PURCHASE', action: { in: ['VIEW', action] } },
         OR: [{ denied: true }, { allowed: false }] },
       select: { scopeId: true },
@@ -16,7 +17,7 @@ export async function readPurchaserLocationIds(ctx: TenantContext, action: 'VIEW
   ]);
   if (!user || overrides.some(({ scopeId }) => scopeId === null)) return [];
   const denied = new Set(overrides.map(({ scopeId }) => scopeId));
-  const locations = await prisma.location.findMany({
+  const locations = await db.location.findMany({
     where: { companyId: ctx.companyId, id: { in: parseAssignedLocations(user.assignedLocations).filter((id) => !denied.has(id)) } },
     select: { id: true },
   });
