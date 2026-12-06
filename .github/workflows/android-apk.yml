@@ -70,6 +70,9 @@ jobs:
       - name: Install dependencies from the committed lockfile
         working-directory: mobile
         run: flutter pub get --enforce-lockfile
+      - name: Record resolved Flutter dependencies
+        working-directory: mobile
+        run: flutter pub deps --json > "$RUNNER_TEMP/flutter-dependencies.json"
       - name: Validate and write build target
         working-directory: mobile
         env:
@@ -237,8 +240,10 @@ jobs:
       - name: Record release artifact checksums
         if: github.event_name != 'pull_request'
         run: |
+          cp "$RUNNER_TEMP/flutter-dependencies.json" mobile/build/app/outputs/
           node mobile/scripts/release-manifest.mjs android release mobile/build/app/outputs/release-manifest.json \
-            mobile/build/app/outputs/bundle/release/app-release.aab mobile/build/app/outputs/flutter-apk/app-release.apk
+            mobile/build/app/outputs/bundle/release/app-release.aab mobile/build/app/outputs/flutter-apk/app-release.apk \
+            mobile/build/app/outputs/flutter-dependencies.json
       - name: Upload release artifacts
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
@@ -248,5 +253,6 @@ jobs:
             mobile/build/app/outputs/bundle/release/app-release.aab
             mobile/build/app/outputs/flutter-apk/app-release.apk
             mobile/build/app/outputs/release-manifest.json
+            mobile/build/app/outputs/flutter-dependencies.json
           if-no-files-found: error
           retention-days: 30

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { lstat, writeFile } from 'node:fs/promises';
+import { lstat, readFile, writeFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -33,6 +33,14 @@ export async function buildReleaseManifest(platform, signingMode, paths, env = p
     const name = basename(path);
     if (names.has(name)) throw new Error(`Duplicate artifact name: ${name}`);
     names.add(name);
+    if (name === 'flutter-dependencies.json') {
+      const { root, packages } = JSON.parse(await readFile(path, 'utf8'));
+      if (!root || !Array.isArray(packages)
+          || !packages.some((entry) => entry?.kind === 'root' && entry.name === root)
+          || !packages.some((entry) => entry?.kind === 'direct')) {
+        throw new Error('The Flutter dependency graph must identify the app and its direct dependencies.');
+      }
+    }
     artifacts.push(await describeReleaseArtifact(path));
   }
   return { schemaVersion: 1, platform, version: `${BUILD_NAME}+${BUILD_NUMBER}`, commit: GITHUB_SHA,

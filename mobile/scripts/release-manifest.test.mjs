@@ -52,3 +52,23 @@ test('verifies the selected release and every downloaded artifact', async (t) =>
   await writeFile(binary, 'apk altered');
   await assert.rejects(verifyReleaseManifest(manifest, expected, [binary]), /SHA-256/);
 });
+
+test('records the Flutter dependency graph and verifies it alongside the package', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'invexa-dependencies-'));
+  const graph = join(directory, 'flutter-dependencies.json');
+  const binary = join(directory, 'app-release.apk');
+  await writeFile(graph, '{}');
+  await writeFile(binary, 'apk fixture');
+  t.after(async () => { await unlink(graph); await unlink(binary); await rmdir(directory); });
+  const commit = 'a'.repeat(40);
+  const env = { BUILD_NAME: '2.0.0', BUILD_NUMBER: '42', GITHUB_SHA: commit, FLUTTER_VERSION: '3.47.2' };
+  await assert.rejects(buildReleaseManifest('android', 'release', [binary, graph], env), /dependency graph/);
+  await writeFile(graph, JSON.stringify({
+    root: 'invexaretail_mobile',
+    packages: [{ name: 'invexaretail_mobile', kind: 'root' }, { name: 'flutter', kind: 'direct' }],
+  }));
+  const manifest = await buildReleaseManifest('android', 'release', [binary, graph], env);
+  const expected = { commit, platform: 'android', signingMode: 'release' };
+  await verifyReleaseManifest(manifest, expected, [binary, graph]);
+  await assert.rejects(verifyReleaseManifest(manifest, expected, [binary]), /not provided/);
+});
