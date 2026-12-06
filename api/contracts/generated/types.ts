@@ -1998,6 +1998,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/purchase-orders/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read open supplier deliveries with an optional destination filter. */
+        get: operations["getPurchaseDeliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/purchase-orders/plan": {
         parameters: {
             query?: never;
@@ -6131,6 +6148,35 @@ export interface components {
                 countDate: string;
                 reviewStatus: string;
             }[];
+        };
+        PurchaseDelivery: {
+            id: string;
+            number: string;
+            location: string;
+            supplier: string;
+            /** @enum {string} */
+            status: "APPROVED" | "SENT" | "PARTIALLY_RECEIVED";
+            /** Format: date */
+            expectedDate: string | null;
+        };
+        PurchaseDeliveryCalendar: {
+            /** Format: date */
+            today: string;
+            /** Format: date */
+            through: string;
+            limitPerGroup: number;
+            overdue: {
+                more: boolean;
+                orders: components["schemas"]["PurchaseDelivery"][];
+            };
+            scheduled: {
+                more: boolean;
+                orders: components["schemas"]["PurchaseDelivery"][];
+            };
+            unscheduled: {
+                more: boolean;
+                orders: components["schemas"]["PurchaseDelivery"][];
+            };
         };
     };
     responses: never;
@@ -13348,6 +13394,63 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["LegacyErrorMessage"];
                 };
+            };
+        };
+    };
+    getPurchaseDeliveries: {
+        parameters: {
+            query?: {
+                locationId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The next 30 calendar days, prior overdue orders and orders without a date. Each group is independently limited. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurchaseDeliveryCalendar"];
+                };
+            };
+            /** @description Invalid destination. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Purchasing administration access is required. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Destination not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A connected database is required. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

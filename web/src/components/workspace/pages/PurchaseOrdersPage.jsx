@@ -14,6 +14,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ItemSearchSelect } from '../../ItemSearchSelect';
+import { PurchaseDeliveries } from './PurchaseDeliveries';
 import { EmptyState, ErrorState, LoadingState, OfflineState, PermissionDeniedState } from '@/components/ui/feedback-states';
 
 function PurchasePlan({ locations, suppliers, plan, loadPurchasePlan, draftFromPlan, submitLoading }) {
@@ -105,7 +106,7 @@ export function PurchaseOrdersPage() {
     openPurchaseReceipt, changePurchaseOrderStatus, purchasePlan, loadPurchasePlan, draftFromPlan,
     purchaseRegister, retryPurchaseRegister,
   } = useWorkspace();
-  const { session } = useWorkspace();
+  const { session, authToken } = useWorkspace();
   const view = useTableView(purchaseOrders, (order) => [order.number, order.supplier?.name, order.supplierId, order.status, order.locationId, locations.find((location) => location.id === order.locationId)?.name]);
   const isAdmin = ['ADMIN', 'ADMIN_USER'].includes(role);
   if (!purchaseRegister) return <LoadingState label="Loading purchase orders…" />;
@@ -169,6 +170,7 @@ export function PurchaseOrdersPage() {
 
       {isAdmin && !suppliersError && <PurchasePlan locations={locations} suppliers={suppliers} plan={purchasePlan} loadPurchasePlan={loadPurchasePlan} draftFromPlan={draftFromPlan} submitLoading={submitLoading} />}
 
+      {isAdmin && <PurchaseDeliveries authToken={authToken} locations={locations} />}
       {ordersError ? <RegisterProblem title="Could not load purchase orders" error={ordersError} onRetry={retryPurchaseRegister} /> : <>
       <TableToolbar tableId="purchase-orders" userId={session?.user?.id} state={view.state} onChange={view.setState} defaults={DEFAULT_TABLE_STATE} searchLabel="Search purchase orders" columns={COLUMNS} exportCsv={{ filename: 'purchase-orders', columns: EXPORT_COLUMNS, rows: view.visible }} />
 
