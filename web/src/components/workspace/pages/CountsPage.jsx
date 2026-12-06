@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { countsBlind, isCountWorker, parsePhysicalCount } from '@/lib/count-review';
+import { countReviewNoteIsValid, countsBlind, isCountWorker, parsePhysicalCount } from '@/lib/count-review';
 import { CycleCountPlanner } from '../../counts/CycleCountPlanner';
 import { ItemSearchSelect } from '../../ItemSearchSelect';
 import { StockTakeCampaigns } from '../../counts/StockTakeCampaigns';
@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -36,11 +37,15 @@ export function CountsPage() {
     authToken, loading, setSelectedCountTask, assignments, items, locations, campaignRevision,
     toleranceRules, toleranceRuleForm, setToleranceRuleForm, createToleranceRule, toggleToleranceRule,
     approvalRequests, approvalRules, approvalRuleForm, setApprovalRuleForm, decideApprovalRequest, createApprovalRule, toggleApprovalRule,
-    evidenceRules, evidenceRuleForm, setEvidenceRuleForm, createEvidenceRule, toggleEvidenceRule, deleteCountAssignments,
+    evidenceRules, evidenceRuleForm, setEvidenceRuleForm, createEvidenceRule, toggleEvidenceRule, deleteCountAssignments, approveSelectedCounts,
   } = useWorkspace();
   const [selectedTaskIds, setSelectedTaskIds] = useState([]);
   const { session } = useWorkspace();
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [approvalTargets, setApprovalTargets] = useState([]);
+  const [batchNote, setBatchNote] = useState('');
+  const [batchResult, setBatchResult] = useState(null);
+  const [approving, setApproving] = useState(false);
   // A store user may only submit a blind count against an item that was
   // actually assigned to them at this location - a free-text item field let
   // them type any item ID, so the field is locked to their assigned items.
@@ -64,21 +69,52 @@ export function CountsPage() {
     ? countTaskRows.filter((task) => String(task.status).toLowerCase().includes('pending'))
     : countTaskRows;
   const view = useTableView(queue, (task) => [task.item, task.itemId, task.id, task.lot, task.locationName, task.assignedToName, task.status, task.priority]);
-  const canDeleteSelected = ['ADMIN', 'ADMIN_USER'].includes(role) && selectedTaskIds.length > 0;
-  const allVisibleSelected = view.visible.length > 0 && view.visible.every((task) => selectedTaskIds.includes(task.id));
-  const someVisibleSelected = view.visible.some((task) => selectedTaskIds.includes(task.id));
+  const isReviewable = (task) => canManageCounts && activeSection === 'approvals'
+    && String(task.status).toLowerCase().replaceAll('_', ' ') === 'pending review'
+    && session?.user?.id && task.submittedBy !== session.user.id;
+  const isDeletable = (task) => Boolean(task.assignmentId) && ['ADMIN', 'ADMIN_USER'].includes(role);
+  const selectable = view.visible.filter((task) => isReviewable(task) || isDeletable(task));
+  const selectedRows = selectable.filter((task) => selectedTaskIds.includes(task.id));
+  const selectedForApproval = selectedRows.filter(isReviewable);
+  const selectedForDeletion = selectedRows.filter(isDeletable);
+  const allVisibleSelected = selectable.length > 0 && selectable.length === selectedRows.length;
+  const someVisibleSelected = selectedRows.length > 0;
 
   function toggleTaskSelection(taskId, checked) {
     setSelectedTaskIds((current) => checked ? [...new Set([...current, taskId])] : current.filter((id) => id !== taskId));
   }
   function toggleAllVisible(checked) {
-    const visibleIds = view.visible.map((task) => task.id);
+    const visibleIds = selectable.map((task) => task.id);
     setSelectedTaskIds((current) => checked ? [...new Set([...current, ...visibleIds])] : current.filter((id) => !visibleIds.includes(id)));
   }
   async function confirmDeleteSelected() {
-    await deleteCountAssignments(selectedTaskIds);
-    setSelectedTaskIds([]);
+    const ids = new Set(selectedForDeletion.map((task) => task.id));
     setDeleteDialogOpen(false);
+    try {
+      await deleteCountAssignments(selectedForDeletion.map((task) => task.assignmentId));
+      setSelectedTaskIds((current) => current.filter((id) => !ids.has(id)));
+    } catch {
+      // The existing delete handler reports this error and leaves the selection available.
+    }
+  }
+
+  async function confirmApproval(event) {
+    event.preventDefault();
+    if (approving || !countReviewNoteIsValid(batchNote)) return;
+    const targets = new Map(approvalTargets.map((task) => [task.id, task]));
+    setApproving(true);
+    try {
+      const result = await approveSelectedCounts([...targets.keys()], batchNote);
+      const approved = new Set(result.approved);
+      setSelectedTaskIds((current) => current.filter((id) => !approved.has(id)));
+      setBatchResult({ ...result, failed: result.failed.map((failure) => ({ ...failure, task: targets.get(failure.id) })) });
+      setApprovalTargets([]);
+    } catch (error) {
+      setBatchResult({ approved: [], failed: [], refreshError: error.message });
+      setApprovalTargets([]);
+    } finally {
+      setApproving(false);
+    }
   }
   const countMetrics = useMemo(() => {
     const rows = countTaskRows ?? [];
@@ -126,12 +162,24 @@ export function CountsPage() {
         <Tabs value={countStatusFilter} onValueChange={setCountStatusFilter}>
           <TabsList><TabsTrigger aria-controls={undefined} value="all">All</TabsTrigger><TabsTrigger aria-controls={undefined} value="pending">Pending</TabsTrigger><TabsTrigger aria-controls={undefined} value="overdue">Overdue</TabsTrigger><TabsTrigger aria-controls={undefined} value="approved">Approved</TabsTrigger></TabsList>
         </Tabs>
-        <div className="flex items-center gap-2">
-          {selectedTaskIds.length > 0 && <span className="px-2 text-sm font-medium" aria-live="polite">{selectedTaskIds.length} selected</span>}
-          {canDeleteSelected && <Button variant="destructive" size="sm" onClick={() => setDeleteDialogOpen(true)}><Trash2 />Delete selected</Button>}
-          {activeSection === 'approvals' && <div className="px-2 text-xs text-muted-foreground">Approval and evidence governance</div>}
+        <div className="flex flex-wrap items-center gap-2">
+          {someVisibleSelected && <span className="px-2 text-sm font-medium" aria-live="polite">{selectedRows.length} selected</span>}
+          {selectedForApproval.length > 0 && <Button size="sm" disabled={submitLoading || approving}
+            onClick={() => { setBatchNote(''); setBatchResult(null); setApprovalTargets(selectedForApproval); }}>
+            <CheckCircle2 />Approve selected ({selectedForApproval.length})
+          </Button>}
+          {selectedForDeletion.length > 0 && <Button variant="destructive" size="sm" onClick={() => setDeleteDialogOpen(true)}><Trash2 />Delete selected</Button>}
         </div>
       </div>
+      {batchResult && (
+        <div className="space-y-2 rounded-lg border p-3 text-sm">
+          <p role="status">{batchResult.approved.length} approved. {batchResult.failed.length} could not be approved.</p>
+          {batchResult.failed.length > 0 && <ul className="list-disc space-y-1 pl-5">
+            {batchResult.failed.map(({ id, task, message }) => <li key={id}>{task?.item ?? id} {task?.lot && `· Lot ${task.lot}`} — {message}</li>)}
+          </ul>}
+          {batchResult.refreshError && <p role="alert">{batchResult.refreshError}</p>}
+        </div>
+      )}
 
       {canManageCounts && activeSection === 'counts' && (
         <CycleCountPlanner
@@ -191,11 +239,11 @@ export function CountsPage() {
       <Card>
         <CardContent className="p-0">
           <Table>
-            <TableHeader><TableRow>{canManageCounts && <TableHead className="w-12"><Checkbox checked={allVisibleSelected || (someVisibleSelected && 'indeterminate')} onCheckedChange={toggleAllVisible} aria-label="Select all visible tasks" /></TableHead>}<TableHead>Task</TableHead><TableHead>Location</TableHead><TableHead>Assigned to</TableHead><TableHead>Created</TableHead><TableHead>Due</TableHead><TableHead>Priority</TableHead><TableHead>Status</TableHead><TableHead className="text-right">Progress</TableHead></TableRow></TableHeader>
+            <TableHeader><TableRow>{canManageCounts && <TableHead className="w-12"><Checkbox checked={allVisibleSelected || (someVisibleSelected && 'indeterminate')} disabled={!selectable.length} onCheckedChange={(checked) => toggleAllVisible(checked === true)} aria-label="Select all eligible visible tasks" /></TableHead>}<TableHead>Task</TableHead><TableHead>Location</TableHead><TableHead>Assigned to</TableHead><TableHead>Created</TableHead><TableHead>Due</TableHead><TableHead>Priority</TableHead><TableHead>Status</TableHead><TableHead className="text-right">Progress</TableHead></TableRow></TableHeader>
             <TableBody>
               {view.visible.length ? view.visible.map((task) => (
                 <TableRow key={task.id} className={view.compact ? '[&_td]:py-1' : undefined}>
-                  {canManageCounts && <TableCell><Checkbox checked={selectedTaskIds.includes(task.id)} onCheckedChange={(checked) => toggleTaskSelection(task.id, checked === true)} aria-label={`Select ${task.item ?? task.itemId}`} /></TableCell>}
+                  {canManageCounts && <TableCell>{(isReviewable(task) || isDeletable(task)) && <Checkbox checked={selectedTaskIds.includes(task.id)} onCheckedChange={(checked) => toggleTaskSelection(task.id, checked === true)} aria-label={`Select ${task.item ?? task.itemId}${task.lot ? `, lot ${task.lot}` : ''}`} />}</TableCell>}
                   <TableCell><Button type="button" variant="link" className="h-auto whitespace-normal p-0 text-left" onClick={() => setSelectedCountTask(task)}>{task.item ?? task.itemId}</Button>{task.lot && <p className="text-xs text-muted-foreground">{task.lot}</p>}</TableCell>
                   <TableCell>{task.locationName}</TableCell><TableCell>{task.assignedToName}</TableCell>
                   <TableCell>{formatDateTime(task.createdAt)}</TableCell><TableCell className={task.overdue ? 'font-medium text-destructive' : ''}>{formatDateTime(task.dueAt)}</TableCell>
@@ -221,12 +269,40 @@ export function CountsPage() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Delete selected count tasks?</DialogTitle>
-            <DialogDescription>{selectedTaskIds.length} assignment{selectedTaskIds.length === 1 ? '' : 's'} will be removed. Submitted count history remains available for review and reporting. This cannot be undone.</DialogDescription>
+            <DialogDescription>{selectedForDeletion.length} assignment{selectedForDeletion.length === 1 ? '' : 's'} will be removed. Submitted count history remains available for review and reporting. This cannot be undone.</DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setDeleteDialogOpen(false)}>Cancel</Button>
-            <Button variant="destructive" disabled={submitLoading} onClick={confirmDeleteSelected}>Delete {selectedTaskIds.length} selected</Button>
+            <Button variant="destructive" disabled={submitLoading || !selectedForDeletion.length} onClick={confirmDeleteSelected}>Delete {selectedForDeletion.length} selected</Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={approvalTargets.length > 0} onOpenChange={(open) => { if (!open && !approving) setApprovalTargets([]); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Approve {approvalTargets.length} stock counts</DialogTitle>
+            <DialogDescription>Review the variances before posting. The same review note will be recorded for each approval.</DialogDescription>
+          </DialogHeader>
+          <form className="grid min-w-0 gap-4" onSubmit={confirmApproval}>
+            <ul className="max-h-48 divide-y overflow-y-auto rounded-md border text-sm">
+              {approvalTargets.map((task) => <li key={task.id} className="break-words p-2">
+                <p className="font-medium">{task.item ?? task.itemId} · {task.locationName} · Lot {task.lot}</p>
+                <p>Book {task.bookQuantity ?? '—'} · Counted {task.qty ?? task.physicalQuantity ?? '—'} · Variance {task.variance ?? '—'}</p>
+                {task.reconciliationRequired && <p>Late movement on this count</p>}
+                {task.toleranceRecommendation?.recommendRecount && <p>Recount recommended</p>}
+              </li>)}
+            </ul>
+            <div className="grid gap-2">
+              <Label htmlFor="batch-count-note">Review note</Label>
+              <Textarea id="batch-count-note" value={batchNote} required minLength={5} disabled={approving}
+                onChange={(event) => setBatchNote(event.target.value)} />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={approving} onClick={() => setApprovalTargets([])}>Cancel</Button>
+              <Button type="submit" disabled={approving || submitLoading || !countReviewNoteIsValid(batchNote)}>{approving ? 'Approving…' : 'Confirm approvals'}</Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
 
