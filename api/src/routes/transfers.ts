@@ -249,12 +249,12 @@ router.patch('/transfers/:transferId/status', async (req: Request, res: Response
   try {
     validateTransferStatusChange(context.role, transfer.status, nextStatus);
     const wasTerminal = (TERMINAL_TRANSFER_STATUSES as readonly string[]).includes(transfer.status);
-    const updated = updateTransferStatus(transfer.id, nextStatus);
-    await persistTransferStatus(updated, {
+    await persistTransferStatus({ ...transfer, status: nextStatus }, {
       id: req.user!.id,
       role: context.role,
       companyId: req.companyId ?? req.user!.companyId ?? DEFAULT_COMPANY_ID,
     });
+    const updated = updateTransferStatus(transfer.id, nextStatus);
     // Release the request-time reservation the first time this transfer
     // reaches a terminal state (CONFIRMED is released separately at the
     // dedicated /confirm endpoint, alongside the actual stock decrement).
@@ -277,6 +277,7 @@ router.patch('/transfers/:transferId/status', async (req: Request, res: Response
     }
     return res.json({ success: true, transfer: updated });
   } catch (error) {
+    if (isDomainError(error) && error.code === 'CONFLICT') return sendError(res, 409, error.code, error.message);
     return sendError(res, 403, 'INVALID_TRANSITION', error instanceof Error ? error.message : 'Transfer status change denied.');
   }
 });

@@ -16,6 +16,7 @@ import {
 } from '../lib/repository.js';
 import { listUsersByCompany } from '../lib/enterprise-repository.js';
 import { notifyTransferDispatched } from '../lib/transfer-assignment.js';
+import { isDomainError, sendError } from '../lib/errors.js';
 import {
   databaseEnabled, loadTransferPickSlips, persistAudit, persistTransferCarton, persistTransferLogistics, persistTransferStatus,
 } from '../lib/persistence.js';
@@ -219,13 +220,18 @@ router.post('/transfers/:transferId/dispatch', ...guard, async (req: Request, re
   } catch (error) {
     return res.status(400).json({ message: error instanceof Error ? error.message : 'Invalid dispatch details.' });
   }
+  try {
+    await persistTransferStatus({ ...transfer, status: 'DISPATCHED' }, {
+      id: req.user!.id,
+      role: req.user!.role as Role,
+      companyId: req.companyId ?? req.user!.companyId ?? DEFAULT_COMPANY_ID,
+    });
+  } catch (error) {
+    if (isDomainError(error) && error.code === 'CONFLICT') return sendError(res, 409, error.code, error.message);
+    throw error;
+  }
   updateTransferStatus(transfer.id, 'DISPATCHED');
   const updated = setTransferLogistics(transfer.id, { dispatch: { dispatchedAt: new Date().toISOString(), dispatchedById: req.user!.id, ...details } });
-  await persistTransferStatus(updated, {
-    id: req.user!.id,
-    role: req.user!.role as Role,
-    companyId: req.companyId ?? req.user!.companyId ?? DEFAULT_COMPANY_ID,
-  });
   await persistTransferLogistics(updated, req.companyId ?? req.user!.companyId ?? DEFAULT_COMPANY_ID);
   await persistAudit(recordAudit({ actorId: req.user!.id, actorRole: req.user!.role, action: 'TRANSFER_DISPATCHED', entityType: 'Transfer', entityId: transfer.id, metadata: { ...details } }));
   const companyId = req.companyId ?? req.user!.companyId ?? DEFAULT_COMPANY_ID;

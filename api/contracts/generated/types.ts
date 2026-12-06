@@ -4338,6 +4338,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/picker/packing-corrections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List open and submitted packing corrections assigned to the picker. */
+        get: operations["listPickerPackingCorrections"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/picker/packing-corrections/{transferId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the hold reason, confirmed lot quantities and labels. */
+        get: operations["readPickerPackingCorrection"];
+        put?: never;
+        /** Void the old carton labels and resubmit replacement cartons for independent verification. */
+        post: operations["submitPickerPackingCorrection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/warehouse-workspace/transfers/{transferId}/receipt": {
         parameters: {
             query?: never;
@@ -6345,6 +6380,13 @@ export interface components {
             revision: string;
             canVerify: boolean;
             canDispatch: boolean;
+            canHold: boolean;
+            resubmitted: boolean;
+            correctionPickerId: string | null;
+            correctionPickers: {
+                id: string;
+                name: string;
+            }[];
             holdReason: string | null;
             verification: {
                 revision: string;
@@ -22317,6 +22359,222 @@ export interface operations {
             };
         };
     };
+    listPickerPackingCorrections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Assigned correction queue. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        more: boolean;
+                        rows: {
+                            transferId: string;
+                            source: string;
+                            destination: string;
+                            reason: string;
+                            /** Format: date-time */
+                            heldAt: string;
+                            /** @enum {string} */
+                            status: "OPEN" | "SUBMITTED";
+                        }[];
+                    };
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Warehouse Picker access required. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Correction not found at an assigned source. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A connected database is required. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    readPickerPackingCorrection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                transferId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Correction details or previously generated labels. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        holdId: string;
+                        reason: string;
+                        canSubmit: boolean;
+                        lots: {
+                            itemId: string;
+                            lotId: string;
+                            item: string;
+                            lot: string;
+                            requestedQty: number;
+                            allowsFraction: boolean;
+                        }[];
+                        cartons: {
+                            cartonNumber: string;
+                            packageId: string;
+                        }[];
+                        submittedLabels?: {
+                            cartonNumber: string;
+                            packageId: string;
+                        }[];
+                    };
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Warehouse Picker access required. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Correction not found at an assigned source. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A connected database is required. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    submitPickerPackingCorrection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                transferId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    holdId: string;
+                    /** Format: uuid */
+                    requestId: string;
+                    cartons: {
+                        lines: {
+                            itemId: string;
+                            lotId: string;
+                            quantity: number;
+                        }[];
+                        weightKg?: number;
+                    }[];
+                };
+            };
+        };
+        responses: {
+            /** @description Replacement carton labels. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        duplicate: boolean;
+                        labels: {
+                            cartonNumber: string;
+                            packageId: string;
+                        }[];
+                    };
+                };
+            };
+            /** @description Invalid carton or request fields. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Warehouse Picker access required. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Correction not found at an assigned source. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The hold changed or the quantities do not match the confirmed lots. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A connected database is required. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     readWarehouseInboundReceipt: {
         parameters: {
             query?: never;
@@ -22480,6 +22738,8 @@ export interface operations {
                 } | {
                     revision: string;
                     holdReason: string;
+                    /** @description Eligible source picker for the correction. */
+                    pickerId?: string;
                 };
             };
         };
