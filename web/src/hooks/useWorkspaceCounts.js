@@ -205,27 +205,65 @@ export function useWorkspaceCounts({
     }
   }
 
+  function submitCountReview(countId, status, reason) {
+    return apiRequest(`/api/v1/stock-counts/${encodeURIComponent(countId)}/review`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${authToken}` },
+      body: JSON.stringify({ status, reviewReason: reason.trim() }),
+    });
+  }
+
+  async function refreshCountReviews() {
+    const headers = { Authorization: `Bearer ${authToken}` };
+    const refreshed = await apiRequest('/api/v1/counts', { headers });
+    setCounts(normalizeCounts(refreshed.counts, items, locations));
+    if (isCountManager(role) || ['STORE_USER', 'WAREHOUSE_PICKER'].includes(role)) {
+      const path = isCountManager(role) ? '/api/v1/count-assignments' : '/api/v1/count-assignments/mine';
+      const assignmentsRefreshed = await apiRequest(path, { headers });
+      setAssignments(assignmentsRefreshed.assignments ?? []);
+    }
+  }
+
+  async function approveSelectedCounts(countIds, reason) {
+    if (!countReviewNoteIsValid(reason)) throw new Error('Enter a review note of at least 5 characters.');
+    const approved = [];
+    const failed = [];
+    const updated = new Map();
+    let refreshError = '';
+    setSubmitLoading(true);
+    try {
+      for (const id of new Set(countIds)) {
+        try {
+          const { count } = await submitCountReview(id, 'APPROVED', reason);
+          approved.push(id);
+          if (count) updated.set(id, count);
+        } catch (error) {
+          failed.push({ id, message: error instanceof Error ? error.message : 'Unable to approve this count.' });
+        }
+      }
+      try {
+        await refreshCountReviews();
+      } catch {
+        const normalized = new Map(normalizeCounts([...updated.values()], items, locations).map((count) => [count.id, count]));
+        setCounts((current) => current.map((count) => normalized.get(count.id) ?? count));
+        refreshError = 'The queue could not refresh. Reload it to check the latest status.';
+      }
+      return { approved, failed, refreshError };
+    } finally {
+      setSubmitLoading(false);
+    }
+  }
+
   async function reviewCount(countId, status) {
     if (!countReviewNoteIsValid(reviewReason)) {
       showToast('Enter a review note of at least 5 characters.', 'error');
       return;
     }
 
-      setSubmitLoading(true);
+    setSubmitLoading(true);
     try {
-      const response = await apiRequest(`/api/v1/stock-counts/${countId}/review`, {
-        method: 'PATCH',
-        headers: { Authorization: `Bearer ${authToken}` },
-        body: JSON.stringify({ status, reviewReason: reviewReason.trim() }),
-      });
-      const refreshed = await apiRequest('/api/v1/counts', { headers: { Authorization: `Bearer ${authToken}` } });
-      setCounts(normalizeCounts(refreshed.counts, items, locations));
-      if (isCountManager(role) || ['STORE_USER', 'WAREHOUSE_PICKER'].includes(role)) {
-        const assignmentsRefreshed = ['STORE_USER', 'WAREHOUSE_PICKER'].includes(role)
-          ? await apiRequest('/api/v1/count-assignments/mine', { headers: { Authorization: `Bearer ${authToken}` } })
-          : await apiRequest('/api/v1/count-assignments', { headers: { Authorization: `Bearer ${authToken}` } });
-        setAssignments(assignmentsRefreshed.assignments ?? []);
-      }
+      const response = await submitCountReview(countId, status, reviewReason);
+      await refreshCountReviews();
       const verb = status === 'APPROVED' ? 'approved' : status === 'RECOUNT' ? 'sent back for recount' : 'rejected';
       showToast(`Count ${verb} successfully.`, 'success');
       addNotification(`Count ${status === 'APPROVED' ? 'Approved' : status === 'RECOUNT' ? 'Recount requested' : 'Rejected'}`, response.count?.reviewReason ?? 'Count review completed', status === 'APPROVED' ? 'success' : 'error');
@@ -301,6 +339,7 @@ export function useWorkspaceCounts({
     updateCountAssignment,
     deleteCountAssignment,
     reviewCount,
+    approveSelectedCounts,
     deleteCountAssignments,
     previewBulkCount,
     assignBulkCount,
