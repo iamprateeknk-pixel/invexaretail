@@ -91,6 +91,9 @@ const RULES = [
         line.trim() === 'SELECT sl.id, sl."lotId", sl.version, sl."lastUpdatedAt", sl."onHand" FROM "StockLedger" AS sl') return false;
       if (file === 'src/lib/repositories/studio-report-repository.ts' &&
         line.trim() === 'SELECT "itemId", "lotId", "companyId", "locationId", "onHand", "reserved", "quarantine" FROM "StockLedger"') return false;
+      // The Director report uses this source in two SELECTs for recorded stock valuation.
+      if (file === 'src/lib/repositories/director-repository.ts' &&
+        line.trim() === 'FROM "StockLedger" AS ledger') return false;
       return /prisma\.(stockLedger|stockMovement|stockBalance)\.(create|update|upsert|createMany|updateMany)\(/.test(line)
         || /"(StockLedger|StockMovement|StockBalance)"/.test(line);
     },

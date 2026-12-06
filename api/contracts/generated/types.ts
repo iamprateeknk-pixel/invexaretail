@@ -3547,7 +3547,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create one DRAFT purchase order per supplier group from a purchase plan (Admin). */
+        /** Create one DRAFT purchase order per supplier group in a single transaction (Admin). */
         post: operations["postPurchaseOrdersPlanDraft"];
         delete?: never;
         options?: never;
@@ -19128,7 +19128,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LegacyErrorMessage"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description No or invalid credentials. */
@@ -19144,25 +19144,25 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LegacyErrorMessage"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Supplier not found. */
+            /** @description The location, a supplier, or an item was not found in the company. */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LegacyErrorMessage"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The supplier cannot receive new orders. */
+            /** @description A supplier cannot receive new orders or an item is inactive. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LegacyErrorMessage"];
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };

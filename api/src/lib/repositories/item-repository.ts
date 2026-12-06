@@ -44,6 +44,13 @@ export async function requireItemById(ctx: TenantContext, itemId: string): Promi
   return item;
 }
 
+export async function findOrderableItemDetails(ctx: TenantContext, itemIds: readonly string[], db: import('@prisma/client').Prisma.TransactionClient) {
+  return db.item.findMany({
+    where: { companyId: ctx.companyId, id: { in: [...itemIds] } },
+    select: { id: true, code: true, status: true },
+  });
+}
+
 export async function listItems(ctx: TenantContext, filter: { status?: string } = {}): Promise<ItemRecord[]> {
   if (databaseEnabled) {
     const rows = await prisma.item.findMany({ where: { companyId: ctx.companyId, ...(filter.status ? { status: filter.status } : {}) } });
