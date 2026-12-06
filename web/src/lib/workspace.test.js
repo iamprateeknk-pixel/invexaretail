@@ -24,6 +24,16 @@ test('navigation ids stay inside the hash-route catalog', () => {
   }
 });
 
+test('the blueprint screen manifest covers all workspace routes and keeps local evidence links valid', () => {
+  const manifestUrl = new URL('../../../docs/web/screen-manifest.md', import.meta.url);
+  const manifest = readFileSync(manifestUrl, 'utf8');
+  const routes = [...manifest.matchAll(/^\| `#\/([a-z0-9-]+)` \|/gm)].map((match) => match[1]);
+  assert.deepEqual(routes.sort(), [...APP_SECTIONS].sort());
+  for (const [, path] of manifest.matchAll(/^\[[^\]]+\]: (\.\.[^\s#]+)/gm)) {
+    assert.ok(existsSync(new URL(path, manifestUrl)), `Missing screen evidence: ${path}`);
+  }
+});
+
 test('status badges map operational states to semantic variants', () => {
   assert.equal(statusBadgeVariant('APPROVED'), 'success');
   assert.equal(statusBadgeVariant('Pending review'), 'warning');
