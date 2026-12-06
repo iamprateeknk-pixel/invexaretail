@@ -26832,7 +26832,7 @@
     "/purchase-orders/plan/draft": {
       "post": {
         "operationId": "postPurchaseOrdersPlanDraft",
-        "summary": "Create one DRAFT purchase order per supplier group from a purchase plan (Admin).",
+        "summary": "Create one DRAFT purchase order per supplier group in a single transaction (Admin).",
         "tags": [
           "purchase-orders"
         ],
@@ -26863,7 +26863,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/LegacyErrorMessage"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
@@ -26876,27 +26876,27 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/LegacyErrorMessage"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
           },
           "404": {
-            "description": "Supplier not found.",
+            "description": "The location, a supplier, or an item was not found in the company.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/LegacyErrorMessage"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
           },
           "409": {
-            "description": "The supplier cannot receive new orders.",
+            "description": "A supplier cannot receive new orders or an item is inactive.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/LegacyErrorMessage"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }

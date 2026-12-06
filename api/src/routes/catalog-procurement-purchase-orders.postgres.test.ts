@@ -79,6 +79,40 @@ async function makePo(companyId: string, locationId: string, supplierId: string,
   });
 }
 
+integration('plan drafts validate every group and commit the orders with their audit entries', async () => {
+  const a = await makeFixture();
+  const b = await makeFixture();
+  const item = await prisma.item.create({
+    data: { companyId: a.companyId, code: `plan-item-${randomUUID()}`, name: 'Draft item', unit: 'ea' },
+  });
+  const foreignItem = await prisma.item.create({
+    data: { companyId: b.companyId, code: `plan-item-${randomUUID()}`, name: 'Other item', unit: 'ea' },
+  });
+  const group = { supplierId: a.supplierId, lines: [{ itemId: item.id, quantity: 3, unitCost: 2.19 }] };
+  const otherSupplier = await prisma.supplier.create({ data: { name: 'Second supplier', companyId: a.companyId } });
+  const secondGroup = { ...group, supplierId: otherSupplier.id };
+  await withServer(async (call) => {
+    const draft = (groups: unknown[], locationId = a.locationId) =>
+      call('POST', '/purchase-orders/plan/draft', a.token, { locationId, groups });
+    assert.equal((await draft([group], b.locationId)).status, 404);
+    assert.equal((await draft([group, { ...secondGroup, lines: { malformed: true } }])).status, 400);
+    assert.equal((await draft([group, { ...secondGroup, lines: [{ ...group.lines[0], itemId: foreignItem.id }] }])).status, 404);
+    assert.equal(await prisma.purchaseOrder.count({ where: { companyId: a.companyId } }), 0);
+    assert.equal(await prisma.auditLog.count({ where: { actorId: a.userId, action: 'PURCHASE_ORDER_DRAFTED_FROM_PLAN' } }), 0);
+
+    const valid = await draft([group, secondGroup]);
+    assert.equal(valid.status, 201, JSON.stringify(valid.body));
+    assert.equal(valid.body.purchaseOrders.length, 2);
+    const ids: string[] = valid.body.purchaseOrders.map((order: { id: string }) => order.id);
+    const [orders, auditEntries] = await Promise.all([
+      prisma.purchaseOrder.findMany({ where: { companyId: a.companyId, id: { in: ids } } }),
+      prisma.auditLog.findMany({ where: { actorId: a.userId, action: 'PURCHASE_ORDER_DRAFTED_FROM_PLAN' } }),
+    ]);
+    assert.deepEqual(orders.map(({ totalAmount }) => totalAmount.toFixed(2)), ['6.57', '6.57']);
+    assert.deepEqual(new Set(auditEntries.map(({ entityId }) => entityId)), new Set(ids));
+  });
+});
+
 integration('GET /purchase-orders only ever returns the caller\'s own company\'s purchase orders', async () => {
   const a = await makeFixture();
   const b = await makeFixture();

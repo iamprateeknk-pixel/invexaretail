@@ -24,6 +24,7 @@ import { canOrderFrom, parseSupplierFields, presentSupplier } from '../lib/suppl
 import { checkPoMove, isPoStatus, isReceivablePo, type PoStatus } from '../lib/po-lifecycle.js';
 import { planPoReceipt, statusAfterReceipt, type ItemRules, type ReceiptLineInput } from '../lib/po-receipt.js';
 import { groupBySupplier, OPEN_PO_STATUSES, planPurchases, type PlanInput } from '../lib/po-planning.js';
+import { createPurchasePlanDrafts } from '../lib/purchase-plan-draft.js';
 import { assertReceiptQcComplete } from '../lib/qc-receive.js';
 import { quarantineFailedLines, verdictForLine, type InspectionLike } from '../lib/qc-gate.js';
 import { evaluateInspection, type QcCheckResult } from '../lib/qc-inspection.js';
@@ -39,8 +40,8 @@ import { stageReceiptPutaway } from '../lib/putaway.js';
 import type { TenantContext } from '../lib/tenant-context.js';
 import { applySavedViewFilter, type SavedViewFilterConfig } from '../lib/saved-view-filter.js';
 import { transitionPurchaseOrderStatus } from '../lib/domain-policies.js';
-import { sendError } from '../lib/errors.js';
-import { accessContext } from './core-shared.js';
+import { isDomainError, sendError, statusForErrorCode } from '../lib/errors.js';
+import { accessContext, tenantContext } from './core-shared.js';
 import { canAccessLocation } from '../lib/inventory.js';
 import { parseBody } from '../lib/validate.js';
 import {
@@ -899,37 +900,15 @@ router.get('/purchase-orders/plan', async (req, res) => {
 // The human action: turn chosen suggestions into DRAFT purchase orders, one per supplier.
 router.post('/purchase-orders/plan/draft', async (req, res) => {
   if (!requireAdmin(req, res)) return;
-  // Shape validation runs here, before the loop — exactly where the
-  // location/groups presence check used to run. The per-group
-  // supplier/lines checks stay in the loop below.
-  if (parseBody(req, res, poPlanDraftSchema) === null) return;
-  const locationId = typeof req.body.locationId === 'string' ? req.body.locationId : '';
-  const groups: Array<{ supplierId?: string; lines?: Array<{ itemId?: string; quantity?: number; unitCost?: number }> }> = Array.isArray(req.body.groups) ? req.body.groups : [];
-  const created = [];
-  for (const group of groups) {
-    const lines = (group.lines ?? []).map((line) => ({ itemId: String(line.itemId ?? ''), quantity: Number(line.quantity), unitCost: Number(line.unitCost ?? 0) }));
-    if (!group.supplierId) return sendError(res, 400, 'VALIDATION_FAILED', 'Choose a supplier for every group before creating draft orders.');
-    if (!lines.length || lines.some((line) => !line.itemId || !Number.isFinite(line.quantity) || line.quantity <= 0)) return sendError(res, 400, 'VALIDATION_FAILED', 'Every line needs an item and a positive quantity.');
-    const supplier = await prisma.supplier.findFirst({ where: { id: group.supplierId, companyId: req.companyId ?? DEFAULT_COMPANY_ID } });
-    if (!supplier) return sendError(res, 404, 'NOT_FOUND', 'Supplier not found.');
-    if (!canOrderFrom((supplier as { status?: string }).status)) return sendError(res, 409, 'CONFLICT', `${supplier.name} cannot receive new purchase orders.`);
-    const leadTimeDays = (supplier as { leadTimeDays?: number | null }).leadTimeDays;
-    const purchaseOrder = decimalsToNumbers(await prisma.purchaseOrder.create({
-      data: {
-        number: newDocumentNumber('PO'),
-        supplierId: supplier.id, locationId, createdById: req.user!.id,
-        companyId: req.companyId ?? DEFAULT_COMPANY_ID,
-        expectedAt: leadTimeDays ? new Date(Date.now() + leadTimeDays * 86_400_000) : null,
-        notes: 'Drafted from the purchase plan.',
-        totalAmount: lines.reduce((sum, line) => sum + line.quantity * line.unitCost, 0),
-        lines: { create: lines },
-      },
-      include: { supplier: true, lines: { include: { item: true } } },
-    }));
-    await persistAudit(recordAudit({ actorId: req.user!.id, actorRole: req.user!.role, action: 'PURCHASE_ORDER_DRAFTED_FROM_PLAN', entityType: 'PurchaseOrder', entityId: purchaseOrder.id, metadata: { lines: lines.length } }));
-    created.push(purchaseOrder);
+  const input = parseBody(req, res, poPlanDraftSchema);
+  if (!input) return;
+  try {
+    const purchaseOrders = await createPurchasePlanDrafts(tenantContext(req), input.locationId, input.groups);
+    return res.status(201).json({ purchaseOrders });
+  } catch (error) {
+    if (isDomainError(error)) return sendError(res, statusForErrorCode(error.code), error.code, error.message);
+    throw error;
   }
-  return res.status(201).json({ purchaseOrders: created });
 });
 
 router.get('/purchase-orders/:id/invoices', async (req, res) => {

@@ -469,11 +469,18 @@ export const purchaseOrderStatusSchema = z.object({
   status: z.enum(PO_STATUSES as unknown as [PoStatus, ...PoStatus[]], { error: 'Invalid purchase order status.' }),
 });
 
-/** POST /purchase-orders/plan/draft (per-group supplier/lines checks stay in the handler loop). */
+/** POST /purchase-orders/plan/draft */
 export const poPlanDraftSchema = z.object({
-  locationId: z.string({ error: 'A location and at least one supplier group are required.' }).min(1, 'A location and at least one supplier group are required.'),
+  locationId: z.string().trim().min(1, 'A destination is required.'),
   groups: z
-    .array(z.object({ supplierId: z.unknown().optional(), lines: z.unknown().optional() }).passthrough())
+    .array(z.object({
+      supplierId: z.string().trim().min(1, 'Choose a supplier for every group.'),
+      lines: z.array(z.object({
+        itemId: z.string().trim().min(1, 'Choose an item for every line.'),
+        quantity: z.coerce.number().positive('Quantity must be positive.'),
+        unitCost: z.coerce.number().nonnegative('Unit cost cannot be negative.').default(0),
+      })).min(1, 'Add at least one line per supplier.'),
+    }))
     .min(1, 'A location and at least one supplier group are required.'),
 });
 
