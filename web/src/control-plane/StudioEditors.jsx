@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
+import { ErrorState, LoadingState, OfflineState, PermissionDeniedState } from '@/components/ui/feedback-states';
 import { FormulaError, validateFormula } from '@/lib/formula.js';
 import { reportNumericFields, STUDIO_REPORT_CADENCES, STUDIO_REPORT_EXPRESSION_LIMIT, studioReportDefinition, studioReportSchedule } from '@/lib/studio-report-config.js';
 import { controlRequest } from './control-api';
@@ -15,11 +17,11 @@ import {
 } from './studio-catalog';
 import { Advanced, ChipPicker, Choice, NotLiveNote, StudioListEditor, useStudioMode } from './studio-mode';
 
-function Text({ label, value, onChange, placeholder, type = 'text', mono = false }) {
+function Text({ label, value, onChange, placeholder, type = 'text', step, mono = false }) {
   return (
     <label className="grid gap-1 text-xs">
       <span className="font-medium text-muted-foreground">{label}</span>
-      <Input aria-label={label} type={type} className={mono ? 'font-mono' : ''} value={value ?? ''} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} />
+      <Input aria-label={label} type={type} step={step} className={mono ? 'font-mono' : ''} value={value ?? ''} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} />
     </label>
   );
 }
@@ -108,48 +110,97 @@ function RuleTester({ controlToken }) {
   const [values, setValues] = useState({ daysToExpiry: '10', adjustmentValue: '', varianceQty: '', transferValue: '', branchCity: '' });
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
-  async function check() {
+  const [checking, setChecking] = useState(false);
+  const pending = useRef(null);
+
+  useEffect(() => () => {
+    pending.current?.abort();
+    pending.current = null;
+  }, []);
+
+  function changeValue(field, value) {
+    pending.current?.abort();
+    pending.current = null;
+    setValues((current) => ({ ...current, [field]: value }));
+    setResult(null);
     setError('');
+    setChecking(false);
+  }
+
+  async function check(event) {
+    event.preventDefault();
+    if (pending.current) return;
+    setError('');
+    setResult(null);
     const context = {};
     for (const field of RULE_FIELDS) {
       const raw = values[field.value];
       if (raw === '' || raw === undefined) continue;
       context[field.value] = field.type === 'number' ? Number(raw) : raw;
     }
+    const request = new AbortController();
+    pending.current = request;
+    setChecking(true);
     try {
-      const response = await post(controlToken, '/studio/v1/rules/evaluate', context);
-      setResult(response.outcomes ?? []);
+      const response = await controlRequest('/studio/v1/rules/evaluate', {
+        token: controlToken, method: 'POST', body: context, signal: request.signal,
+      });
+      if (pending.current === request) setResult(response.outcomes ?? []);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Check failed');
+      if (pending.current === request) setError(caught instanceof Error ? caught.message : 'Check failed');
+    } finally {
+      if (pending.current === request) {
+        pending.current = null;
+        setChecking(false);
+      }
     }
   }
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base">Try your rules</CardTitle>
-        <p className="text-xs text-muted-foreground">Fill in a made-up situation and see which published rules would fire. Leave a box empty if it does not apply.</p>
+        <CardTitle id="published-rule-simulation" role="heading" aria-level={2} className="text-base">Try published rules</CardTitle>
+        <p className="text-sm text-muted-foreground">Enter a scenario to see how the published rules respond. Leave fields blank when they do not apply.</p>
       </CardHeader>
       <CardContent className="grid gap-3">
-        <div className="grid gap-3 md:grid-cols-5">
-          {RULE_FIELDS.map((field) => (
-            <Text key={field.value} label={field.label} type={field.type === 'number' ? 'number' : 'text'} value={values[field.value]} onChange={(value) => setValues({ ...values, [field.value]: value })} />
-          ))}
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <Button type="button" variant="outline" onClick={check}>Check</Button>
-          {result && <span aria-live="polite" className="text-sm">{result.length ? `These would happen: ${result.map(describeRuleResult).join('; ')}` : 'No rule matches this situation.'}</span>}
-          {error && <span role="alert" className="text-sm text-destructive">{error}</span>}
-        </div>
+        <form onSubmit={check} aria-labelledby="published-rule-simulation" className="grid gap-3">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {RULE_FIELDS.map((field) => (
+              <Text key={field.value} label={field.label} type={field.type === 'number' ? 'number' : 'text'}
+                step={field.type === 'number' ? 'any' : undefined} value={values[field.value]}
+                onChange={(value) => changeValue(field.value, value)} />
+            ))}
+          </div>
+          <Button variant="outline" className="w-fit" disabled={checking}>Check</Button>
+          <div role="status" className="text-sm">
+            {checking && 'Checking published rules…'}
+            {result?.length > 0 && <ul className="list-disc space-y-1 pl-5">{result.map((outcome, index) => <li key={index}>{describeRuleResult(outcome)}</li>)}</ul>}
+            {result?.length === 0 && 'No published rule matches this situation.'}
+          </div>
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        </form>
       </CardContent>
     </Card>
   );
 }
 
-export function RulesEditor({ controlToken, draft, onSaved }) {
+export function RulesEditor({ controlToken, draft, draftResource, onSaved }) {
   const entries = draft?.rules ?? [];
+  const { error, loading, refresh } = draftResource ?? {};
+  const unavailable = error || (draftResource && !loading && !draft);
   return (
     <div className="grid gap-4">
-      <StudioListEditor
+      {!draft && error?.status === 403 && <PermissionDeniedState />}
+      {!draft && loading && <LoadingState label="Loading draft rules…" />}
+      {!draft && unavailable && error?.status !== 403 && (
+        globalThis.navigator?.onLine === false
+          ? <OfflineState onRetry={refresh} />
+          : <ErrorState title="Draft rules unavailable" description={error?.message} onRetry={refresh} retryLabel="Retry rules draft" />
+      )}
+      {draft && error && <Alert variant="destructive"><AlertDescription>
+        <p>Draft rules may be out of date. {error.message}</p>
+        <Button variant="outline" onClick={refresh}>Retry rules draft</Button>
+      </AlertDescription></Alert>}
+      {(draft || !draftResource) && <StudioListEditor
         title="Rules"
         description="All conditions must match. Published rules can create expiry tasks or enforce limits on transfer confirmations and manual stock adjustments."
         entries={entries}
@@ -158,6 +209,7 @@ export function RulesEditor({ controlToken, draft, onSaved }) {
         summarize={(rule) => `${rule.name}: ${describeRule(rule)}`}
         addLabel="Add rule"
         emptyText="No rules yet."
+        canSave={!unavailable && !loading}
         save={(rule) => post(controlToken, '/studio/v1/rules', rule)}
         remove={(key) => del(controlToken, `/studio/v1/rules/${encodeURIComponent(key)}`)}
         onSaved={onSaved}
@@ -185,7 +237,7 @@ export function RulesEditor({ controlToken, draft, onSaved }) {
             </Advanced>
           </>
         )}
-      />
+      />}
       <RuleTester controlToken={controlToken} />
     </div>
   );

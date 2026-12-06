@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import { controlRequest } from '../control-api';
 import { toast } from 'sonner';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -13,7 +15,8 @@ import { DraftStockPreview } from '../DraftStockPreview';
 import { StudioVersionHistory } from '../StudioVersionHistory';
 
 export function StudioSection(props) {
-  const { setError, company, draft, runtime, controlToken, refreshLocked } = props;
+  const { setError, company, draft, draftResource, runtime, controlToken, refreshLocked } = props;
+  const [tab, setTab] = useState('columns');
   async function submitRelease(path, body, confirmation, method = 'POST') {
     setError('');
     try {
@@ -28,7 +31,7 @@ export function StudioSection(props) {
     }
   }
   return (
-    <Tabs defaultValue="columns">
+    <Tabs value={tab} onValueChange={setTab}>
       <TabsList className="h-auto flex-wrap justify-start">
         <TabsTrigger value="columns">Stock columns</TabsTrigger>
         <TabsTrigger value="import-columns">Import columns</TabsTrigger>
@@ -40,6 +43,12 @@ export function StudioSection(props) {
         <TabsTrigger value="mobile-policy">Mobile app</TabsTrigger>
         <TabsTrigger value="preview">Publish</TabsTrigger>
       </TabsList>
+      {tab !== 'rules' && draftResource?.error && (
+        <Alert variant="destructive"><AlertDescription>
+          <p>Studio could not refresh the draft. {draftResource.error.message}</p>
+          <Button variant="outline" onClick={draftResource.refresh}>Retry Studio draft</Button>
+        </AlertDescription></Alert>
+      )}
       <TabsContent value="formulas" className="grid gap-4">
         <FormulaBuilder controlToken={controlToken} onSaved={refreshLocked} />
       </TabsContent>
@@ -76,7 +85,7 @@ export function StudioSection(props) {
         <FieldsEditor controlToken={controlToken} draft={draft} onSaved={refreshLocked} />
       </TabsContent>
       <TabsContent value="rules" className="grid gap-4">
-        <RulesEditor controlToken={controlToken} draft={draft} onSaved={refreshLocked} />
+        <RulesEditor controlToken={controlToken} draft={draft} draftResource={draftResource} onSaved={refreshLocked} />
       </TabsContent>
       <TabsContent value="reports" className="grid gap-4">
         <ReportsEditor controlToken={controlToken} draft={draft} onSaved={refreshLocked} />

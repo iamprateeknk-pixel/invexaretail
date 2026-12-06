@@ -43,7 +43,6 @@ export function useControlSession() {
   const [loading, setLoading] = useState(false);
   const [companies, setCompanies] = useState(session?.companies ?? []);
   const [section, setSection] = useState('overview');
-  const [draft, setDraft] = useState(null);
   const [users, setUsers] = useState([]);
   const [runtime, setRuntime] = useState(null);
   const [health, setHealth] = useState(null);
@@ -61,6 +60,7 @@ export function useControlSession() {
   const platformToken = session?.platformToken;
   const controlToken = session?.controlToken;
   const company = session?.company;
+  const draftResource = useCompanyResource(controlToken, '/studio/v1/draft');
   const billingResource = useCompanyResource(controlToken, '/control/v1/billing');
   const integrationsResource = useCompanyResource(controlToken, '/control/v1/integrations');
 
@@ -137,20 +137,19 @@ export function useControlSession() {
 
   async function refreshLocked() {
     if (!controlToken) return;
-    const [draftResult, usersResult, runtimeResult, auditResult] = await Promise.allSettled([
-      controlRequest('/studio/v1/draft', { token: controlToken }),
+    const [usersResult, runtimeResult, auditResult] = await Promise.allSettled([
       controlRequest('/control/v1/users', { token: controlToken }),
       controlRequest('/studio/v1/runtime', { token: controlToken }),
       controlRequest('/control/v1/audit', { token: controlToken }),
+      draftResource.refresh(),
       billingResource.refresh(),
       integrationsResource.refresh(),
       refreshHealth(),
     ]);
-    if (draftResult.status === 'fulfilled') setDraft(draftResult.value.draft);
     if (usersResult.status === 'fulfilled') setUsers(usersResult.value.users);
     if (runtimeResult.status === 'fulfilled') setRuntime(runtimeResult.value.runtime);
     if (auditResult.status === 'fulfilled') setAuditEvents(Array.isArray(auditResult.value.events) ? auditResult.value.events : []);
-    const firstFailure = [draftResult, usersResult, runtimeResult]
+    const firstFailure = [usersResult, runtimeResult]
       .find((result) => result.status === 'rejected');
     if (firstFailure) {
       throw firstFailure.reason;
@@ -243,8 +242,8 @@ export function useControlSession() {
     setCompanies,
     section,
     setSection,
-    draft,
-    setDraft,
+    draft: draftResource.data?.draft ?? null,
+    draftResource,
     users,
     setUsers,
     runtime,

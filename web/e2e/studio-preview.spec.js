@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 
 const company = { id: 'company-1', name: 'Example Retail', planId: 'pro', status: 'active' };
 const locations = [{ id: 'store-1', name: 'Main Store', type: 'store' }, { id: 'wh-1', name: 'Warehouse', type: 'warehouse' }];
@@ -8,6 +9,69 @@ const draftPage = { columns: [
   { key: 'physical', label: 'Physical stock', source: 'core', visible: true },
   { key: 'calc_book', label: 'Double book stock', source: 'formula', visible: true, formula: 'book * 2' },
 ], actions: [{ key: 'export', enabled: true }, { key: 'scan', enabled: true }] };
+
+test('published Rules simulation shows progress and clears stale results on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript((activeCompany) => {
+    sessionStorage.setItem('invexa_control_session', JSON.stringify({
+      company: activeCompany, user: { name: 'Operator' }, platformToken: 'platform', controlToken: 'locked',
+    }));
+  }, company);
+  let finishFirst;
+  const firstResponse = new Promise((resolve) => { finishFirst = resolve; });
+  const requests = [];
+  let draftAvailable = false;
+  await page.route(/\/(?:control|studio)\/v1\//, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/studio/v1/rules/evaluate') {
+      requests.push(route.request().postDataJSON());
+      if (requests.length === 1) {
+        await firstResponse;
+        return route.fulfill({ json: { outcomes: ['CREATE_TASK:EXPIRY_ACTION'] } });
+      }
+      if (requests.length === 2) return route.fulfill({ status: 503, json: { error: 'Simulation unavailable' } });
+      return route.fulfill({ json: { outcomes: [] } });
+    }
+    if (path === '/studio/v1/draft') {
+      return draftAvailable
+        ? route.fulfill({ json: { draft: { ...company, rules: [] } } })
+        : route.fulfill({ status: 503, json: { error: 'Draft could not be loaded' } });
+    }
+    if (path === '/control/v1/users') return route.fulfill({ json: { users: [] } });
+    if (path === '/control/v1/health') return route.fulfill({ json: { ok: true, killSwitches: {} } });
+    return route.fulfill({ json: {} });
+  });
+  try {
+    await page.goto('/#/control');
+    await page.getByRole('button', { name: 'Studio', exact: true }).click();
+    await page.getByRole('tab', { name: 'Rules' }).click();
+    await expect(page.getByRole('heading', { name: 'Draft rules unavailable' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Add rule' })).toHaveCount(0);
+    draftAvailable = true;
+    await page.getByRole('button', { name: 'Retry rules draft' }).click();
+    await expect(page.getByText('No rules yet.')).toBeVisible();
+    const simulation = page.getByRole('form', { name: 'Try published rules' });
+    const days = simulation.getByRole('spinbutton', { name: 'Days left to expiry' });
+    await days.press('Enter');
+    await expect(simulation.getByRole('status')).toHaveText('Checking published rules…');
+    await expect(simulation.getByRole('button', { name: 'Check' })).toBeDisabled();
+    finishFirst();
+    await expect(simulation.getByRole('status')).toContainText('Create an expiry task');
+    await days.fill('50');
+    await expect(simulation.getByText('Create an expiry task')).toHaveCount(0);
+    await days.press('Enter');
+    await expect(simulation.getByRole('alert')).toHaveText('Simulation unavailable');
+    await expect(days).toHaveValue('50');
+    await days.press('Enter');
+    await expect(simulation.getByRole('status')).toHaveText('No published rule matches this situation.');
+    expect(requests).toEqual([{ daysToExpiry: 10 }, { daysToExpiry: 50 }, { daysToExpiry: 50 }]);
+    const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+    expect(result.violations.filter((violation) => ['serious', 'critical'].includes(violation.impact))).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  } finally {
+    finishFirst();
+  }
+});
 
 test('Studio can edit calculated columns and report schedules at phone width', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
