@@ -6,6 +6,8 @@ Audit baseline is [`624b8d3` on main](https://github.com/iamprateeknk-pixel/inve
 
 The routes below are implemented. This inventory identifies current evidence and the remaining blueprint acceptance work. It does not represent approved designs or staff sign-off.
 
+The [screen manifest](../web/screen-manifest.md) links the live workspace routes to their implementation, API owners and available journey evidence. A web test checks that every workspace route is indexed and that the referenced repository files exist.
+
 | Surface | Implementation and evidence | Work remaining |
 |---|---|---|
 | Authentication and recovery | Workspace login supports password, OTP/TOTP and passkeys. Browser journeys cover sign-in transport failure, stale assets, expired sessions and same-user refresh. [Role browser suite](../../web/e2e/role-journeys.spec.js) · [Passkey API suite](../../api/src/routes/passkeys-auth.http.test.ts) | Run the combined failure matrix against the staged candidate, including real authenticator and device activation. Record screen-reader and 200% zoom acceptance. |
