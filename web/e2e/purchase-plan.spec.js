@@ -45,3 +45,28 @@ test('switching destination hides the previous purchase plan before a draft can 
   await draft.click();
   await expect.poll(() => destination).toBe('loc-2');
 });
+
+test('the purchase register remains readable when suppliers fail, then recovers on retry', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockApi(page);
+  let attempts = 0;
+  await page.route('**/api/v1/suppliers', (route) => {
+    attempts += 1;
+    if (attempts === 1) return route.fulfill({ status: 503, json: { message: 'Supplier service unavailable' } });
+    return route.fulfill({ json: { suppliers: [] } });
+  });
+  await page.route('**/api/v1/purchase-orders', (route) => route.fulfill({ json: { purchaseOrders: [{
+    id: 'po-1', number: 'PO-0001', supplierId: 'supplier', supplier: { name: 'Test supplier' },
+    locationId: 'loc-1', status: 'SENT', totalAmount: 42, lines: [],
+  }] } }));
+  await page.goto('/#/purchase-orders');
+  await submitSignIn(page);
+
+  await expect(page.getByRole('heading', { name: 'Could not load suppliers' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'PO-0001' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Build plan' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Try again' }).press('Enter');
+  await expect(page.getByRole('button', { name: 'Build plan' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'PO-0001' })).toBeVisible();
+  expect(attempts).toBe(2);
+});
