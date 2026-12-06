@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { countReviewNoteIsValid, countsBlind, isCountWorker, parsePhysicalCount } from '@/lib/count-review';
 import { CycleCountPlanner } from '../../counts/CycleCountPlanner';
 import { ItemSearchSelect } from '../../ItemSearchSelect';
@@ -46,6 +46,8 @@ export function CountsPage() {
   const [batchNote, setBatchNote] = useState('');
   const [batchResult, setBatchResult] = useState(null);
   const [approving, setApproving] = useState(false);
+  const approveTrigger = useRef(null);
+  const approvalSummary = useRef(null);
   // A store user may only submit a blind count against an item that was
   // actually assigned to them at this location - a free-text item field let
   // them type any item ID, so the field is locked to their assigned items.
@@ -165,7 +167,12 @@ export function CountsPage() {
         <div className="flex flex-wrap items-center gap-2">
           {someVisibleSelected && <span className="px-2 text-sm font-medium" aria-live="polite">{selectedRows.length} selected</span>}
           {selectedForApproval.length > 0 && <Button size="sm" disabled={submitLoading || approving}
-            onClick={() => { setBatchNote(''); setBatchResult(null); setApprovalTargets(selectedForApproval); }}>
+            onClick={(event) => {
+              approveTrigger.current = event.currentTarget;
+              setBatchNote('');
+              setBatchResult(null);
+              setApprovalTargets(selectedForApproval);
+            }}>
             <CheckCircle2 />Approve selected ({selectedForApproval.length})
           </Button>}
           {selectedForDeletion.length > 0 && <Button variant="destructive" size="sm" onClick={() => setDeleteDialogOpen(true)}><Trash2 />Delete selected</Button>}
@@ -173,7 +180,7 @@ export function CountsPage() {
       </div>
       {batchResult && (
         <div className="space-y-2 rounded-lg border p-3 text-sm">
-          <p role="status">{batchResult.approved.length} approved. {batchResult.failed.length} could not be approved.</p>
+          <p ref={approvalSummary} tabIndex={-1} role="status">{batchResult.approved.length} approved. {batchResult.failed.length} could not be approved.</p>
           {batchResult.failed.length > 0 && <ul className="list-disc space-y-1 pl-5">
             {batchResult.failed.map(({ id, task, message }) => <li key={id}>{task?.item ?? id} {task?.lot && `· Lot ${task.lot}`} — {message}</li>)}
           </ul>}
@@ -279,7 +286,10 @@ export function CountsPage() {
       </Dialog>
 
       <Dialog open={approvalTargets.length > 0} onOpenChange={(open) => { if (!open && !approving) setApprovalTargets([]); }}>
-        <DialogContent>
+        <DialogContent onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          (approvalSummary.current ?? approveTrigger.current)?.focus();
+        }}>
           <DialogHeader>
             <DialogTitle>Approve {approvalTargets.length} stock counts</DialogTitle>
             <DialogDescription>Review the variances before posting. The same review note will be recorded for each approval.</DialogDescription>
