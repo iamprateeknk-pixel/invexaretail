@@ -175,5 +175,4 @@ Android, iOS and Windows open the workspace through the web handoff.
   page-specific, and are the page-rebuild phase's job per the guide's own
   "keep existing business screens operational... do not redesign pages
   independently" instruction.
-- The picker correction handoff and staged operation with physical scanners
-  remain open.
+- Verify staged operation with physical scanners and replacement label printers.
