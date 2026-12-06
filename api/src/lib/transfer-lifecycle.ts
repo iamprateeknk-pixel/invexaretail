@@ -63,7 +63,7 @@ const PATCH_TRANSITIONS: Record<Role, Partial<Record<TransferStatus, TransferSta
   },
   AUDITOR: {},
   DIRECTOR: {},
-  PURCHASER: {},
+  PURCHASER: { REQUESTED: ['PENDING_PICK', 'REJECTED'] },
   WAREHOUSE_MANAGER: { CONFIRMED: ['DISPATCHED'] },
 };
 

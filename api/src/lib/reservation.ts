@@ -2,6 +2,7 @@ import { prisma, executeRaw, queryRaw } from './db.js';
 import { databaseEnabled } from './persistence.js';
 import { DomainError, newTraceId } from './errors.js';
 import { recordOutboxEventInTransaction, publishEvent } from './event-bus.js';
+import type { Prisma } from '@prisma/client';
 
 // Blueprint section 7.2 (inventory state model) + §9 (Store Replenishment &
 // Transfers): "Available = On Hand - Reserved". Today `StockLedger.reserved`
@@ -39,6 +40,11 @@ export class InsufficientStockError extends DomainError {
 
 export type ReserveLine = { itemId: string; lotId: string; locationId: string; quantity: number };
 
+function orderReserveLines(lines: ReserveLine[]) {
+  return [...lines].sort((a, b) =>
+    [a.itemId, a.lotId, a.locationId].join('\u0000').localeCompare([b.itemId, b.lotId, b.locationId].join('\u0000')));
+}
+
 export type ReserveOptions = {
   // Required since Phase 3 (R3): the reservation UPDATE/SELECT are
   // company-scoped, so a caller that cannot name its company cannot
@@ -65,9 +71,7 @@ export type ReserveOptions = {
 export async function reserveStockForTransfer(lines: ReserveLine[], options: ReserveOptions): Promise<void> {
   if (!databaseEnabled || !lines.length) return;
   const traceId = options.traceId ?? newTraceId();
-  const ordered = [...lines].sort((a, b) =>
-    `${a.itemId}\u0000${a.lotId}\u0000${a.locationId}`.localeCompare(`${b.itemId}\u0000${b.lotId}\u0000${b.locationId}`),
-  );
+  const ordered = orderReserveLines(lines);
 
   await prisma.$transaction(async (tx) => {
     for (const line of ordered) {
@@ -151,6 +155,17 @@ export async function releaseReservedStock(lines: ReserveLine[], options: { comp
     } catch (error) {
       console.error('releaseReservedStock failed (non-blocking):', error instanceof Error ? error.message : error);
     }
+  }
+}
+
+/** Caller holds the request lock and has verified that the lines were reserved. */
+export async function releaseReservedStockInTransaction(tx: Prisma.TransactionClient, companyId: string, lines: ReserveLine[]) {
+  for (const line of orderReserveLines(lines)) {
+    const affected = await executeRaw(tx,
+      `UPDATE "StockLedger" SET reserved = reserved - ?, version = version + 1
+       WHERE "itemId" = ? AND "lotId" = ? AND "locationId" = ? AND "companyId" = ? AND reserved >= ?`,
+      line.quantity, line.itemId, line.lotId, line.locationId, companyId, line.quantity);
+    if (affected !== 1) throw new DomainError('CONFLICT', 'The source reservation changed. Ask inventory control to reconcile it before rejecting this request.');
   }
 }
 

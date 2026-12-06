@@ -106,7 +106,7 @@ export function PurchaseOrdersPage() {
     role, newSupplier, setNewSupplier, createSupplier, submitLoading, purchaseOrderForm,
     setPurchaseOrderForm, suppliers, locations: workspaceLocations, items, createPurchaseOrder, purchaseOrders,
     openPurchaseReceipt, changePurchaseOrderStatus, purchasePlan, loadPurchasePlan, draftFromPlan,
-    purchaseRegister, retryPurchaseRegister, loadOlderPurchaseOrders,
+    purchaseRegister, retryPurchaseRegister, loadOlderPurchaseOrders, refreshBranchRequests,
   } = useWorkspace();
   const { session, authToken } = useWorkspace();
   const isAdmin = ['ADMIN', 'ADMIN_USER'].includes(role);
@@ -137,7 +137,8 @@ export function PurchaseOrdersPage() {
     <div className="space-y-6">
       {(isAdmin || isBuyer) && suppliersError && <RegisterProblem title="Could not load suppliers" error={suppliersError} onRetry={retryPurchaseRegister} />}
       {isBuyer && !locations.length && <EmptyState title="No purchasing branches assigned" description="Ask your administrator for access to the branches you buy for." />}
-      {purchaser && locations.length > 0 && <PurchaserQueues workspace={purchaser} suppliers={suppliersError ? null : suppliers} />}
+      {purchaser && locations.length > 0 && <PurchaserQueues key={authToken} workspace={purchaser} token={authToken}
+        suppliers={suppliersError ? null : suppliers} onDecided={refreshBranchRequests} />}
       {isAdmin && !suppliersError && (
         <div className="grid gap-6 xl:grid-cols-[0.8fr_1.2fr]">
           <Card>
