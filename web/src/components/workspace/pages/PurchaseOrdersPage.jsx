@@ -106,7 +106,7 @@ export function PurchaseOrdersPage() {
     role, newSupplier, setNewSupplier, createSupplier, submitLoading, purchaseOrderForm,
     setPurchaseOrderForm, suppliers, locations: workspaceLocations, items, createPurchaseOrder, purchaseOrders,
     openPurchaseReceipt, changePurchaseOrderStatus, purchasePlan, loadPurchasePlan, draftFromPlan,
-    purchaseRegister, retryPurchaseRegister,
+    purchaseRegister, retryPurchaseRegister, loadOlderPurchaseOrders,
   } = useWorkspace();
   const { session, authToken } = useWorkspace();
   const isAdmin = ['ADMIN', 'ADMIN_USER'].includes(role);
@@ -221,6 +221,17 @@ export function PurchaseOrdersPage() {
             </TableBody>
           </Table>
         </CardContent>
+        {(purchaseRegister.nextCursor || purchaseOrders.length > 0) && <CardContent className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p role="status" className="text-sm text-muted-foreground">{purchaseRegister.nextCursor
+              ? `Search and export cover the ${purchaseOrders.length} orders loaded so far.`
+              : `${purchaseOrders.length} orders loaded.`}</p>
+            {purchaseRegister.pageError && <p role="alert" className="mt-1 text-sm text-destructive">{purchaseRegister.pageError}</p>}
+          </div>
+          {purchaseRegister.nextCursor && <Button variant="outline" disabled={purchaseRegister.pagePending} onClick={loadOlderPurchaseOrders}>
+            {purchaseRegister.pagePending ? 'Loading older orders…' : 'Load older orders'}
+          </Button>}
+        </CardContent>}
       </Card>
       </>}
     </div>

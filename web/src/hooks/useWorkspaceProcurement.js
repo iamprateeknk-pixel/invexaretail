@@ -1,5 +1,5 @@
 import { apiRequest } from '../lib/api-client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { emptyReceiptLine, receiptBody } from '../lib/procurement';
 
 export function useWorkspaceProcurement({
@@ -14,6 +14,8 @@ export function useWorkspaceProcurement({
   const [purchaseOrders, setPurchaseOrders] = useState([]);
   const [registerResult, setRegisterResult] = useState(null);
   const [registerAttempt, setRegisterAttempt] = useState(0);
+  const pageRequest = useRef(null);
+  const purchaseRegister = registerResult?.token === authToken && registerResult.attempt === registerAttempt ? registerResult : null;
   const [receivingPurchaseOrder, setReceivingPurchaseOrder] = useState(null);
   const [purchaseOrderReceipts, setPurchaseOrderReceipts] = useState({});
   const [newSupplier, setNewSupplier] = useState({ name: '', email: '', phone: '', contactName: '', leadTimeDays: '', moq: '', paymentTerms: '', categories: '' });
@@ -40,10 +42,40 @@ export function useWorkspaceProcurement({
           ordersError: orderResponse.reason,
           purchaser: purchaserResponse.value,
           purchaserError: purchaserResponse.reason,
+          nextCursor: orderResponse.value?.nextCursor ?? null,
         });
       });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      pageRequest.current?.abort();
+      pageRequest.current = null;
+    };
   }, [activeSection, authToken, role, registerAttempt]);
+
+  async function loadOlderPurchaseOrders() {
+    const cursor = purchaseRegister?.nextCursor;
+    if (!cursor || pageRequest.current) return;
+    const controller = new AbortController();
+    pageRequest.current = controller;
+    setRegisterResult((result) => ({ ...result, pagePending: true, pageError: '' }));
+    try {
+      const page = await apiRequest(`/api/v1/purchase-orders?cursor=${encodeURIComponent(cursor)}`, {
+        headers: { Authorization: `Bearer ${authToken}` }, signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      setPurchaseOrders((current) => {
+        const knownIds = new Set(current.map(({ id }) => id));
+        return [...current, ...(page.purchaseOrders ?? []).filter(({ id }) => !knownIds.has(id))];
+      });
+      setRegisterResult((result) => ({ ...result, nextCursor: page.nextCursor ?? null, pagePending: false }));
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setRegisterResult((result) => ({ ...result, pagePending: false, pageError: error.message }));
+      }
+    } finally {
+      if (pageRequest.current === controller) pageRequest.current = null;
+    }
+  }
 
   async function createSupplier() {
     if (!newSupplier.name.trim()) return;
@@ -148,7 +180,8 @@ export function useWorkspaceProcurement({
   return {
     suppliers,
     purchaseOrders,
-    purchaseRegister: registerResult?.token === authToken && registerResult.attempt === registerAttempt ? registerResult : null,
+    purchaseRegister,
+    loadOlderPurchaseOrders,
     retryPurchaseRegister: () => setRegisterAttempt((attempt) => attempt + 1),
     receivingPurchaseOrder,
     setReceivingPurchaseOrder,
