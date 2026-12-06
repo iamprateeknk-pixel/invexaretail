@@ -162,10 +162,8 @@ export function useWorkspaceApp() {
   const procurement = useWorkspaceProcurement({
     authToken,
     activeSection: core.activeSection,
-    setLoading,
     setSubmitLoading: core.setSubmitLoading,
     setModalOpen: core.setModalOpen,
-    setModuleWarning: core.setModuleWarning,
     showToast,
   });
   const { setPurchaseOrderForm } = procurement;

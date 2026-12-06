@@ -5,14 +5,14 @@ import { emptyReceiptLine, receiptBody } from '../lib/procurement';
 export function useWorkspaceProcurement({
   authToken,
   activeSection,
-  setLoading,
   setSubmitLoading,
   setModalOpen,
-  setModuleWarning,
   showToast,
 }) {
   const [suppliers, setSuppliers] = useState([]);
   const [purchaseOrders, setPurchaseOrders] = useState([]);
+  const [registerResult, setRegisterResult] = useState(null);
+  const [registerAttempt, setRegisterAttempt] = useState(0);
   const [receivingPurchaseOrder, setReceivingPurchaseOrder] = useState(null);
   const [purchaseOrderReceipts, setPurchaseOrderReceipts] = useState({});
   const [newSupplier, setNewSupplier] = useState({ name: '', email: '', phone: '', contactName: '', leadTimeDays: '', moq: '', paymentTerms: '', categories: '' });
@@ -23,16 +23,22 @@ export function useWorkspaceProcurement({
 
   useEffect(() => {
     if (!authToken || activeSection !== 'purchase-orders') return;
+    const controller = new AbortController();
     const headers = { Authorization: `Bearer ${authToken}` };
-    setLoading(true);
-    Promise.all([apiRequest('/api/v1/suppliers', { headers }), apiRequest('/api/v1/purchase-orders', { headers })])
+    const options = { headers, signal: controller.signal };
+    Promise.allSettled([apiRequest('/api/v1/suppliers', options), apiRequest('/api/v1/purchase-orders', options)])
       .then(([supplierResponse, orderResponse]) => {
-        setSuppliers(supplierResponse.suppliers ?? []);
-        setPurchaseOrders(orderResponse.purchaseOrders ?? []);
-      })
-      .catch((error) => setModuleWarning(error instanceof Error ? error.message : 'Unable to load module.'))
-      .finally(() => setLoading(false));
-  }, [activeSection, authToken, setLoading, setModuleWarning]);
+        if (controller.signal.aborted) return;
+        setSuppliers(supplierResponse.value?.suppliers ?? []);
+        setPurchaseOrders(orderResponse.value?.purchaseOrders ?? []);
+        setRegisterResult({
+          token: authToken, attempt: registerAttempt,
+          suppliersError: supplierResponse.reason,
+          ordersError: orderResponse.reason,
+        });
+      });
+    return () => controller.abort();
+  }, [activeSection, authToken, registerAttempt]);
 
   async function createSupplier() {
     if (!newSupplier.name.trim()) return;
@@ -137,6 +143,8 @@ export function useWorkspaceProcurement({
   return {
     suppliers,
     purchaseOrders,
+    purchaseRegister: registerResult?.token === authToken && registerResult.attempt === registerAttempt ? registerResult : null,
+    retryPurchaseRegister: () => setRegisterAttempt((attempt) => attempt + 1),
     receivingPurchaseOrder,
     setReceivingPurchaseOrder,
     purchaseOrderReceipts,
