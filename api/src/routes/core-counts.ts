@@ -9,13 +9,12 @@ import { type Request, type Response, Router } from 'express';
 import { DEFAULT_COMPANY_ID, ownerOfLocation } from '../lib/saas/tenant-scope.js';
 import { canAccessLocation, hidesZeroStockForRole, validateBlindCountSubmission, type BlindCountInput, type Role } from '../lib/inventory.js';
 import { assertCountLocationAccess, canManageCountWork, countsOnlyWhenAssigned, isCountWorkerRole, parseCountPriority, parseCountReviewReason, parseCountReviewStatus, parseOptionalDueDate } from '../lib/count-lifecycle.js';
-import { buildCycleCountPlan, cycleCountInstructions, selectEligibleCycleCountItems } from '../lib/abc-cycle-count.js';
-import { cadenceForCompany } from '../lib/cycle-count-cadence-context.js';
-import { signedSalesQty } from '../lib/sales-demand.js';
+import { cycleCountInstructions, selectEligibleCycleCountItems } from '../lib/abc-cycle-count.js';
+import { cycleCountPlanForLocation } from '../lib/cycle-count-plan.js';
 import { submitStockCount } from '../lib/store.js';
-import { createCountAssignment, deleteCountAssignment, createCountRecord, createRecountAssignment, findAssignmentForCount, findActiveAssignment, findPendingCountForLot, findUserById, listCountAssignments, listCounts, findCountForCompany, counts as countsStore, listItems, listDailyMovements, listLocations, listTransfers, markAssignmentSubmitted, updateCountReview, updateCountAssignment } from '../lib/repository.js';
+import { createCountAssignment, deleteCountAssignment, createCountRecord, createRecountAssignment, findAssignmentForCount, findActiveAssignment, findPendingCountForLot, findUserById, listCountAssignments, listCounts, findCountForCompany, counts as countsStore, listItems, markAssignmentSubmitted, updateCountReview, updateCountAssignment } from '../lib/repository.js';
 import type { CountRecord } from '../lib/repository.js';
-import { findStockEntry, listRecentMovementItemIds, listRecentMovements, listStockForLocation } from '../lib/repositories/stock-repository.js';
+import { findStockEntry, listStockForLocation } from '../lib/repositories/stock-repository.js';
 import type { TenantContext } from '../lib/tenant-context.js';
 import { emitWebhookEvent, maybeEmitStockLow } from '../lib/webhook-dispatcher.js';
 import { getCountRecommendation } from '../lib/count-tolerance.js';
@@ -44,6 +43,8 @@ import { databaseEnabled, persistAssignmentSubmitted, persistAudit, persistCount
 import { loadMobileWork } from '../lib/mobile-work.js';
 import { listCountsForCompany } from '../lib/repositories/count-repository.js';
 import { listMyOpenAssignments, listOpenAssignmentsForCompany } from '../lib/repositories/count-assignment-repository.js';
+import { companyHasLocation } from '../lib/repositories/location-repository.js';
+import { listUsersForCompany } from '../lib/repositories/user-repository.js';
 import { accessContext, tenantContext, firstParam, inactiveItemMessage } from './core-shared.js';
 
 const router = Router();
@@ -728,67 +729,20 @@ router.get('/count-assignments', async (req: Request, res: Response) => {
   return res.json({ assignments });
 });
 
-const CYCLE_COUNT_DEMAND_WINDOW_DAYS = 90;
-
-/** Net units sold at a location in the last `windowDays` (audit C-4: usage-value ABC ranking), from the journal via the stock repository (Phase 5 step 7 — the snapshot's stockMovements array it used before is never hydrated, so this silently emptied on every restart) plus the legacy daily sales import. */
-async function unitsSoldByItemForLocation(ctx: TenantContext, locationId: string, windowDays: number, now: Date): Promise<Map<string, number>> {
-  const since = now.getTime() - windowDays * 86_400_000;
-  const totals = new Map<string, number>();
-  const add = (itemId: string, delta: number) => totals.set(itemId, (totals.get(itemId) ?? 0) + delta);
-  for (const m of await listRecentMovements(ctx, { locationId, movementTypes: ['SALES_DEDUCTION', 'SALES_RETURN'], since: new Date(since) })) {
-    add(m.itemId, signedSalesQty(m.movementType, m.qtyDelta));
-  }
-  for (const m of listDailyMovements()) {
-    if (m.locationId !== locationId || m.sourceType !== 'SALES' || !['SALE_OUT', 'SALES_RETURN'].includes(m.movementType)) continue;
-    if (new Date(m.transactionAt).getTime() < since) continue;
-    add(m.itemId, signedSalesQty(m.movementType, m.qtyDelta));
-  }
-  return totals;
-}
-
-async function cycleCountPlanForLocation(ctx: TenantContext, locationId: string, companyId: string, now = new Date()) {
-  // Usage-value ranking (audit C-4) needs at least one sale in the window to mean anything - with
-  // none at all (a brand-new location, or nothing has moved in 90 days) there is no usage signal,
-  // so buildCycleCountPlan falls back to stock-value ranking rather than every item defaulting to
-  // class C for lack of data (same "unknown is not zero" rule as gmroi/turns elsewhere).
-  const unitsSoldByItem = await unitsSoldByItemForLocation(ctx, locationId, CYCLE_COUNT_DEMAND_WINDOW_DAYS, now);
-  return buildCycleCountPlan({
-    locationId,
-    items: listItems(),
-    stock: await listStockForLocation(ctx, locationId),
-    assignments: listCountAssignments(),
-    counts: listCounts(),
-    // Audit C-4: cadence is a per-company setting now, not the fixed ABC_CADENCE constant; ABC
-    // ranks by usage value (units sold x cost), not stock value on hand.
-    cadenceDays: cadenceForCompany(companyId),
-    ...(unitsSoldByItem.size > 0 ? { unitsSoldByItem, demandWindowDays: CYCLE_COUNT_DEMAND_WINDOW_DAYS } : {}),
-    // Items sold at this location in the last 30 days: journal movements (stock repository,
-    // Phase 5 step 7) and the legacy daily sales import.
-    recentlySoldItemIds: new Set([
-      ...(await listRecentMovementItemIds(ctx, { locationId, movementType: 'SALES_DEDUCTION', since: new Date(now.getTime() - 30 * 86_400_000) })),
-      ...listDailyMovements().filter((m) => m.locationId === locationId && m.sourceType === 'SALES' && m.qtyDelta < 0 && now.getTime() - new Date(m.transactionAt).getTime() <= 30 * 86_400_000).map((m) => m.itemId),
-    ]),
-    // Items received into this location with damaged, short or excess quantities in the last 14 days.
-    recentDiscrepancyItemIds: new Set(listTransfers()
-      .filter((transfer) => transfer.destinationLocationId === locationId && now.getTime() - new Date(transfer.createdAt).getTime() <= 14 * 86_400_000)
-      .flatMap((transfer) => transfer.lines.filter((line) => (line.damagedQty ?? 0) > 0 || (line.shortageQty ?? 0) > 0 || (line.excessQty ?? 0) > 0).map((line) => line.itemId))),
-    now,
-  });
-}
-
 router.get('/cycle-counts/:locationId', async (req: Request, res: Response) => {
   if (!canManageCountWork(req.user!.role)) {
     return sendError(res, 403, 'FORBIDDEN', 'Only admins and branch managers can view the cycle-count planner.');
   }
   const locationId = firstParam(req.params.locationId);
-  const location = listLocations().find((candidate) => candidate.id === locationId);
-  if (!location) return sendError(res, 404, 'NOT_FOUND', 'Location was not found.');
+  const ctx = tenantContext(req);
+  if (!await companyHasLocation(ctx, locationId)) return sendError(res, 404, 'NOT_FOUND', 'Location was not found.');
   try {
-    assertCountLocationAccess(accessContext(req.user!), locationId);
+    // Ownership was checked against the selected data source above.
+    assertCountLocationAccess({ ...accessContext(req.user!), companyId: undefined }, locationId);
   } catch {
     return sendError(res, 403, 'FORBIDDEN', 'This user cannot manage counts at the selected location.');
   }
-  return res.json({ plan: await cycleCountPlanForLocation(tenantContext(req), locationId, req.companyId ?? DEFAULT_COMPANY_ID) });
+  return res.json({ plan: await cycleCountPlanForLocation(ctx, locationId) });
 });
 
 router.post('/cycle-counts/:locationId/assign', async (req: Request, res: Response) => {
@@ -796,10 +750,10 @@ router.post('/cycle-counts/:locationId/assign', async (req: Request, res: Respon
     return sendError(res, 403, 'FORBIDDEN', 'Only admins and branch managers can assign cycle counts.');
   }
   const locationId = firstParam(req.params.locationId);
-  const location = listLocations().find((candidate) => candidate.id === locationId);
-  if (!location) return sendError(res, 404, 'NOT_FOUND', 'Location was not found.');
+  const ctx = tenantContext(req);
+  if (!await companyHasLocation(ctx, locationId)) return sendError(res, 404, 'NOT_FOUND', 'Location was not found.');
   try {
-    assertCountLocationAccess(accessContext(req.user!), locationId);
+    assertCountLocationAccess({ ...accessContext(req.user!), companyId: undefined }, locationId);
   } catch {
     return sendError(res, 403, 'FORBIDDEN', 'This user cannot assign counts at the selected location.');
   }
@@ -816,7 +770,7 @@ router.post('/cycle-counts/:locationId/assign', async (req: Request, res: Respon
   // means ['A'], unknown entries dropped, none left rejected).
   const parsedClasses = classes as Array<'A' | 'B' | 'C'>;
 
-  const storeUser = findUserById(storeUserId);
+  const storeUser = (await listUsersForCompany(ctx)).find((user) => user.id === storeUserId);
   if (!storeUser || !isCountWorkerRole(storeUser.role)) {
     return sendError(res, 400, 'VALIDATION_FAILED', 'storeUserId must belong to an existing count worker.');
   }
@@ -828,7 +782,7 @@ router.post('/cycle-counts/:locationId/assign', async (req: Request, res: Respon
     ? [...new Set(itemIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0))]
     : [];
 
-  const plan = await cycleCountPlanForLocation(tenantContext(req), locationId, req.companyId ?? DEFAULT_COMPANY_ID);
+  const plan = await cycleCountPlanForLocation(ctx, locationId);
   if (requestedItemIds.length) {
     const known = new Set(plan.items.map((item) => item.itemId));
     const unknownItemId = requestedItemIds.find((id) => !known.has(id));
@@ -875,7 +829,7 @@ router.post('/cycle-counts/:locationId/assign', async (req: Request, res: Respon
   return res.status(201).json({
     success: true,
     assignments: createdAssignments,
-    plan: await cycleCountPlanForLocation(tenantContext(req), locationId, req.companyId ?? DEFAULT_COMPANY_ID),
+    plan: await cycleCountPlanForLocation(ctx, locationId),
   });
 });
 

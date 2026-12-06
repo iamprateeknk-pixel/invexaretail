@@ -9,6 +9,16 @@ import type { TenantContext } from '../tenant-context.js';
 
 export class LocationOrderError extends Error {}
 
+export async function companyHasLocation(ctx: TenantContext, locationId: string): Promise<boolean> {
+  if (!databaseEnabled) {
+    return companyOwnsLocation(ctx.companyId, locationId) && memoryLocations.some((location) => location.id === locationId);
+  }
+  return Boolean(await prisma.location.findFirst({
+    where: { id: locationId, companyId: ctx.companyId },
+    select: { id: true },
+  }));
+}
+
 /**
  * Every location the company owns, in the admin-chosen order (sortOrder), then oldest first with id as the
  * tie-break - so "the first location" (the default active one) never depends on the order rows sit in memory.

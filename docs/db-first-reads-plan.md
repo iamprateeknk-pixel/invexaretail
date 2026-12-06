@@ -1,6 +1,6 @@
 # Database-first reads: where it stands and how to do it safely
 
-Tracker row A: "Database-first reads, drop in-memory snapshot" - **in progress: slices 1-9 done (documents below), stock done as slices 10-11 (Phase 5); the remaining snapshot reads are document lists (transfers, counts) and the catalogue-adjacent joins, sequenced as follow-on work.**
+Tracker row A: "Database-first reads, drop in-memory snapshot" - **in progress.** Stock quantities, operational count and transfer lists, and the cycle-count planner already read PostgreSQL. Several command paths and synchronous engines still use the snapshot. See the progress entries below for the remaining inputs before retiring reconciliation and hydration.
 This note records why, measures the work, and fixes the order so the next person can start without redoing the survey.
 
 ## What the snapshot is
@@ -233,3 +233,14 @@ Run each file on its own, as CI does: running them together against one database
   already the caller's; foreign catalogue rows could previously surface as group labels).
   Transfer parity keeps one historical limitation on purpose: hydration's mapping drops
   `TransferLine.excessQty`, so the database-first read does too (see `transfer-record-mapper.ts`).
+
+- **Cycle-count planner database reads.** `GET /cycle-counts/:locationId` and its assignment route
+  use the same planner with current PostgreSQL inputs: stocked items and lots at the selected location,
+  the latest count timestamp per item, open assignments, company cadence, sales from both journals,
+  and destination receipt discrepancies. The planner reads excess quantity directly from transfer
+  lines, so it does not inherit the transfer list mapper's historical omission. The assignment route
+  resolves the worker within the company and returns a plan recalculated after the assignments persist.
+  The [PostgreSQL route test](../api/src/routes/cycle-count-planner.postgres.test.ts) covers fresh rows
+  without hydration, cadence, discrepancy and zero-balance triggers, assignment and sequential retry,
+  and matching 404 responses for foreign and missing locations. Count and transfer command paths,
+  the campaign engine, and the other synchronous engines above remain separate migration work.

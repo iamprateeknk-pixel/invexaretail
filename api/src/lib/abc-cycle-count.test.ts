@@ -59,14 +59,9 @@ test('cycle-count plan applies cadence and skips items already ASSIGNED', () => 
     stock: seedStockLedger,
     assignments: [
       {
-        id: 'assign-rice',
         locationId: 'loc-1',
         itemId: 'item-1001',
-        assignedToId: 'user-store-1',
-        assignedById: 'user-admin-1',
-        countDate: now.toISOString(),
         status: 'ASSIGNED',
-        createdAt: now.toISOString(),
       },
     ],
     now,
