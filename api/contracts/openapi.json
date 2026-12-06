@@ -6505,6 +6505,124 @@
             }
           }
         }
+      },
+      "PurchaseDelivery": {
+        "type": "object",
+        "required": [
+          "id",
+          "number",
+          "location",
+          "supplier",
+          "status",
+          "expectedDate"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "number": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "supplier": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "APPROVED",
+              "SENT",
+              "PARTIALLY_RECEIVED"
+            ]
+          },
+          "expectedDate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          }
+        }
+      },
+      "PurchaseDeliveryCalendar": {
+        "type": "object",
+        "required": [
+          "today",
+          "through",
+          "limitPerGroup",
+          "overdue",
+          "scheduled",
+          "unscheduled"
+        ],
+        "properties": {
+          "today": {
+            "type": "string",
+            "format": "date"
+          },
+          "through": {
+            "type": "string",
+            "format": "date"
+          },
+          "limitPerGroup": {
+            "type": "integer"
+          },
+          "overdue": {
+            "type": "object",
+            "required": [
+              "more",
+              "orders"
+            ],
+            "properties": {
+              "more": {
+                "type": "boolean"
+              },
+              "orders": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PurchaseDelivery"
+                }
+              }
+            }
+          },
+          "scheduled": {
+            "type": "object",
+            "required": [
+              "more",
+              "orders"
+            ],
+            "properties": {
+              "more": {
+                "type": "boolean"
+              },
+              "orders": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PurchaseDelivery"
+                }
+              }
+            }
+          },
+          "unscheduled": {
+            "type": "object",
+            "required": [
+              "more",
+              "orders"
+            ],
+            "properties": {
+              "more": {
+                "type": "boolean"
+              },
+              "orders": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PurchaseDelivery"
+                }
+              }
+            }
+          }
+        }
       }
     }
   },
@@ -17083,6 +17201,51 @@
             "bearerAuth": []
           }
         ]
+      }
+    },
+    "/purchase-orders/deliveries": {
+      "get": {
+        "operationId": "getPurchaseDeliveries",
+        "summary": "Read open supplier deliveries with an optional destination filter.",
+        "tags": [
+          "purchase-orders"
+        ],
+        "parameters": [
+          {
+            "name": "locationId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The next 30 calendar days, prior overdue orders and orders without a date. Each group is independently limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurchaseDeliveryCalendar"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid destination."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Purchasing administration access is required."
+          },
+          "404": {
+            "description": "Destination not found."
+          },
+          "501": {
+            "description": "A connected database is required."
+          }
+        }
       }
     },
     "/purchase-orders/plan": {

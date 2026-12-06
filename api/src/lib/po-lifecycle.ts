@@ -7,6 +7,7 @@
 export type PoStatus = 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'SENT' | 'PARTIALLY_RECEIVED' | 'RECEIVED' | 'CLOSED' | 'CANCELLED';
 
 export const PO_STATUSES: readonly PoStatus[] = ['DRAFT', 'SUBMITTED', 'APPROVED', 'SENT', 'PARTIALLY_RECEIVED', 'RECEIVED', 'CLOSED', 'CANCELLED'];
+export const RECEIVABLE_PO_STATUSES = ['APPROVED', 'SENT', 'PARTIALLY_RECEIVED'] as const;
 
 const MOVES: Record<PoStatus, PoStatus[]> = {
   DRAFT: ['SUBMITTED', 'CANCELLED'],
@@ -30,7 +31,7 @@ export function allowedPoMoves(from: PoStatus): PoStatus[] {
 
 /** Goods can arrive once the order is approved - and only until it is closed or cancelled. */
 export function isReceivablePo(status: string): boolean {
-  return ['APPROVED', 'SENT', 'PARTIALLY_RECEIVED'].includes(status);
+  return RECEIVABLE_PO_STATUSES.some((candidate) => candidate === status);
 }
 
 export type PoMoveCheck = { ok: true } | { ok: false; message: string };

@@ -14,6 +14,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ItemSearchSelect } from '../../ItemSearchSelect';
+import { PurchaseDeliveries } from './PurchaseDeliveries';
 
 function PurchasePlan({ locations, suppliers, plan, loadPurchasePlan, draftFromPlan, submitLoading }) {
   const [locationId, setLocationId] = useState('');
@@ -97,7 +98,7 @@ export function PurchaseOrdersPage() {
     setPurchaseOrderForm, suppliers, locations, items, createPurchaseOrder, purchaseOrders,
     openPurchaseReceipt, changePurchaseOrderStatus, purchasePlan, loadPurchasePlan, draftFromPlan,
   } = useWorkspace();
-  const { session } = useWorkspace();
+  const { session, authToken } = useWorkspace();
   const view = useTableView(purchaseOrders, (order) => [order.number, order.supplier?.name, order.supplierId, order.status, order.locationId, locations.find((location) => location.id === order.locationId)?.name]);
   const isAdmin = ['ADMIN', 'ADMIN_USER'].includes(role);
   const field = (key) => ({ value: newSupplier[key], onChange: (event) => setNewSupplier({ ...newSupplier, [key]: event.target.value }) });
@@ -155,6 +156,7 @@ export function PurchaseOrdersPage() {
 
       {isAdmin && <PurchasePlan locations={locations} suppliers={suppliers} plan={purchasePlan} loadPurchasePlan={loadPurchasePlan} draftFromPlan={draftFromPlan} submitLoading={submitLoading} />}
 
+      {isAdmin && <PurchaseDeliveries authToken={authToken} locations={locations} />}
       <TableToolbar tableId="purchase-orders" userId={session?.user?.id} state={view.state} onChange={view.setState} defaults={DEFAULT_TABLE_STATE} searchLabel="Search purchase orders" columns={COLUMNS} exportCsv={{ filename: 'purchase-orders', columns: EXPORT_COLUMNS, rows: view.visible }} />
 
       <Card>

@@ -25,6 +25,7 @@ import { checkPoMove, isPoStatus, isReceivablePo, type PoStatus } from '../lib/p
 import { planPoReceipt, statusAfterReceipt, type ItemRules, type ReceiptLineInput } from '../lib/po-receipt.js';
 import { groupBySupplier, OPEN_PO_STATUSES, planPurchases, type PlanInput } from '../lib/po-planning.js';
 import { createPurchasePlanDrafts } from '../lib/purchase-plan-draft.js';
+import { readPurchaseDeliveries } from '../lib/repositories/purchase-delivery-repository.js';
 import { assertReceiptQcComplete } from '../lib/qc-receive.js';
 import { quarantineFailedLines, verdictForLine, type InspectionLike } from '../lib/qc-gate.js';
 import { evaluateInspection, type QcCheckResult } from '../lib/qc-inspection.js';
@@ -511,6 +512,18 @@ router.get('/purchase-orders', async (req, res) => {
   }));
   const purchaseOrders = rows.slice(0, limit);
   return res.json({ purchaseOrders, nextCursor: rows.length > limit ? purchaseOrders[purchaseOrders.length - 1].id : null });
+});
+
+router.get('/purchase-orders/deliveries', async (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  const { locationId } = req.query;
+  if (locationId !== undefined && (typeof locationId !== 'string' || !locationId || locationId.length > 191)) {
+    return sendError(res, 400, 'VALIDATION_FAILED', 'Choose a valid destination.');
+  }
+  const delivery = await readPurchaseDeliveries(tenantContext(req), typeof locationId === 'string' ? locationId : undefined);
+  if (!delivery) return sendError(res, 404, 'NOT_FOUND', 'Location not found.');
+  res.set('Cache-Control', 'no-store');
+  return res.json(delivery);
 });
 
 router.post('/purchase-orders', async (req, res) => {

@@ -54,17 +54,17 @@ async function withServer(run: (call: Api) => Promise<void>): Promise<void> {
   }
 }
 
-async function makeFixture() {
+async function makeFixture(role: 'ADMIN' | 'AUDITOR' = 'ADMIN') {
   const companyId = `catalog-po-test-${randomUUID()}`;
   await prisma.companyProfile.create({ data: { id: companyId, name: companyId } });
   const userId = `catalog-po-user-${randomUUID()}`;
   // PurchaseOrder.createdById is a real FK to User.
   await prisma.user.create({
-    data: { id: userId, name: 'Catalog PO Test Admin', email: `${userId}@test.invexa.local`, passwordHash: 'x', role: 'ADMIN', assignedLocations: '[]', companyId },
+    data: { id: userId, name: 'Catalog PO Test User', email: `${userId}@test.invexa.local`, passwordHash: 'x', role, assignedLocations: '[]', companyId },
   });
   createEnhancedUser({
-    id: userId, companyId, email: `${userId}@test.invexa.local`, name: 'Catalog PO Test Admin',
-    role: 'ADMIN', branchIds: [], locationIds: [], passwordHash: 'x', status: 'active',
+    id: userId, companyId, email: `${userId}@test.invexa.local`, name: 'Catalog PO Test User',
+    role, branchIds: [], locationIds: [], passwordHash: 'x', status: 'active',
   });
   const locationId = `catalog-po-loc-${randomUUID()}`;
   await prisma.location.create({ data: { id: locationId, code: locationId, name: 'Test Loc', type: 'warehouse', companyId } });
@@ -78,6 +78,40 @@ async function makePo(companyId: string, locationId: string, supplierId: string,
     data: { number: `PO-${randomUUID().slice(0, 8)}`, supplierId, locationId, createdById, companyId, status: 'DRAFT' },
   });
 }
+
+integration('delivery calendar scopes and bounds its open order groups', async () => {
+  const a = await makeFixture();
+  const b = await makeFixture();
+  const auditor = await makeFixture('AUDITOR');
+  const day = (offset: number) => new Date(Date.now() + offset * 86_400_000);
+  const base = { companyId: a.companyId, locationId: a.locationId, supplierId: a.supplierId, createdById: a.userId };
+  const orders = [
+    { ...base, number: 'CAL-OVERDUE', status: 'PARTIALLY_RECEIVED', expectedAt: day(-2) },
+    { ...base, number: 'CAL-UNSCHEDULED', status: 'APPROVED', expectedAt: null },
+    { ...base, number: 'CAL-LATE-WINDOW', status: 'SENT', expectedAt: day(35) },
+    { ...base, number: 'CAL-RECEIVED', status: 'RECEIVED', expectedAt: day(1) },
+    { ...base, number: 'CAL-DRAFT', status: 'DRAFT', expectedAt: day(1) },
+    { ...base, number: 'CAL-FOREIGN-SUPPLIER', supplierId: b.supplierId, status: 'SENT', expectedAt: day(1) },
+    ...Array.from({ length: 26 }, (_, index) => ({ ...base, number: `CAL-NEXT-${index}`, status: 'SENT', expectedAt: day(index + 1) })),
+  ];
+  await prisma.purchaseOrder.createMany({ data: orders });
+  await prisma.purchaseOrder.create({ data: {
+    ...base, companyId: b.companyId, locationId: b.locationId, supplierId: b.supplierId,
+    createdById: b.userId, number: 'CAL-FOREIGN', status: 'SENT', expectedAt: day(1),
+  } });
+  await withServer(async (call) => {
+    const path = '/purchase-orders/deliveries';
+    const result = await call('GET', path, a.token);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.deepEqual(result.body.overdue.orders.map(({ number }: { number: string }) => number), ['CAL-OVERDUE']);
+    assert.deepEqual(result.body.unscheduled.orders.map(({ number }: { number: string }) => number), ['CAL-UNSCHEDULED']);
+    assert.deepEqual(result.body.scheduled.orders.map(({ number }: { number: string }) => number), Array.from({ length: 25 }, (_, index) => `CAL-NEXT-${index}`));
+    assert.equal(result.body.scheduled.more, true);
+    assert.equal((await call('GET', `${path}?locationId=${a.locationId}`, a.token)).status, 200);
+    assert.equal((await call('GET', `${path}?locationId=${b.locationId}`, a.token)).status, 404);
+    assert.equal((await call('GET', path, auditor.token)).status, 403);
+  });
+});
 
 integration('plan drafts validate every group and commit the orders with their audit entries', async () => {
   const a = await makeFixture();
