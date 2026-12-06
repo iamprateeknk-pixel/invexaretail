@@ -112,6 +112,7 @@ export function useWorkspaceProcurement({
   async function loadPurchasePlan(locationId) {
     try {
       setSubmitLoading(true);
+      setPurchasePlan(null);
       setPurchasePlan(await apiRequest(`/api/v1/purchase-orders/plan?locationId=${encodeURIComponent(locationId)}`, { headers: { Authorization: `Bearer ${authToken}` } }));
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Unable to build the purchase plan.', 'error');

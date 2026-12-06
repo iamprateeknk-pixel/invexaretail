@@ -17,7 +17,8 @@ import { ItemSearchSelect } from '../../ItemSearchSelect';
 
 function PurchasePlan({ locations, suppliers, plan, loadPurchasePlan, draftFromPlan, submitLoading }) {
   const [locationId, setLocationId] = useState('');
-  const [chosen, setChosen] = useState({});
+  const [supplierId, setSupplierId] = useState('');
+  const currentPlan = plan?.locationId === locationId ? plan : null;
   return (
     <Card>
       <CardHeader className="flex-row flex-wrap items-center justify-between gap-3 space-y-0">
@@ -26,29 +27,30 @@ function PurchasePlan({ locations, suppliers, plan, loadPurchasePlan, draftFromP
           <p className="text-xs text-muted-foreground">What to reorder, worked out from stock, open orders, stock in transit, sales and supplier lead times. Nothing is ordered until you create a draft.</p>
         </div>
         <div className="flex gap-2">
-          <Select value={locationId} onValueChange={setLocationId}>
-            <SelectTrigger className="w-44"><SelectValue placeholder="Location" /></SelectTrigger>
+          <Select value={locationId} onValueChange={(value) => { setLocationId(value); setSupplierId(''); }}>
+            <SelectTrigger aria-label="Purchase plan location" className="w-44"><SelectValue placeholder="Location" /></SelectTrigger>
             <SelectContent>{locations.map((location) => <SelectItem key={location.id} value={location.id}>{location.name}</SelectItem>)}</SelectContent>
           </Select>
-          <Button disabled={!locationId || submitLoading} onClick={() => loadPurchasePlan(locationId)}>Build plan</Button>
+          <Button disabled={!locationId || submitLoading} onClick={() => { setSupplierId(''); loadPurchasePlan(locationId); }}>Build plan</Button>
         </div>
       </CardHeader>
-      {plan && (
+      {currentPlan && (
         <CardContent className="space-y-4">
-          {plan.note && <p className="text-sm text-muted-foreground">{plan.note}</p>}
-          {!plan.groups.length && !plan.note && <p className="text-sm text-muted-foreground">Nothing needs ordering right now.</p>}
-          {plan.groups.map((group, index) => (
-            <div key={`${group.supplierId ?? 'none'}-${index}`} className="rounded-lg border">
+          {currentPlan.note && <p className="text-sm text-muted-foreground">{currentPlan.note}</p>}
+          {!currentPlan.groups.length && !currentPlan.note && <p className="text-sm text-muted-foreground">Nothing needs ordering right now.</p>}
+          {currentPlan.groups.map((group) => (
+            <div key={group.supplierId ?? 'unassigned'} className="rounded-lg border">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b p-3">
                 <p className="text-sm font-medium">{group.supplierName ?? 'No supplier on record'} <span className="text-xs font-normal text-muted-foreground">· {group.lines.length} line{group.lines.length === 1 ? '' : 's'}{group.estimatedTotal ? ` · about ₹${group.estimatedTotal.toLocaleString('en-IN')}` : ''}</span></p>
                 <div className="flex gap-2">
                   {!group.supplierId && (
-                    <Select value={chosen[index] ?? ''} onValueChange={(value) => setChosen({ ...chosen, [index]: value })}>
-                      <SelectTrigger className="w-44"><SelectValue placeholder="Choose supplier" /></SelectTrigger>
+                    <Select value={supplierId} onValueChange={setSupplierId}>
+                      <SelectTrigger aria-label="Supplier for unassigned items" className="w-44"><SelectValue placeholder="Choose supplier" /></SelectTrigger>
                       <SelectContent>{suppliers.filter((supplier) => !supplier.status || supplier.status === 'ACTIVE').map((supplier) => <SelectItem key={supplier.id} value={supplier.id}>{supplier.name}</SelectItem>)}</SelectContent>
                     </Select>
                   )}
-                  <Button size="sm" disabled={submitLoading || (!group.supplierId && !chosen[index])} onClick={() => draftFromPlan(group, plan.locationId, chosen[index])}>Create draft PO</Button>
+                  <Button size="sm" disabled={submitLoading || (!group.supplierId && !supplierId)}
+                    onClick={() => draftFromPlan(group, currentPlan.locationId, group.supplierId ?? supplierId)}>Create draft PO</Button>
                 </div>
               </div>
               <div className="divide-y">
@@ -67,10 +69,10 @@ function PurchasePlan({ locations, suppliers, plan, loadPurchasePlan, draftFromP
               </div>
             </div>
           ))}
-          {plan.skipped.length > 0 && (
+          {currentPlan.skipped.length > 0 && (
             <details className="text-sm">
-              <summary className="cursor-pointer text-muted-foreground">Not ordered ({plan.skipped.length})</summary>
-              <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-muted-foreground">{plan.skipped.map((row) => <li key={row.reason}>{row.reason}</li>)}</ul>
+              <summary className="cursor-pointer text-muted-foreground">Not ordered ({currentPlan.skipped.length})</summary>
+              <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-muted-foreground">{currentPlan.skipped.map((row) => <li key={row.reason}>{row.reason}</li>)}</ul>
             </details>
           )}
         </CardContent>
