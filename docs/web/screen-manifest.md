@@ -22,7 +22,7 @@ The [navigation catalog][navigation] defines which roles and entitlements can se
 | `#/transfers` | [Transfers][transfers] | [Transfer router][transfers-api] | [Phone receiving][roles] · [Transfer reconciliation][g02] | Hosted dispatch and partial/damaged receiving, scanner and print checks |
 | `#/picking` | [Picking and receiving][picking] | [Pick tasks][core-picking] | [Assigned picker and phone task flow][roles] · G02 | Warehouse Manager verification queue and hardware acceptance |
 | `#/putaway` | [Bins and putaway][putaway] | [Warehouse][warehouse-api] | [Putaway scope][putaway-api] · [Purchase receipt][g01] | Scanner feedback, unavailable bins and resume on a signed device |
-| `#/purchase-orders` | [Purchase orders][purchase-orders] | [Procurement][procurement] | [Purchase API][purchase-api] and [receipt journey][g01] · G01 | Purchaser queue, approval boundaries and hosted receipt evidence |
+| `#/purchase-orders` | [Purchase orders][purchase-orders] | [Procurement][procurement] | [Purchase API][purchase-api], [phone purchase plan](../../web/e2e/purchase-plan.spec.js) and [receipt journey][g01] · G01 | Purchaser queue, approval boundaries and hosted receipt evidence |
 | `#/orders` | [Channel orders][orders] | [Operations][operations] | [Marketplace replay to refund][g04] · G04 | Hosted delivery, return and refund with operator acceptance |
 | `#/qc` | [Quality control][qc] | [QC and exceptions][qc-api] | [Tenant-scoped inspection references][qc-test] · G01 | Keyboard review of failed lots and quarantine disposition |
 | `#/assets` | [Equipment check-in and out][assets] | [Operations][operations] | [Register retry and cancelled return][roles] | Deployed check-in journey and offline state |
