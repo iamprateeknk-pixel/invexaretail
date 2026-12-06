@@ -51,10 +51,10 @@ export async function findOrderableItemDetails(ctx: TenantContext, itemIds: read
   });
 }
 
-export async function readItemLotLabels(ctx: TenantContext, itemIds: string[], lotIds: string[]) {
-  return prisma.item.findMany({
+export async function readItemLotLabels(ctx: TenantContext, itemIds: string[], lotIds: string[], db: import('@prisma/client').Prisma.TransactionClient = prisma) {
+  return db.item.findMany({
     where: { companyId: ctx.companyId, id: { in: itemIds } },
-    select: { id: true, code: true, name: true, lots: { where: { id: { in: lotIds } }, select: { id: true, lotNo: true } } },
+    select: { id: true, code: true, name: true, category: true, lots: { where: { id: { in: lotIds } }, select: { id: true, lotNo: true } } },
   });
 }
 

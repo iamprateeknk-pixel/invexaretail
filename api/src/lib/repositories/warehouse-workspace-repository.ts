@@ -12,6 +12,9 @@ import { notifyTransferDispatched } from '../transfer-assignment.js';
 import type { DispatchDetails } from '../transfer-packing.js';
 import { logisticsOf, transferCartonRowToRecord, transferRowToRecord } from '../transfer-record-mapper.js';
 import { readItemLotLabels } from './item-repository.js';
+import { receiveRevision, transferReceiveChanged } from '../receive-revision.js';
+import { isReceivableStatus } from '../transfer-lifecycle.js';
+import { readInboundQc } from '../warehouse-inbound-qc.js';
 
 const QUEUE_LIMIT = 25;
 const PICKING = ['PENDING_PICK', 'REQUESTED', 'PICKING', 'PARTIAL', 'PICKED', 'READY_FOR_ADMIN'] as const;
@@ -36,6 +39,36 @@ async function allowedWarehouseIds(ctx: TenantContext, action: Action, db: Prism
   const ids = parseAssignedLocations(user.assignedLocations).filter((id) => !denied.has(id));
   const locations = await db.location.findMany({ where: { id: { in: ids }, companyId }, select: { id: true } });
   return locations.map(({ id }) => id);
+}
+
+export async function findWarehouseInboundTransfer(ctx: TenantContext, id: string, action: 'VIEW' | 'EDIT', db: Prisma.TransactionClient = prisma) {
+  const { companyId } = ctx;
+  const locations = await allowedWarehouseIds(ctx, action, db);
+  return db.transfer.findFirst({
+    where: { id, companyId, destinationLocationId: { in: locations }, sourceLocation: { companyId } },
+    include: { lines: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] } },
+  });
+}
+
+export async function readWarehouseInbound(ctx: TenantContext, id: string) {
+  const row = await findWarehouseInboundTransfer(ctx, id, 'VIEW');
+  if (!row) throw new DomainError('NOT_FOUND', 'Transfer not found.');
+  if (!isReceivableStatus(row.status)) throw transferReceiveChanged();
+  const [details, editable] = await Promise.all([
+    readInboundQc(ctx, row.lines, prisma), allowedWarehouseIds(ctx, 'EDIT'),
+  ]);
+  return {
+    revision: receiveRevision(row, row.lines),
+    canReceive: editable.includes(row.destinationLocationId),
+    lines: row.lines.map(({ id: lineId, itemId, lotId, requestedQty, receivedQty, damagedQty, shortageQty }) => {
+      const entry = details.get(lineId)!;
+      return { lineId, itemId, lotId, item: entry.item?.name ?? itemId, code: entry.item?.code ?? itemId,
+        lot: entry.item?.lots.find(({ id: lot }) => lot === lotId)?.lotNo ?? lotId,
+        remaining: Math.max(0, Number((Number(requestedQty) - Number(receivedQty) - Number(damagedQty) - Number(shortageQty)).toFixed(8))),
+        qc: entry.qc,
+      };
+    }),
+  };
 }
 
 export async function readWarehouseWorkspace(ctx: TenantContext) {

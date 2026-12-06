@@ -5,7 +5,7 @@ import { isDomainError, sendError, statusForErrorCode } from '../lib/errors.js';
 import { parseDispatchDetails } from '../lib/transfer-packing.js';
 import { parseBody } from '../lib/validate.js';
 import {
-  dispatchWarehouseTransfer, readWarehouseVerification, readWarehouseWorkspace, recordWarehouseVerification,
+  dispatchWarehouseTransfer, readWarehouseInbound, readWarehouseVerification, readWarehouseWorkspace, recordWarehouseVerification,
 } from '../lib/repositories/warehouse-workspace-repository.js';
 import { extractToken, requireAuth } from './enterprise-auth.js';
 import { firstParam, tenantContext } from './core-shared.js';
@@ -34,6 +34,13 @@ function fail(res: Response, error: unknown) {
 const guard = [extractToken, requireAuth, requireWarehouseManager];
 router.get('/warehouse-workspace', ...guard, async (req, res) => {
   return res.json(await readWarehouseWorkspace(tenantContext(req)));
+});
+router.get('/warehouse-workspace/transfers/:transferId/receipt', ...guard, async (req, res) => {
+  try {
+    return res.json(await readWarehouseInbound(tenantContext(req), firstParam(req.params.transferId)));
+  } catch (error) {
+    return fail(res, error);
+  }
 });
 router.get('/warehouse-workspace/transfers/:transferId/verification', ...guard, async (req, res) => {
   try {

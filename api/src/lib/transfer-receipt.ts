@@ -9,6 +9,8 @@ import { receiveRevision, transferReceiveChanged } from './receive-revision.js';
 import { isReceivableStatus } from './transfer-lifecycle.js';
 import { validateReceiptLines, type ReceiptLineInput, type TransferReceiptLine } from './receipt-validation.js';
 import { enforceMobilePermit } from './saas/mobile-offline-permits.js';
+import { findWarehouseInboundTransfer } from './repositories/warehouse-workspace-repository.js';
+import { recordInboundQc } from './warehouse-inbound-qc.js';
 
 type DbTransferLine = {
   id: string; itemId: string; lotId: string; requestedQty: number;
@@ -26,6 +28,7 @@ export type PersistedReceiptResult = {
   shortageQty: number;
   excessQty: number;
   lines: DbTransferLine[];
+  postedLines?: ReceiptLineInput[];
 };
 
 export type StoredReceipt = {
@@ -122,6 +125,7 @@ export async function persistTransferReceipt(input: {
   expectedRevision?: string;
   requestFingerprint?: string;
   offlinePermit?: string;
+  warehouseInspections?: Parameters<typeof recordInboundQc>[2]['inspections'];
 }): Promise<PersistedReceiptResult | null> {
   if (!databaseEnabled) return null;
   if (input.receivedById !== input.tenant.userId) throw new DomainError('FORBIDDEN', 'The receiver must match the signed-in account.');
@@ -135,6 +139,14 @@ export async function persistTransferReceipt(input: {
       'SELECT status FROM "Transfer" WHERE id = ? AND "companyId" = ? AND "destinationLocationId" = ? FOR UPDATE',
       input.transferId, input.tenant.companyId, input.destinationLocationId);
     if (!transfers[0]) throw new DomainError('NOT_FOUND', 'Transfer was not found.');
+    if (input.tenant.role === 'WAREHOUSE_MANAGER') {
+      if (!await findWarehouseInboundTransfer(input.tenant, input.transferId, 'EDIT', tx)) {
+        throw new DomainError('NOT_FOUND', 'Transfer was not found.');
+      }
+      if (!input.expectedRevision || !input.warehouseInspections) {
+        throw new DomainError('VALIDATION_FAILED', 'Warehouse receipts require a revision and lot checklists.');
+      }
+    }
     const duplicate = await queryRaw<Array<{ id: string; transferId: string; receivedById: string; createdAt: Date; notes: string | null; status: 'RECEIVED' | 'PARTIAL_RECEIVED'; requestFingerprint: string | null }>>(tx,
       'SELECT id, "transferId", "receivedById", "createdAt", notes, status, "requestFingerprint" FROM "TransferReceipt" WHERE "requestId" = ?', input.requestId);
     if (duplicate[0]) {
@@ -168,13 +180,18 @@ export async function persistTransferReceipt(input: {
       excessQty: Number(line.excessQty),
     }));
     const summary = validateReceiptLines(transferLines, input.lines);
-    const status = summary.complete && !summary.hasDiscrepancy ? 'RECEIVED' : 'PARTIAL_RECEIVED';
+    const postedLines = input.tenant.role === 'WAREHOUSE_MANAGER' ? await recordInboundQc(tx, input.tenant, {
+      transferId: input.transferId, destinationLocationId: input.destinationLocationId, transferLines: dbLines,
+      lines: input.lines, inspections: input.warehouseInspections!,
+    }) : input.lines;
+    const postedSummary = postedLines === input.lines ? summary : validateReceiptLines(transferLines, postedLines);
+    const status = postedSummary.complete && !postedSummary.hasDiscrepancy ? 'RECEIVED' : 'PARTIAL_RECEIVED';
     const receiptId = `receipt-${randomUUID()}`;
 
     const [receipt] = await queryRaw<Array<{ createdAt: Date }>>(tx,
       'INSERT INTO "TransferReceipt" (id,"requestId","transferId","receivedById",status,notes,"requestFingerprint") VALUES (?,?,?,?,?,?,?) RETURNING "createdAt"',
       receiptId, input.requestId, input.transferId, input.receivedById, status, input.notes || null, requestFingerprint);
-    for (const line of input.lines) {
+    for (const line of postedLines) {
       const dbLine = dbLines.find((candidate) => line.lineId ? candidate.id === line.lineId : candidate.itemId === line.itemId && candidate.lotId === line.lotId)!;
       const excessQty = Number(line.excessQty ?? 0);
       await executeRaw(tx,
@@ -238,9 +255,9 @@ export async function persistTransferReceipt(input: {
     }
     await executeRaw(tx,
       'UPDATE "Transfer" SET status=?, notes=CONCAT(COALESCE(notes,?::text), ?::text), "updatedAt"=CURRENT_TIMESTAMP(3) WHERE id=?',
-      status, '', `\n[RECEIPT ${receiptId}] Good: ${summary.receivedQty}, Damaged: ${summary.damagedQty}, Shortage: ${summary.shortageQty}, Excess: ${summary.excessQty}${input.notes ? `, Notes: ${input.notes}` : ''}`, input.transferId);
+      status, '', `\n[RECEIPT ${receiptId}] Good: ${postedSummary.receivedQty}, Damaged: ${postedSummary.damagedQty}, Shortage: ${postedSummary.shortageQty}, Excess: ${postedSummary.excessQty}${input.notes ? `, Notes: ${input.notes}` : ''}`, input.transferId);
     const lines = await queryRaw<DbTransferLine[]>(tx,
       'SELECT id,"itemId","lotId","requestedQty","receivedQty","damagedQty","shortageQty","excessQty" FROM "TransferLine" WHERE "transferId" = ? ORDER BY "createdAt",id', input.transferId);
-    return { duplicate: false, status, receiptId, receivedAt: receipt.createdAt.toISOString(), notes: input.notes, ...summary, lines: lines.map((line) => ({ ...line, requestedQty: Number(line.requestedQty), receivedQty: Number(line.receivedQty), damagedQty: Number(line.damagedQty), shortageQty: Number(line.shortageQty), excessQty: Number(line.excessQty) })) };
+    return { duplicate: false, status, receiptId, receivedAt: receipt.createdAt.toISOString(), notes: input.notes, ...postedSummary, postedLines, lines: lines.map((line) => ({ ...line, requestedQty: Number(line.requestedQty), receivedQty: Number(line.receivedQty), damagedQty: Number(line.damagedQty), shortageQty: Number(line.shortageQty), excessQty: Number(line.excessQty) })) };
   }, { maxWait: 10_000, timeout: 60_000 });
 }
