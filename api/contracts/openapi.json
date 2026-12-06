@@ -32328,6 +32328,111 @@
         }
       }
     },
+    "/picker/packing-corrections/{transferId}/labels": {
+      "post": {
+        "operationId": "preparePickerCorrectionLabels",
+        "summary": "Prepare current replacement carton labels and audit the initial print request or reprint.",
+        "tags": [
+          "Warehouse"
+        ],
+        "parameters": [
+          {
+            "name": "transferId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "requestId",
+                  "firstPackageId"
+                ],
+                "properties": {
+                  "requestId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "firstPackageId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 191
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current labels and idempotent audit outcome.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "duplicate",
+                    "reprint",
+                    "labels"
+                  ],
+                  "properties": {
+                    "duplicate": {
+                      "type": "boolean"
+                    },
+                    "reprint": {
+                      "type": "boolean"
+                    },
+                    "labels": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "cartonNumber",
+                          "packageId"
+                        ],
+                        "properties": {
+                          "cartonNumber": {
+                            "type": "string"
+                          },
+                          "packageId": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid print request."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Warehouse Picker access required."
+          },
+          "404": {
+            "description": "No printable correction assigned to this picker."
+          },
+          "409": {
+            "description": "The current labels or correction changed."
+          },
+          "501": {
+            "description": "A connected database is required."
+          }
+        }
+      }
+    },
     "/warehouse-workspace/transfers/{transferId}/receipt": {
       "get": {
         "operationId": "readWarehouseInboundReceipt",

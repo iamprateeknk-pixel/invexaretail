@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { apiRequest } from '@/lib/api-client';
+import { buildCartonLabelDocument } from '@/lib/print-labels';
 
 const base = '/api/v1/picker/packing-corrections';
 
@@ -29,11 +30,14 @@ function ReadProblem({ title, result, refresh }) {
   return <ErrorState title={'Could not load ' + title} description={result.error.message} onRetry={refresh} />;
 }
 
-function CorrectionForm({ data, path, token, onSaved, onReload }) {
+function CorrectionForm({ data, path, token, transferId, onSaved, onReload }) {
   const [cartons, setCartons] = useState([{ id: 0, values: {} }]);
   const [saved, setSaved] = useState(data.submittedLabels ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  const [printing, setPrinting] = useState(false);
+  const [printStatus, setPrintStatus] = useState('');
+  const printRequest = useRef(null);
   const nextId = useRef(1);
   const previous = useRef(null);
   const labels = useRef(null);
@@ -63,6 +67,46 @@ function CorrectionForm({ data, path, token, onSaved, onReload }) {
   }
 
   useEffect(() => { if (saved) labels.current?.focus(); }, [saved]);
+
+  async function openLabels() {
+    if (printing || !saved?.length) return;
+    const preview = window.open('', '_blank');
+    if (preview) {
+      preview.opener = null;
+      preview.document.title = 'Preparing carton labels';
+    }
+    printRequest.current ??= crypto.randomUUID();
+    setPrinting(true);
+    setError(null);
+    setPrintStatus('');
+    try {
+      const result = await apiRequest(path + '/labels', {
+        method: 'POST', headers: { Authorization: 'Bearer ' + token },
+        body: JSON.stringify({ requestId: printRequest.current, firstPackageId: saved[0].packageId }),
+      });
+      const html = await buildCartonLabelDocument(transferId, result.labels);
+      if (preview && !preview.closed) {
+        preview.document.open();
+        preview.document.write(html);
+        preview.document.close();
+        setPrintStatus('Labels opened in a new tab. Select Print there.');
+      } else {
+        const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'invexa-carton-labels.html';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setPrintStatus('Labels downloaded. Open the file and select Print.');
+      }
+      printRequest.current = null;
+    } catch (problem) {
+      preview?.close();
+      setError(problem);
+    } finally {
+      setPrinting(false);
+    }
+  }
   if (saved) return (
     <div className="space-y-3 px-4 pb-4">
       <p ref={labels} tabIndex={-1} role="status" className="text-sm">Correction submitted for independent verification.</p>
@@ -73,6 +117,11 @@ function CorrectionForm({ data, path, token, onSaved, onReload }) {
           <p className="break-all font-mono">{packageId}</p>
         </li>)}
       </ul>
+      <Button variant="outline" disabled={printing || !saved.length} onClick={openLabels}>
+        {printing ? 'Preparing labels…' : 'Open printable labels'}
+      </Button>
+      {printStatus && <p role="status" className="text-sm">{printStatus}</p>}
+      {error && <p role="alert" className="text-sm text-destructive">{error.message}</p>}
     </div>
   );
 
@@ -116,7 +165,8 @@ function CorrectionDetail({ transferId, token, onSaved }) {
   const path = base + '/' + encodeURIComponent(transferId);
   const { result, refresh } = useCorrectionRead(path, token);
   if (!result?.data) return <ReadProblem title="packing correction" result={result} refresh={refresh} />;
-  return <CorrectionForm key={result.data.holdId} data={result.data} path={path} token={token} onSaved={onSaved} onReload={refresh} />;
+  return <CorrectionForm key={result.data.holdId} data={result.data} path={path} token={token}
+    transferId={transferId} onSaved={onSaved} onReload={refresh} />;
 }
 
 export function PackingCorrections({ token }) {
