@@ -14,6 +14,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ItemSearchSelect } from '../../ItemSearchSelect';
+import { EmptyState, ErrorState, LoadingState, OfflineState, PermissionDeniedState } from '@/components/ui/feedback-states';
 
 function PurchasePlan({ locations, suppliers, plan, loadPurchasePlan, draftFromPlan, submitLoading }) {
   const [locationId, setLocationId] = useState('');
@@ -91,15 +92,27 @@ const EXPORT_COLUMNS = [
   { label: 'Amount', value: (r) => r.totalAmount },
 ];
 
+function RegisterProblem({ title, error, onRetry }) {
+  if (error.status === 403) return <PermissionDeniedState />;
+  if (globalThis.navigator?.onLine === false) return <OfflineState onRetry={onRetry} />;
+  return <ErrorState title={title} description={error.message} onRetry={onRetry} />;
+}
+
 export function PurchaseOrdersPage() {
   const {
     role, newSupplier, setNewSupplier, createSupplier, submitLoading, purchaseOrderForm,
     setPurchaseOrderForm, suppliers, locations, items, createPurchaseOrder, purchaseOrders,
     openPurchaseReceipt, changePurchaseOrderStatus, purchasePlan, loadPurchasePlan, draftFromPlan,
+    purchaseRegister, retryPurchaseRegister,
   } = useWorkspace();
   const { session } = useWorkspace();
   const view = useTableView(purchaseOrders, (order) => [order.number, order.supplier?.name, order.supplierId, order.status, order.locationId, locations.find((location) => location.id === order.locationId)?.name]);
   const isAdmin = ['ADMIN', 'ADMIN_USER'].includes(role);
+  if (!purchaseRegister) return <LoadingState label="Loading purchase orders…" />;
+  const { ordersError, suppliersError } = purchaseRegister;
+  if (ordersError && suppliersError) {
+    return <RegisterProblem title="Could not load purchasing" error={ordersError} onRetry={retryPurchaseRegister} />;
+  }
   const field = (key) => ({ value: newSupplier[key], onChange: (event) => setNewSupplier({ ...newSupplier, [key]: event.target.value }) });
 
   function move(order, action) {
@@ -113,7 +126,8 @@ export function PurchaseOrdersPage() {
 
   return (
     <div className="space-y-6">
-      {isAdmin && (
+      {isAdmin && suppliersError && <RegisterProblem title="Could not load suppliers" error={suppliersError} onRetry={retryPurchaseRegister} />}
+      {isAdmin && !suppliersError && (
         <div className="grid gap-6 xl:grid-cols-[0.8fr_1.2fr]">
           <Card>
             <CardHeader><CardTitle className="text-base">Add supplier</CardTitle></CardHeader>
@@ -135,11 +149,11 @@ export function PurchaseOrdersPage() {
             <CardHeader><CardTitle className="text-base">Create purchase order</CardTitle></CardHeader>
             <CardContent className="grid gap-3 md:grid-cols-2">
               <Select value={purchaseOrderForm.supplierId} onValueChange={(supplierId) => setPurchaseOrderForm({ ...purchaseOrderForm, supplierId })}>
-                <SelectTrigger><SelectValue placeholder="Supplier" /></SelectTrigger>
+                <SelectTrigger aria-label="Purchase order supplier"><SelectValue placeholder="Supplier" /></SelectTrigger>
                 <SelectContent>{suppliers.filter((supplier) => !supplier.status || supplier.status === 'ACTIVE').map((supplier) => <SelectItem key={supplier.id} value={supplier.id}>{supplier.name}{supplier.leadTimeDays ? ` · ${supplier.leadTimeDays}d` : ''}</SelectItem>)}</SelectContent>
               </Select>
               <Select value={purchaseOrderForm.locationId} onValueChange={(value) => setPurchaseOrderForm({ ...purchaseOrderForm, locationId: value })}>
-                <SelectTrigger><SelectValue placeholder="Destination" /></SelectTrigger>
+                <SelectTrigger aria-label="Purchase order destination"><SelectValue placeholder="Destination" /></SelectTrigger>
                 <SelectContent>{locations.map((location) => <SelectItem key={location.id} value={location.id}>{location.name}</SelectItem>)}</SelectContent>
               </Select>
               <ItemSearchSelect items={items} value={purchaseOrderForm.itemId} onChange={(itemId) => setPurchaseOrderForm({ ...purchaseOrderForm, itemId })} />
@@ -153,8 +167,9 @@ export function PurchaseOrdersPage() {
         </div>
       )}
 
-      {isAdmin && <PurchasePlan locations={locations} suppliers={suppliers} plan={purchasePlan} loadPurchasePlan={loadPurchasePlan} draftFromPlan={draftFromPlan} submitLoading={submitLoading} />}
+      {isAdmin && !suppliersError && <PurchasePlan locations={locations} suppliers={suppliers} plan={purchasePlan} loadPurchasePlan={loadPurchasePlan} draftFromPlan={draftFromPlan} submitLoading={submitLoading} />}
 
+      {ordersError ? <RegisterProblem title="Could not load purchase orders" error={ordersError} onRetry={retryPurchaseRegister} /> : <>
       <TableToolbar tableId="purchase-orders" userId={session?.user?.id} state={view.state} onChange={view.setState} defaults={DEFAULT_TABLE_STATE} searchLabel="Search purchase orders" columns={COLUMNS} exportCsv={{ filename: 'purchase-orders', columns: EXPORT_COLUMNS, rows: view.visible }} />
 
       <Card>
@@ -186,11 +201,14 @@ export function PurchaseOrdersPage() {
                     </TableCell>
                   </TableRow>
                 );
-              }) : <TableRow><TableCell colSpan={7} className="h-40 text-center text-muted-foreground">No purchase orders created yet.</TableCell></TableRow>}
+              }) : <TableRow><TableCell colSpan={7}>
+                <EmptyState title={purchaseOrders.length ? 'No purchase orders match your filters' : 'No purchase orders yet'} />
+              </TableCell></TableRow>}
             </TableBody>
           </Table>
         </CardContent>
       </Card>
+      </>}
     </div>
   );
 }
