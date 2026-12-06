@@ -15,6 +15,7 @@ import { useEffect, useRef, useState } from 'react';
 export function useWorkspaceHydration({
   activeSection,
   authToken,
+  profileToken = authToken,
   items,
   loadAppDataRef,
   locationId,
@@ -52,9 +53,9 @@ export function useWorkspaceHydration({
   const [landingProfile, setLandingProfile] = useState(null);
 
   useEffect(() => {
-    if (!authToken) return;
+    if (!profileToken) return;
     const controller = new AbortController();
-    const headers = { Authorization: `Bearer ${authToken}` };
+    const headers = { Authorization: `Bearer ${profileToken}` };
     const profileController = new AbortController();
     const profileTimeout = window.setTimeout(() => profileController.abort(), 8000);
     const finishProfile = (profile) => {
@@ -64,22 +65,25 @@ export function useWorkspaceHydration({
         ...profile,
         pack: { ...DEFAULT_WORKSPACE_PROFILE.pack, ...profile.pack },
       });
-      setLandingProfile({ token: authToken, available: Boolean(profile) });
+      setLandingProfile({ token: profileToken, available: Boolean(profile) });
     };
     apiRequest('/api/v1/workspace/profile', { headers, signal: profileController.signal })
       .then(finishProfile, () => finishProfile(null))
       .finally(() => window.clearTimeout(profileTimeout));
-    apiRequest('/api/v1/runtime/config', { headers, signal: controller.signal })
-      .then((response) => { if (!controller.signal.aborted) setRuntimeConfig(response?.runtime ?? null); })
-      .catch(() => { if (!controller.signal.aborted) setRuntimeConfig(null); });
+    if (authToken) {
+      apiRequest('/api/v1/runtime/config', { headers, signal: controller.signal })
+        .then((response) => { if (!controller.signal.aborted) setRuntimeConfig(response?.runtime ?? null); })
+        .catch(() => { if (!controller.signal.aborted) setRuntimeConfig(null); });
+    }
     return () => {
       controller.abort();
       profileController.abort();
       window.clearTimeout(profileTimeout);
     };
-  }, [authToken, configurationRevision, setRuntimeConfig, setWorkspaceProfile]);
+  }, [authToken, profileToken, configurationRevision, setRuntimeConfig, setWorkspaceProfile]);
 
   async function hydrateWorkspace(token, currentRole) {
+    if (currentRole === 'DIRECTOR') return;
     const headers = { Authorization: `Bearer ${token}` };
     // Read before the catalogue itself so a change landing in between is caught by the next check.
     itemsVersion.current = await fetchCatalogueVersion(headers);
@@ -315,5 +319,5 @@ export function useWorkspaceHydration({
   }
 
   return { markNotificationRead, liveStatus, campaignRevision, liveRevision,
-    landingProfile: landingProfile?.token === authToken ? landingProfile : null };
+    landingProfile: landingProfile?.token === profileToken ? landingProfile : null };
 }

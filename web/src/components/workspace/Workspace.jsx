@@ -30,10 +30,12 @@ const AdminPage = lazy(() => import('./pages/AdminPage').then((module) => ({ def
 const ImportWizardPage = lazy(() => import('./pages/ImportWizardPage').then((module) => ({ default: module.ImportWizardPage })));
 const Entity360Page = lazy(() => import('./pages/Entity360Page').then((module) => ({ default: module.Entity360Page })));
 const InventoryHealthPage = lazy(() => import('./pages/InventoryHealthPage').then((module) => ({ default: module.InventoryHealthPage })));
+const DirectorPage = lazy(() => import('./pages/DirectorPage').then((module) => ({ default: module.DirectorPage })));
 import { EmptyState, ErrorState, LoadingState, PermissionDeniedState } from '@/components/ui/feedback-states';
 
 const SECTION_PAGES = {
   dashboard: DashboardPage,
+  director: DirectorPage,
   'stock-update': StockUpdatePage,
   'import-wizard': ImportWizardPage,
   inventory: InventoryPage,

@@ -4,11 +4,12 @@ This records the implemented entry points, owning code, available evidence and o
 
 ## Retail workspace
 
-The [navigation catalog][navigation] defines which roles and entitlements can see a section. The [permission gate][permissions] applies the same check to direct links. The listed API entry points own the action permissions, inputs and state transitions. A visible page alone does not confer any write permission. The [role journeys](role-journeys.md) describe the six available role homes. The Director, Purchaser and Warehouse Manager journeys in blueprint §17 still need their own permission and role-home evidence.
+The [navigation catalog][navigation] defines which roles and entitlements can see a section. The [permission gate][permissions] applies the same check to direct links. The listed API entry points own the action permissions, inputs and state transitions. A visible page alone does not confer any write permission. The [role journeys](role-journeys.md) describe the seven available role homes. Purchaser and Warehouse Manager still need dedicated role-home evidence for blueprint §17.
 
 | Route | Web implementation | API owner | Available evidence | Handoff still owed |
 | --- | --- | --- | --- | --- |
-| `#/dashboard` | [Dashboard][dashboard] | [Operational insights][core-insights] | [Axe][axe] and [role landing][roles] | Director KPI and evidence drill-down acceptance |
+| `#/dashboard` | [Dashboard][dashboard] | [Operational insights][core-insights] | [Axe][axe] and [role landing][roles] | Hosted operator acceptance |
+| `#/director` | [Company overview](../../web/src/components/workspace/pages/DirectorPage.jsx) | [Director reports][reports-api] | [Browser journey](../../web/e2e/director-workspace.spec.js) and [PostgreSQL scope](../../api/src/routes/director-report.postgres.test.ts) | Verify staged data, valuation policy and real-device handoff |
 | `#/inventory` | [Items and stock][inventory] | [Catalogue][core-catalog] | [Phone stock view][roles] and [keyboard table][toolbar] | Dense tablet, zero-balance and stale-data review with operators |
 | `#/item-search` | [Item search and stock detail][item-search] | [Item search and adjustment][items] | [Search, adjustment and lost-response recovery][item-search-e2e] · G05 | Screen reader and real scanner verification |
 | `#/inventory-health` | [Inventory health][inventory-health] | [Reports API][reports-api] | Shared navigation and route permission gate | Scoped risk filters, partial data and drill-down review |

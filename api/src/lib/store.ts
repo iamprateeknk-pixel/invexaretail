@@ -1,4 +1,5 @@
-export type Role = 'ADMIN' | 'ADMIN_USER' | 'BRANCH_MANAGER' | 'STORE_USER' | 'WAREHOUSE_PICKER' | 'AUDITOR';
+import type { Role } from './roles.js';
+export type { Role } from './roles.js';
 
 export type StockCountInput = {
   itemId: string;

@@ -4,7 +4,8 @@ import { randomUUID } from 'node:crypto';
 // ADMIN, not COMPANY_ADMIN: the Prisma enum, lib/inventory.ts and the web app
 // all name the admin role this way, and a second spelling silently produced
 // users with no permissions.
-export type Role = 'ADMIN' | 'ADMIN_USER' | 'BRANCH_MANAGER' | 'STORE_USER' | 'WAREHOUSE_PICKER' | 'AUDITOR';
+import type { Role } from './roles.js';
+export type { Role } from './roles.js';
 
 // ============================================
 // COMPANY & BRANCH MANAGEMENT

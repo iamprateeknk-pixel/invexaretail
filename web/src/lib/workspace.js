@@ -38,6 +38,7 @@ export const ROLE_LABELS = {
   STORE_USER: 'Store User',
   WAREHOUSE_PICKER: 'Warehouse Picker',
   AUDITOR: 'Auditor',
+  DIRECTOR: 'Director',
 };
 
 export const REPORT_TYPE_LABELS = {
@@ -88,7 +89,10 @@ export const TOAST_PREFIXES = ['✅', '❌', '⚠️', '📄', '📥', '📤', '
 export const NAVIGATION = [
   {
     label: 'Overview',
-    items: [{ id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard }],
+    items: [
+      { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+      { id: 'director', label: 'Company overview', icon: LayoutDashboard, roles: ['DIRECTOR'] },
+    ],
   },
   {
     label: 'Inventory',
@@ -137,6 +141,7 @@ export const NAVIGATION = [
 export function navigationItemIsVisible(item, { role, hiddenModules = new Set() } = {}) {
   const hidden = hiddenModules instanceof Set ? hiddenModules : new Set(hiddenModules ?? []);
   if (hidden.has(item.id)) return false;
+  if (role === 'DIRECTOR' && !item.roles) return false;
   if (item.adminOnly && role !== 'ADMIN') return false;
   if (item.roles && !item.roles.includes(role)) return false;
   return true;
@@ -196,6 +201,7 @@ export const PRIMARY_NAV_BY_ROLE = {
   ADMIN: ['dashboard', 'command-center', 'inventory', 'counts', 'transfers', 'orders', 'reports', 'exceptions'],
   ADMIN_USER: ['dashboard', 'command-center', 'inventory', 'counts', 'transfers', 'orders', 'reports', 'exceptions'],
   AUDITOR: ['dashboard', 'reports', 'inventory', 'exceptions', 'approvals', 'command-center', 'alerts'],
+  DIRECTOR: ['director'],
 };
 export const MAX_PRIMARY_NAV = 8;
 
@@ -215,6 +221,7 @@ export function splitNavigation(groups, role) {
 
 export const PAGE_META = {
   dashboard: ['Operations overview', 'Live work, stock risk and performance across your locations.'],
+  director: ['Company overview', 'Compare stock value, count accuracy, expiry exposure and open exceptions by location.'],
   inventory: ['Items and stock', 'Search current stock, inspect lots and open item-level details.'],
   'stock-update': ['Stock update', 'Add, remove or set branch stock manually or from a 5,000+ row lot-wise Excel file.'],
   'import-wizard': ['ERP file import', 'Preview, validate and post purchase, sales, return or opening-stock files in safe batches - then reconcile or reverse.'],

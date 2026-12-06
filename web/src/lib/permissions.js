@@ -37,7 +37,7 @@ const NAV_ITEM_BY_ID = new Map(NAVIGATION.flatMap((group) => group.items).map((i
  */
 export function canAccessSection(sectionId, { role, hiddenModules = new Set() } = {}) {
   const item = NAV_ITEM_BY_ID.get(sectionId);
-  if (!item) return true;
+  if (!item) return role !== 'DIRECTOR';
   return navigationItemIsVisible(item, { role, hiddenModules });
 }
 
@@ -48,6 +48,7 @@ const HOME_QUEUES = {
   STORE_USER: ['counts', 'transfers', 'item-search'],
   WAREHOUSE_PICKER: ['picking', 'putaway', 'transfers'],
   AUDITOR: ['reports', 'command-center'],
+  DIRECTOR: ['director'],
 };
 
 export function getRoleHome(role, { hiddenModules } = {}) {

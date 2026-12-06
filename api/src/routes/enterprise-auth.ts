@@ -158,6 +158,15 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
     return;
   }
   if (rejectSuspendedCompany(user.companyId, res)) return;
+  if (user.role === 'DIRECTOR') {
+    const path = req.originalUrl.split('?', 1)[0];
+    const account = /^\/api\/v1\/auth\/(?:2fa|passkeys|logout-all|web-handoff|setup-biometric)(?:\/|$)/i;
+    const directorRead = /^\/api\/v1\/(?:workspace\/profile|director\/overview|director\/locations\/[^/]+\/evidence)\/?$/i;
+    if (user.companyId !== req.companyId || (!account.test(path) && (!(req.method === 'GET' || req.method === 'HEAD') || !directorRead.test(path)))) {
+      res.status(403).json({ error: 'Director access is limited to the company overview and account settings.', code: 'DIRECTOR_SCOPE' });
+      return;
+    }
+  }
   req.user = user;
   runWithCompanyTimezone(user.companyId, next);
 }
