@@ -80,6 +80,11 @@ jobs:
       - name: Install dependencies from the committed lockfile
         working-directory: mobile
         run: flutter pub get --enforce-lockfile
+      - name: Record resolved Flutter dependencies
+        working-directory: mobile
+        run: |
+          flutter pub deps --json | Set-Content -Encoding utf8NoBOM "$env:RUNNER_TEMP\flutter-dependencies.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Validate and write build target
         working-directory: mobile
         env:
@@ -140,7 +145,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Windows signature or timestamp verification failed' }
           }
           $mode = if ($env:SIGNTOOL) { 'release' } else { 'unsigned' }
-          node mobile/scripts/release-manifest.mjs windows $mode dist/release-manifest.json "dist/InvexaRetail-Windows-$env:BUILD_NAME-portable.zip" "dist/InvexaRetail-Setup-$env:BUILD_NAME.exe"
+          Copy-Item -LiteralPath "$env:RUNNER_TEMP\flutter-dependencies.json" -Destination dist/
+          node mobile/scripts/release-manifest.mjs windows $mode dist/release-manifest.json "dist/InvexaRetail-Windows-$env:BUILD_NAME-portable.zip" "dist/InvexaRetail-Setup-$env:BUILD_NAME.exe" dist/flutter-dependencies.json
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v7
         with:

@@ -152,12 +152,15 @@ Xcode 26.2 built and packaged the unsigned device IPA in hosted CI. [iOS package
 
 # Release artifact verification
 
-Android, iOS, and Windows artifact archives include `release-manifest.json`.
+Android, iOS, and Windows artifact archives include `release-manifest.json`
+and `flutter-dependencies.json`. The latter is the dependency graph Flutter
+resolved from the committed lockfile, including entries marked as development
+dependencies. Its hash is verified alongside the package files.
 Extract the archive and pass the manifest, full commit from the chosen workflow
 run, platform, signing mode, and all listed files to the verifier.
 
 ```text
-node mobile/scripts/verify-release.mjs <manifest.json> <full-commit> <platform> <release-or-unsigned> [--staging] <artifact> [other-artifacts]
+node mobile/scripts/verify-release.mjs <manifest.json> <full-commit> <platform> <release-or-unsigned> [--staging] <artifact> [other-artifacts] <flutter-dependencies.json>
 ```
 
 The verifier compares every file's size and SHA-256 hash and fails if an artifact

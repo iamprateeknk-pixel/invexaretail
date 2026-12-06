@@ -93,6 +93,9 @@ jobs:
       - name: Install dependencies from the committed lockfile
         working-directory: mobile
         run: flutter pub get --enforce-lockfile
+      - name: Record resolved Flutter dependencies
+        working-directory: mobile
+        run: flutter pub deps --json > "$RUNNER_TEMP/flutter-dependencies.json"
       - name: Validate and write build target
         working-directory: mobile
         env:
@@ -136,7 +139,9 @@ jobs:
         if: env.INVEXA_IOS_SIGN != 'true'
         run: |
           bash mobile/scripts/verify-ios-ipa.sh unsigned mobile/build/unsigned-ipa/*.ipa
-          node mobile/scripts/release-manifest.mjs ios unsigned mobile/build/unsigned-ipa/release-manifest.json mobile/build/unsigned-ipa/*.ipa
+          cp "$RUNNER_TEMP/flutter-dependencies.json" mobile/build/unsigned-ipa/
+          node mobile/scripts/release-manifest.mjs ios unsigned mobile/build/unsigned-ipa/release-manifest.json \
+            mobile/build/unsigned-ipa/*.ipa mobile/build/unsigned-ipa/flutter-dependencies.json
       - name: Upload unsigned IPA
         if: env.INVEXA_IOS_SIGN != 'true'
         uses: actions/upload-artifact@v7
@@ -145,6 +150,7 @@ jobs:
           path: |
             mobile/build/unsigned-ipa/*.ipa
             mobile/build/unsigned-ipa/release-manifest.json
+            mobile/build/unsigned-ipa/flutter-dependencies.json
           if-no-files-found: error
           retention-days: 30
       - name: Install signing certificate and provisioning profile
@@ -201,7 +207,9 @@ jobs:
         if: env.INVEXA_IOS_SIGN == 'true'
         run: |
           bash mobile/scripts/verify-ios-ipa.sh release mobile/build/ios/ipa/*.ipa
-          node mobile/scripts/release-manifest.mjs ios release mobile/build/ios/ipa/release-manifest.json mobile/build/ios/ipa/*.ipa
+          cp "$RUNNER_TEMP/flutter-dependencies.json" mobile/build/ios/ipa/
+          node mobile/scripts/release-manifest.mjs ios release mobile/build/ios/ipa/release-manifest.json \
+            mobile/build/ios/ipa/*.ipa mobile/build/ios/ipa/flutter-dependencies.json
       - name: Upload IPA
         if: env.INVEXA_IOS_SIGN == 'true'
         uses: actions/upload-artifact@v7
@@ -210,6 +218,7 @@ jobs:
           path: |
             mobile/build/ios/ipa/*.ipa
             mobile/build/ios/ipa/release-manifest.json
+            mobile/build/ios/ipa/flutter-dependencies.json
           if-no-files-found: error
           retention-days: 30
       - name: Remove signing keychain
