@@ -61,10 +61,10 @@ export async function openStagingWorkspace(page) {
 }
 
 /** Sign in through the real login form (labels mirror e2e/support.js signIn). */
-export async function signInViaUi(page) {
+export async function signInViaUi(page, email = EMAIL, password = PASSWORD) {
   await openStagingWorkspace(page);
-  await page.getByLabel('Email').fill(EMAIL);
-  await page.getByLabel('Password').fill(PASSWORD);
+  await page.getByLabel('Email').fill(email);
+  await page.getByLabel('Password').fill(password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Account menu' })).toBeVisible();
 }
