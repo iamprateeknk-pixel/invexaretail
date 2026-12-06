@@ -9,7 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
 export function OverviewSection(props) {
-  const { session, error, setError, loading, companies, setCompanies, users, runtime, billing, integrations, nextPlanId, setNextPlanId, platformToken, controlToken, company, persist, refreshLocked } = props;
+  const { session, setError, loading, companies, setCompanies, users, runtime, billing, nextPlanId, setNextPlanId, platformToken, controlToken, company, persist, refreshLocked } = props;
   return (
     <div className="grid gap-4 md:grid-cols-3">
       <Card>
@@ -63,7 +63,7 @@ export function OverviewSection(props) {
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <Badge variant={company.status === 'active' ? 'success' : 'destructive'}>{company.status}</Badge>
             <span className="text-muted-foreground">
-              Items {billing?.usage?.items ?? '—'} / {billing?.limits?.max_items ?? '—'} · Locations {billing?.limits?.max_branches ?? '—'} · Users {billing?.usage?.users ?? users.length} / {billing?.limits?.max_users ?? '—'} · API {billing?.usage?.api_requests ?? 0} / {billing?.limits?.api_requests_per_day ?? '—'}
+              Items {billing?.usage?.items ?? '—'} / {billing?.limits?.max_items ?? '—'} · Locations {billing?.limits?.max_branches ?? '—'} · Users {billing?.usage?.users ?? users.length} / {billing?.limits?.max_users ?? '—'} · API {billing ? (billing.usage?.api_requests ?? 0) : '—'} / {billing?.limits?.api_requests_per_day ?? '—'}
             </span>
           </div>
           <p className="text-sm text-muted-foreground">
