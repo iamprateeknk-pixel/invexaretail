@@ -5,6 +5,7 @@ import { LIVE_STATUS, createLiveClient, invalidationsForTopics } from '../lib/li
 import { mapPickerTasks } from '../lib/workspace-queues';
 import {
   DEFAULT_WORKSPACE_PROFILE,
+  hasDedicatedWorkspace,
   normalizeCounts,
   normalizeStockRows,
   normalizeTransfers,
@@ -83,7 +84,7 @@ export function useWorkspaceHydration({
   }, [authToken, profileToken, configurationRevision, setRuntimeConfig, setWorkspaceProfile]);
 
   async function hydrateWorkspace(token, currentRole) {
-    if (currentRole === 'DIRECTOR') return;
+    if (hasDedicatedWorkspace(currentRole)) return;
     const headers = { Authorization: `Bearer ${token}` };
     // Read before the catalogue itself so a change landing in between is caught by the next check.
     itemsVersion.current = await fetchCatalogueVersion(headers);

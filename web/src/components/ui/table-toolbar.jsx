@@ -10,7 +10,7 @@ export function TableToolbar({ tableId, userId, state, onChange, defaults, searc
   const [views, setViews] = useState(() => loadSavedViews(storage, userId, tableId, defaults));
   const [name, setName] = useState('');
   const [shareWithTeam, setShareWithTeam] = useState(false);
-  const fetchedTeamViews = useTeamViews(tableId, defaults);
+  const fetchedTeamViews = useTeamViews(tableId, defaults, injectedTeamViews === undefined);
   const team = injectedTeamViews === undefined ? fetchedTeamViews : injectedTeamViews;
 
   const apply = (patch) => onChange({ ...state, ...patch, page: 1 });

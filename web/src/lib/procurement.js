@@ -3,7 +3,10 @@
 const ADMIN_ROLES = ['ADMIN', 'ADMIN_USER'];
 
 /** The next status moves an admin can make from here (mirrors api/src/lib/po-lifecycle.ts). */
-export function poActions(role, status) {
+export function poActions(role, status, { canSubmitDraft = false } = {}) {
+  if (role === 'PURCHASER' && status === 'DRAFT' && canSubmitDraft) {
+    return { moves: [{ to: 'SUBMITTED', label: 'Submit for approval' }], receive: false };
+  }
   if (!ADMIN_ROLES.includes(role)) return { moves: [], receive: false };
   const moves = {
     DRAFT: [{ to: 'SUBMITTED', label: 'Submit for approval' }, { to: 'CANCELLED', label: 'Cancel', tone: 'destructive' }],

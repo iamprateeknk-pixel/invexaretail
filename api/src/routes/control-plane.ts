@@ -320,7 +320,7 @@ controlRouter.post('/users', requireLockedCompany, async (req: Request, res: Res
       name: String(req.body?.name ?? ''),
       role: String(req.body?.role ?? 'STORE_USER'),
     });
-    const assignable: enterprise.Role[] = ['ADMIN', 'ADMIN_USER', 'BRANCH_MANAGER', 'STORE_USER', 'WAREHOUSE_PICKER', 'AUDITOR', 'DIRECTOR'];
+    const assignable: enterprise.Role[] = ['ADMIN', 'ADMIN_USER', 'BRANCH_MANAGER', 'STORE_USER', 'WAREHOUSE_PICKER', 'AUDITOR', 'DIRECTOR', 'PURCHASER'];
     if (assignable.includes(user.role as enterprise.Role) && !enterprise.findUserByEmail(user.email)) {
       const record = controlPlane.companyUsers.get(user.id);
       enterprise.createEnhancedUser({

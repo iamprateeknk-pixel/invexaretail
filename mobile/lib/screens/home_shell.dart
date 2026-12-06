@@ -55,10 +55,11 @@ class _HomeShellState extends State<HomeShell> {
   Widget build(BuildContext context) {
     final controller = widget.controller;
     final role = controller.user?.role ?? '';
-    if (role == 'DIRECTOR') {
+    if (controller.usesDedicatedWorkspace) {
+      final title = role == 'PURCHASER' ? 'Purchasing' : 'Company overview';
       return Scaffold(
         appBar: AppBar(
-          title: const Text('Company overview'),
+          title: Text(title),
           actions: [
             IconButton(
               tooltip: 'Sign out',
@@ -73,7 +74,7 @@ class _HomeShellState extends State<HomeShell> {
             child: FilledButton.icon(
               onPressed: () => _openWorkspace(controller),
               icon: const Icon(Icons.open_in_browser_outlined),
-              label: const Text('Open company overview'),
+              label: Text(role == 'PURCHASER' ? 'Open purchasing' : 'Open company overview'),
             ),
           ),
         ),

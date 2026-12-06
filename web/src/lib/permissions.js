@@ -23,7 +23,7 @@
 // but a real UI gap this module exists to close by construction: nav
 // visibility and route access can no longer be computed two different ways
 // because they are now the same function.
-import { NAVIGATION, navigationItemIsVisible } from './workspace.js';
+import { hasDedicatedWorkspace, NAVIGATION, navigationItemIsVisible } from './workspace.js';
 
 const NAV_ITEM_BY_ID = new Map(NAVIGATION.flatMap((group) => group.items).map((item) => [item.id, item]));
 
@@ -37,7 +37,7 @@ const NAV_ITEM_BY_ID = new Map(NAVIGATION.flatMap((group) => group.items).map((i
  */
 export function canAccessSection(sectionId, { role, hiddenModules = new Set() } = {}) {
   const item = NAV_ITEM_BY_ID.get(sectionId);
-  if (!item) return role !== 'DIRECTOR';
+  if (!item) return !hasDedicatedWorkspace(role);
   return navigationItemIsVisible(item, { role, hiddenModules });
 }
 
@@ -49,6 +49,7 @@ const HOME_QUEUES = {
   WAREHOUSE_PICKER: ['picking', 'putaway', 'transfers'],
   AUDITOR: ['reports', 'command-center'],
   DIRECTOR: ['director'],
+  PURCHASER: ['purchase-orders'],
 };
 
 export function getRoleHome(role, { hiddenModules } = {}) {

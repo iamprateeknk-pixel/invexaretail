@@ -10,6 +10,9 @@ test('each stage offers only its next moves, and only admins act', () => {
   assert.equal(poActions('ADMIN_USER', 'PARTIALLY_RECEIVED').moves[0].needsNote, true);
   assert.deepEqual(poActions('STORE_USER', 'APPROVED'), { moves: [], receive: false });
   assert.deepEqual(poActions('ADMIN', 'CLOSED').moves, []);
+  assert.deepEqual(poActions('PURCHASER', 'DRAFT').moves, []);
+  assert.deepEqual(poActions('PURCHASER', 'DRAFT', { canSubmitDraft: true }).moves.map(({ to }) => to), ['SUBMITTED']);
+  assert.deepEqual(poActions('PURCHASER', 'SUBMITTED', { canSubmitDraft: true }), { moves: [], receive: false });
 });
 
 const order = { lines: [{ id: 'l1', itemId: 'a', quantity: 10, receivedQty: 4, item: { name: 'Milk' } }, { id: 'l2', itemId: 'b', quantity: 3, receivedQty: 0 }] };

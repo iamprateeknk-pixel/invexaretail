@@ -1998,6 +1998,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/purchase-orders/workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read assigned purchasing branches, allowed draft actions and the oldest outstanding branch requests. */
+        get: operations["getPurchaserWorkspace"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/purchase-orders/deliveries": {
         parameters: {
             query?: never;
@@ -2022,7 +2039,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Plan what to buy for a location from its reorder rules, stock, open orders, transfers in transit and demand; grouped by supplier (Admin). */
+        /** Plan what to buy from reorder rules, stock, open orders, inbound transfers and demand. Purchasers can plan for their assigned locations. */
         get: operations["getPurchaseOrdersPlan"];
         put?: never;
         post?: never;
@@ -2837,7 +2854,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Move a purchase order along its lifecycle (DRAFT, SUBMITTED, APPROVED, SENT, PARTIALLY_RECEIVED, RECEIVED, CLOSED, CANCELLED). Illegal moves are refused; APPROVED also passes the value/branch approval policy gate. Admin only. */
+        /** Move a purchase order along its lifecycle. A Purchaser can submit their own draft for review. Approvals require the existing administrative role and its value and branch policy. */
         patch: operations["patchPurchaseOrdersIdStatus"];
         trace?: never;
     };
@@ -3564,7 +3581,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create one DRAFT purchase order per supplier group in a single transaction (Admin). */
+        /** Create one draft per supplier group. Purchasers must have draft access at the destination. */
         post: operations["postPurchaseOrdersPlanDraft"];
         delete?: never;
         options?: never;
@@ -5371,7 +5388,7 @@ export interface components {
             /** Format: email */
             email: string;
             /** @enum {string} */
-            role: "ADMIN" | "ADMIN_USER" | "BRANCH_MANAGER" | "STORE_USER" | "WAREHOUSE_PICKER" | "AUDITOR" | "DIRECTOR";
+            role: "ADMIN" | "ADMIN_USER" | "BRANCH_MANAGER" | "STORE_USER" | "WAREHOUSE_PICKER" | "AUDITOR" | "DIRECTOR" | "PURCHASER";
             assignedLocationIds: string[];
         };
         UserPermission: {
@@ -6177,6 +6194,23 @@ export interface components {
                 more: boolean;
                 orders: components["schemas"]["PurchaseDelivery"][];
             };
+        };
+        PurchaserWorkspace: {
+            locations: {
+                id: string;
+                name: string;
+            }[];
+            draftLocations: string[];
+            submitLocations: string[];
+            branchRequests: {
+                id: string;
+                destinationLocationId: string;
+                sourceName: string;
+                /** Format: date-time */
+                createdAt: string;
+                lines: number;
+            }[];
+            moreBranchRequests: boolean;
         };
     };
     responses: never;
@@ -9233,7 +9267,7 @@ export interface operations {
                 "application/json": {
                     name?: string;
                     /** @enum {string} */
-                    role?: "ADMIN" | "ADMIN_USER" | "BRANCH_MANAGER" | "STORE_USER" | "WAREHOUSE_PICKER" | "AUDITOR" | "DIRECTOR";
+                    role?: "ADMIN" | "ADMIN_USER" | "BRANCH_MANAGER" | "STORE_USER" | "WAREHOUSE_PICKER" | "AUDITOR" | "DIRECTOR" | "PURCHASER";
                     assignedLocationIds?: string[];
                     password?: string;
                 };
@@ -13397,6 +13431,47 @@ export interface operations {
             };
         };
     };
+    getPurchaserWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The purchasing workspace. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurchaserWorkspace"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Purchaser access is required. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A connected database is required. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     getPurchaseDeliveries: {
         parameters: {
             query?: {
@@ -13431,7 +13506,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Purchasing administration access is required. */
+            /** @description Purchasing access is required. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15512,7 +15587,7 @@ export interface operations {
                     email: string;
                     password: string;
                     /** @enum {string} */
-                    role: "ADMIN" | "ADMIN_USER" | "BRANCH_MANAGER" | "STORE_USER" | "WAREHOUSE_PICKER" | "AUDITOR" | "DIRECTOR";
+                    role: "ADMIN" | "ADMIN_USER" | "BRANCH_MANAGER" | "STORE_USER" | "WAREHOUSE_PICKER" | "AUDITOR" | "DIRECTOR" | "PURCHASER";
                     assignedLocationIds?: string[];
                 };
             };

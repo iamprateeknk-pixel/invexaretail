@@ -15,12 +15,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ItemSearchSelect } from '../../ItemSearchSelect';
 import { PurchaseDeliveries } from './PurchaseDeliveries';
+import { PurchaserQueues } from './PurchaserQueues';
 import { EmptyState, ErrorState, LoadingState, OfflineState, PermissionDeniedState } from '@/components/ui/feedback-states';
 
-function PurchasePlan({ locations, suppliers, plan, loadPurchasePlan, draftFromPlan, submitLoading }) {
+function PurchasePlan({ locations, suppliers, plan, loadPurchasePlan, draftFromPlan, submitLoading, draftLocations }) {
   const [locationId, setLocationId] = useState('');
   const [supplierId, setSupplierId] = useState('');
   const currentPlan = plan?.locationId === locationId ? plan : null;
+  const mayDraft = !draftLocations || draftLocations.includes(locationId);
   return (
     <Card>
       <CardHeader className="flex-row flex-wrap items-center justify-between gap-3 space-y-0">
@@ -51,8 +53,8 @@ function PurchasePlan({ locations, suppliers, plan, loadPurchasePlan, draftFromP
                       <SelectContent>{suppliers.filter((supplier) => !supplier.status || supplier.status === 'ACTIVE').map((supplier) => <SelectItem key={supplier.id} value={supplier.id}>{supplier.name}</SelectItem>)}</SelectContent>
                     </Select>
                   )}
-                  <Button size="sm" disabled={submitLoading || (!group.supplierId && !supplierId)}
-                    onClick={() => draftFromPlan(group, currentPlan.locationId, group.supplierId ?? supplierId)}>Create draft PO</Button>
+                  {mayDraft && <Button size="sm" disabled={submitLoading || (!group.supplierId && !supplierId)}
+                    onClick={() => draftFromPlan(group, currentPlan.locationId, group.supplierId ?? supplierId)}>Create draft PO</Button>}
                 </div>
               </div>
               <div className="divide-y">
@@ -102,15 +104,21 @@ function RegisterProblem({ title, error, onRetry }) {
 export function PurchaseOrdersPage() {
   const {
     role, newSupplier, setNewSupplier, createSupplier, submitLoading, purchaseOrderForm,
-    setPurchaseOrderForm, suppliers, locations, items, createPurchaseOrder, purchaseOrders,
+    setPurchaseOrderForm, suppliers, locations: workspaceLocations, items, createPurchaseOrder, purchaseOrders,
     openPurchaseReceipt, changePurchaseOrderStatus, purchasePlan, loadPurchasePlan, draftFromPlan,
     purchaseRegister, retryPurchaseRegister,
   } = useWorkspace();
   const { session, authToken } = useWorkspace();
-  const view = useTableView(purchaseOrders, (order) => [order.number, order.supplier?.name, order.supplierId, order.status, order.locationId, locations.find((location) => location.id === order.locationId)?.name]);
   const isAdmin = ['ADMIN', 'ADMIN_USER'].includes(role);
+  const isBuyer = role === 'PURCHASER';
+  const purchaser = purchaseRegister?.purchaser;
+  const locations = isBuyer ? purchaser?.locations ?? [] : workspaceLocations;
+  const view = useTableView(purchaseOrders, (order) => [order.number, order.supplier?.name, order.supplierId, order.status, order.locationId, locations.find((location) => location.id === order.locationId)?.name]);
   if (!purchaseRegister) return <LoadingState label="Loading purchase orders…" />;
   const { ordersError, suppliersError } = purchaseRegister;
+  if (isBuyer && purchaseRegister.purchaserError) {
+    return <RegisterProblem title="Could not load your assigned branches" error={purchaseRegister.purchaserError} onRetry={retryPurchaseRegister} />;
+  }
   if (ordersError && suppliersError) {
     return <RegisterProblem title="Could not load purchasing" error={ordersError} onRetry={retryPurchaseRegister} />;
   }
@@ -127,7 +135,9 @@ export function PurchaseOrdersPage() {
 
   return (
     <div className="space-y-6">
-      {isAdmin && suppliersError && <RegisterProblem title="Could not load suppliers" error={suppliersError} onRetry={retryPurchaseRegister} />}
+      {(isAdmin || isBuyer) && suppliersError && <RegisterProblem title="Could not load suppliers" error={suppliersError} onRetry={retryPurchaseRegister} />}
+      {isBuyer && !locations.length && <EmptyState title="No purchasing branches assigned" description="Ask your administrator for access to the branches you buy for." />}
+      {purchaser && locations.length > 0 && <PurchaserQueues workspace={purchaser} suppliers={suppliersError ? null : suppliers} />}
       {isAdmin && !suppliersError && (
         <div className="grid gap-6 xl:grid-cols-[0.8fr_1.2fr]">
           <Card>
@@ -168,11 +178,11 @@ export function PurchaseOrdersPage() {
         </div>
       )}
 
-      {isAdmin && !suppliersError && <PurchasePlan locations={locations} suppliers={suppliers} plan={purchasePlan} loadPurchasePlan={loadPurchasePlan} draftFromPlan={draftFromPlan} submitLoading={submitLoading} />}
+      {(isAdmin || (isBuyer && locations.length > 0)) && !suppliersError && <PurchasePlan locations={locations} suppliers={suppliers} plan={purchasePlan} loadPurchasePlan={loadPurchasePlan} draftFromPlan={draftFromPlan} submitLoading={submitLoading} draftLocations={isBuyer ? purchaser?.draftLocations ?? [] : undefined} />}
 
-      {isAdmin && <PurchaseDeliveries authToken={authToken} locations={locations} />}
+      {(isAdmin || (isBuyer && locations.length > 0)) && <PurchaseDeliveries authToken={authToken} locations={locations} />}
       {ordersError ? <RegisterProblem title="Could not load purchase orders" error={ordersError} onRetry={retryPurchaseRegister} /> : <>
-      <TableToolbar tableId="purchase-orders" userId={session?.user?.id} state={view.state} onChange={view.setState} defaults={DEFAULT_TABLE_STATE} searchLabel="Search purchase orders" columns={COLUMNS} exportCsv={{ filename: 'purchase-orders', columns: EXPORT_COLUMNS, rows: view.visible }} />
+      <TableToolbar tableId="purchase-orders" userId={session?.user?.id} state={view.state} onChange={view.setState} defaults={DEFAULT_TABLE_STATE} searchLabel="Search purchase orders" columns={COLUMNS} exportCsv={{ filename: 'purchase-orders', columns: EXPORT_COLUMNS, rows: view.visible }} teamViews={isBuyer ? null : undefined} />
 
       <Card>
         <CardHeader><CardTitle className="text-base">Purchase order register</CardTitle></CardHeader>
@@ -182,7 +192,9 @@ export function PurchaseOrdersPage() {
             <TableHeader><TableRow><TableHead>PO number</TableHead><TableHead>Supplier</TableHead><TableHead>Destination</TableHead><TableHead>Expected</TableHead><TableHead>Status</TableHead><TableHead className="text-right">Amount</TableHead><TableHead className="text-right">Action</TableHead></TableRow></TableHeader>
             <TableBody>
               {view.visible.length ? view.visible.map((order) => {
-                const actions = poActions(role, order.status);
+                const actions = poActions(role, order.status, {
+                  canSubmitDraft: purchaser?.submitLocations?.includes(order.locationId) && order.createdById === session?.user?.id,
+                });
                 const progress = receiptProgress(order);
                 return (
                   <TableRow key={order.id} className={view.compact ? '[&_td]:py-1' : ''}>

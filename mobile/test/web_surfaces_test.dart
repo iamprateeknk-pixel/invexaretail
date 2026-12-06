@@ -29,28 +29,30 @@ SessionController _controllerFor(String role) => SessionController(
 void main() {
   tearDown(() => debugDefaultTargetPlatformOverride = null);
 
-  testWidgets('Director home offers company overview without starting operational sync', (tester) async {
-    final requests = <Uri>[];
-    final controller = SessionController(
-      api: InvexaApi(baseUrl: 'http://api.test', httpClient: MockClient((request) async {
-        requests.add(request.url);
-        return http.Response('{}', 200);
-      })),
-      store: MemoryStore(),
-    )
-      ..user = const AuthUser(id: 'director', name: 'Director', email: 'director@retail.local', role: 'DIRECTOR')
-      ..api.token = 'jwt';
-    addTearDown(controller.dispose);
-    await controller.refreshAll();
-    controller.resumeLive();
-    await controller.flushQueue();
-    await tester.pumpWidget(MaterialApp(home: HomeShell(controller: controller)));
-    await tester.pumpAndSettle();
-    expect(find.widgetWithText(FilledButton, 'Open company overview'), findsOneWidget);
-    expect(find.byTooltip('Sign out'), findsOneWidget);
-    expect(find.byType(NavigationBar), findsNothing);
-    expect(requests, isEmpty);
-  });
+  for (final entry in {'DIRECTOR': 'Open company overview', 'PURCHASER': 'Open purchasing'}.entries) {
+    testWidgets('${entry.key} home opens the dedicated workspace without starting operational sync', (tester) async {
+      final requests = <Uri>[];
+      final controller = SessionController(
+        api: InvexaApi(baseUrl: 'http://api.test', httpClient: MockClient((request) async {
+          requests.add(request.url);
+          return http.Response('{}', 200);
+        })),
+        store: MemoryStore(),
+      )
+        ..user = AuthUser(id: 'workspace-user', name: 'Workspace user', email: 'workspace@retail.local', role: entry.key)
+        ..api.token = 'jwt';
+      addTearDown(controller.dispose);
+      await controller.refreshAll();
+      controller.resumeLive();
+      await controller.flushQueue();
+      await tester.pumpWidget(MaterialApp(home: HomeShell(controller: controller)));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(FilledButton, entry.value), findsOneWidget);
+      expect(find.byTooltip('Sign out'), findsOneWidget);
+      expect(find.byType(NavigationBar), findsNothing);
+      expect(requests, isEmpty);
+    });
+  }
 
   testWidgets('Windows item lookup keeps the label available after a printer error', (tester) async {
     const channel = MethodChannel('net.nfet.printing');

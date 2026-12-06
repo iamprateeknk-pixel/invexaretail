@@ -19,7 +19,7 @@ export function UsersSection(props) {
           <Select value={userRole} onValueChange={setUserRole}>
             <SelectTrigger><SelectValue /></SelectTrigger>
             <SelectContent>
-              {['STORE_USER', 'WAREHOUSE_PICKER', 'BRANCH_MANAGER', 'AUDITOR', 'DIRECTOR', 'ADMIN'].map((role) => (
+              {['STORE_USER', 'WAREHOUSE_PICKER', 'BRANCH_MANAGER', 'AUDITOR', 'DIRECTOR', 'PURCHASER', 'ADMIN'].map((role) => (
                 <SelectItem key={role} value={role}>{labelOf(ROLE_OPTIONS, role)}</SelectItem>
               ))}
             </SelectContent>

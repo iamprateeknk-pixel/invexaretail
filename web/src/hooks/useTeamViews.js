@@ -10,9 +10,9 @@ const SHARE_ROLES = new Set(['ADMIN', 'ADMIN_USER']);
  * entityType `TABLE:<tableId>`), so unlike personal views (browser storage) they follow the team.
  * Returns null when there is no signed-in session, so a toolbar rendered without one stays local-only.
  */
-export function useTeamViews(tableId, defaults = DEFAULT_TABLE_STATE) {
+export function useTeamViews(tableId, defaults = DEFAULT_TABLE_STATE, enabled = true) {
   const session = readPersistedSession();
-  const token = session?.token;
+  const token = enabled ? session?.token : undefined;
   const [views, setViews] = useState([]);
   const [error, setError] = useState('');
   const entityType = `TABLE:${tableId}`;

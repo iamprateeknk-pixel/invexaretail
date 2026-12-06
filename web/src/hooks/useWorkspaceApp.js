@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { getRoleHome } from '../lib/permissions';
+import { hasDedicatedWorkspace } from '../lib/workspace';
 import { useWorkspaceAuth } from './useWorkspaceAuth';
 import { useWorkspaceCounts } from './useWorkspaceCounts';
 import { useWorkspaceTransfers } from './useWorkspaceTransfers';
@@ -52,7 +53,8 @@ export function useWorkspaceApp() {
     addNotification,
   });
   const { session, authToken: sessionToken, role } = auth;
-  const authToken = role === 'DIRECTOR' ? '' : sessionToken;
+  const dedicatedWorkspace = hasDedicatedWorkspace(role);
+  const authToken = dedicatedWorkspace ? '' : sessionToken;
 
   const countDomain = useWorkspaceCounts({
     authToken,
@@ -160,7 +162,8 @@ export function useWorkspaceApp() {
   });
 
   const procurement = useWorkspaceProcurement({
-    authToken,
+    authToken: role === 'PURCHASER' ? sessionToken : authToken,
+    role,
     activeSection: core.activeSection,
     setSubmitLoading: core.setSubmitLoading,
     setModalOpen: core.setModalOpen,
@@ -366,11 +369,11 @@ export function useWorkspaceApp() {
     landingIdentity.current = identity;
     const hash = window.location.hash;
     if (hash.replace(/^#\/?/, '')) return;
-    const home = landingProfile.available || role === 'DIRECTOR' ? getRoleHome(role, { hiddenModules }) : 'dashboard';
+    const home = landingProfile.available || dedicatedWorkspace ? getRoleHome(role, { hiddenModules }) : 'dashboard';
     if (home === 'dashboard') return;
     automaticHome.current = sectionHash(home);
     setActiveSection(home, { replace: true });
-  }, [identity, role, landingProfile, hiddenModules, setActiveSection]);
+  }, [identity, role, landingProfile, hiddenModules, setActiveSection, dedicatedWorkspace]);
 
   return {
     ...auth,
