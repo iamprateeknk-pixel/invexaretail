@@ -22,6 +22,7 @@ import catalogProcurementRouter from './routes/catalog-procurement.js';
 import operationsExtensionRouter from './routes/operations-extension.js';
 import commandCenterRouter from './routes/command-center.js';
 import enterpriseAuthRouter from './routes/enterprise-auth.js';
+import warehouseWorkspaceRouter from './routes/warehouse-workspace.js';
 
 type Layer = {
   route?: { path: string | string[]; methods: Record<string, boolean> };
@@ -74,7 +75,7 @@ const routers: Array<[string, Router, string]> = [
   ['core', coreRouter, ''], ['transfers', transfersRouter, ''], ['branches', branchesRouter, ''], ['items', itemsRouter, ''],
   ['bundles', bundlesRouter, ''], ['imports', importsRouter, ''], ['reports', reportsRouter, ''], ['entities', entitiesRouter, ''],
   ['catalog-procurement', catalogProcurementRouter, ''], ['operations-extension', operationsExtensionRouter, ''],
-  ['command-center', commandCenterRouter, ''], ['auth', enterpriseAuthRouter, '/auth'],
+  ['command-center', commandCenterRouter, ''], ['warehouse-workspace', warehouseWorkspaceRouter, ''], ['auth', enterpriseAuthRouter, '/auth'],
 ];
 
 const all = new Set<string>();
