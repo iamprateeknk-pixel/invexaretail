@@ -142,7 +142,7 @@ export const NAVIGATION = [
 ];
 
 // These screens own their data queries. Startup only needs the workspace shell and location context.
-const SELF_CONTAINED_SECTIONS = new Set(['command-center', 'item-search', 'inventory-health', 'entity']);
+const SELF_CONTAINED_SECTIONS = new Set(['command-center', 'item-search', 'inventory-health', 'entity', 'expiry']);
 
 export function usesSharedWorkspaceData(section, role) {
   return !SELF_CONTAINED_SECTIONS.has(section) && !(section === 'counts' && countsBlind(role));

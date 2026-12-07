@@ -19,7 +19,7 @@ import opextRouter from './operations-extension.js';
 
 const integration = process.env.TEST_DATABASE_URL ? test : test.skip;
 
-async function withServer(run: (get: (path: string, token: string) => Promise<{ status: number; body: any }>) => Promise<void>): Promise<void> {
+async function withServer(run: (get: (path: string, token: string, input?: Record<string, unknown>) => Promise<{ status: number; body: any }>) => Promise<void>): Promise<void> {
   const app = express();
   app.use(express.json());
   app.use('/api/v1', extractToken, enforceOperationalCompanyScope);
@@ -30,8 +30,11 @@ async function withServer(run: (get: (path: string, token: string) => Promise<{ 
     server.close();
     throw new Error('failed to bind test server');
   }
-  const get = async (path: string, token: string) => {
-    const response = await fetch(`http://127.0.0.1:${address.port}/api/v1${path}`, { headers: { Authorization: `Bearer ${token}` } });
+  const get = async (path: string, token: string, input?: Record<string, unknown>) => {
+    const response = await fetch(`http://127.0.0.1:${address.port}/api/v1${path}`, {
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      ...(input ? { method: 'POST', body: JSON.stringify(input) } : {}),
+    });
     return { status: response.status, body: (await response.json().catch(() => ({}))) as any };
   };
   try {
@@ -76,5 +79,22 @@ integration('expiry alerts and board return only the caller\u2019s company rows 
     assert.equal(board.status, 200, JSON.stringify(board.body));
     assert.ok(JSON.stringify(board.body).includes(a.itemId), 'the caller\u2019s stock is on the board');
     assert.ok(!JSON.stringify(board.body).includes(b.itemId), 'the other company\u2019s stock must not appear on the board');
+
+    const archived = await seedCompanyStock(companyA, locationId, expiry);
+    await prisma.item.update({ where: { id: archived.itemId, companyId: companyA }, data: { status: 'ARCHIVED' } });
+    const workspace = await get(`/expiry-board?locationId=${locationId}&view=workspace`, token);
+    assert.equal(workspace.status, 200, JSON.stringify(workspace.body));
+    assert.deepEqual(workspace.body.board.lots.map((lot: { itemId: string }) => lot.itemId), [a.itemId]);
+    const legacy = await get(`/expiry-board?locationId=${locationId}`, token);
+    assert.equal(legacy.body.board.lots.length, 2, 'legacy board still includes archived stock');
+
+    const input = { ...a, locationId, reason: 'Damaged lot verified' };
+    for (const quantity of [0, '', -1, null, true, 'invalid']) {
+      const rejected = await get('/expiry-write-off', token, { ...input, quantity });
+      assert.equal(rejected.status, 400, JSON.stringify(rejected.body));
+    }
+    const ledger = await prisma.stockLedger.findFirstOrThrow({ where: { ...a, locationId, companyId: companyA } });
+    assert.equal(Number(ledger.onHand), 5);
+
   });
 });

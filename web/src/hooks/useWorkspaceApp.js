@@ -175,11 +175,10 @@ export function useWorkspaceApp() {
 
   const expiry = useWorkspaceExpiry({
     authToken,
+    identity: workspaceSessionIdentity(session),
     locationId: core.locationId,
     items: core.items,
     locations: core.locations,
-    setItems: core.setItems,
-    setStockRows: core.setStockRows,
     setTransfers,
     setPurchaseOrderForm,
     navigateTo: core.navigateTo,
@@ -294,7 +293,7 @@ export function useWorkspaceApp() {
     showToast,
   });
 
-  const { markNotificationRead, liveStatus, campaignRevision, countWorkRevision, liveRevision, landingProfile, sharedStatus, sharedError } = useWorkspaceHydration({
+  const { markNotificationRead, liveStatus, campaignRevision, countWorkRevision, expiryRevision, liveRevision, landingProfile, sharedStatus, sharedError } = useWorkspaceHydration({
     activeSection: core.activeSection,
     authToken,
     profileToken: sessionToken,
@@ -451,6 +450,7 @@ export function useWorkspaceApp() {
     liveStatus,
     campaignRevision,
     liveRevision,
+    expiryRevision,
     mobileNavOpen: core.mobileNavOpen,
     modalOpen: core.modalOpen,
     moduleWarning: core.moduleWarning,

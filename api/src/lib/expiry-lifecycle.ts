@@ -13,6 +13,9 @@ import {
   type Role,
 } from './repository.js';
 import { listStockForLocation } from './repositories/stock-repository.js';
+import { visibleItems } from './item-master.js';
+import { hidesZeroStockForRole } from './inventory.js';
+import { itemsForCompany } from './saas/tenant-scope.js';
 import type { TenantContext } from './tenant-context.js';
 import type { StockMovementRecord } from './stock-ledger.js';
 
@@ -41,11 +44,13 @@ export function parseWriteOffReason(value: unknown): string {
   return reason;
 }
 
-export async function buildLocationExpiryBoard(ctx: TenantContext, locationId: string, now = new Date()): Promise<ExpiryBoard> {
-  const items = listItems();
+export async function buildLocationExpiryBoard(ctx: TenantContext, locationId: string, now = new Date(), workspaceView = false): Promise<ExpiryBoard> {
+  const catalogue = listItems();
+  const items = workspaceView ? visibleItems(ctx.role, itemsForCompany(ctx.companyId, catalogue)) : catalogue;
   // Phase 5 step 11: board stock comes through the stock repository
   // (tenant-scoped in both modes), not the raw snapshot accessor.
-  const stock = await listStockForLocation(ctx, locationId);
+  const rows = await listStockForLocation(ctx, locationId);
+  const stock = workspaceView && hidesZeroStockForRole(ctx.role) ? rows.filter((row) => row.onHand > (row.reserved ?? 0)) : rows;
   return buildExpiryBoard({
     items,
     lots: items.flatMap((item) => item.lots),

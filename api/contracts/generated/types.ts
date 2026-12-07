@@ -11171,6 +11171,8 @@ export interface operations {
         parameters: {
             query: {
                 locationId: string;
+                /** @description Apply the workspace catalogue and stock visibility rules for the caller. */
+                view?: "workspace";
             };
             header?: never;
             path?: never;
