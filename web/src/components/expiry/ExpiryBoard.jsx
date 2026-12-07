@@ -15,6 +15,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { itemFieldCell } from '@/hooks/useItemFieldValues';
 import { formatStockFormulaValue } from '@/lib/stock-table';
+import { canCreateTransfer } from '@/lib/transfer-lifecycle';
 import { DEFAULT_LOT_COLUMNS, lotFormulaValue } from '@/lib/lots-table';
 import {
   filterExpiryLots,
@@ -97,7 +98,8 @@ export default function ExpiryBoard({
   const [filter, setFilter] = useState('action');
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('all');
-  const [selected, setSelected] = useState(null);
+  const [selectedId, setSelectedId] = useState(null);
+  const selected = lots.find(({ id }) => id === selectedId);
   const [expiryDraft, setExpiryDraft] = useState('');
   const [writeOffOpen, setWriteOffOpen] = useState(false);
   const [writeOffQty, setWriteOffQty] = useState('');
@@ -111,14 +113,17 @@ export default function ExpiryBoard({
     [lots, filter, search, category],
   );
   const shownLots = visibleLots.slice(0, QUEUE_LIMIT);
+  const writeOffQuantity = Number(writeOffQty);
+  const validWriteOffQuantity = Boolean(selected && Number.isFinite(writeOffQuantity) && writeOffQuantity > 0 && writeOffQuantity <= selected.quantity);
 
   function openLot(lot) {
-    setSelected(lot);
+    setSelectedId(lot.id);
+    setWriteOffOpen(false);
     setExpiryDraft(toDateInput(lot.expiryDate));
   }
 
   function closeLot() {
-    setSelected(null);
+    setSelectedId(null);
     setWriteOffOpen(false);
   }
 
@@ -273,10 +278,13 @@ export default function ExpiryBoard({
                   </div>
                 ) : null}
                 <div className="grid gap-2">
-                  <Button type="button" variant="outline" onClick={() => onStartTransfer?.(selected)}>
+                  {canCreateTransfer(role) && <Button type="button" variant="outline" disabled={loading} onClick={() => {
+                    closeLot();
+                    onStartTransfer?.(selected);
+                  }}>
                     <Truck className="size-4" />
                     Start FEFO transfer
-                  </Button>
+                  </Button>}
                   {canAdmin ? (
                     <Button
                       type="button"
@@ -315,7 +323,7 @@ export default function ExpiryBoard({
         </SheetContent>
       </Sheet>
 
-      <Dialog open={writeOffOpen} onOpenChange={setWriteOffOpen}>
+      <Dialog open={writeOffOpen && Boolean(selected)} onOpenChange={setWriteOffOpen}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Write off expired stock</DialogTitle>
@@ -338,11 +346,9 @@ export default function ExpiryBoard({
             <Button
               type="button"
               variant="destructive"
-              disabled={loading || writeOffReason.trim().length < 5}
+              disabled={loading || !validWriteOffQuantity || writeOffReason.trim().length < 5}
               onClick={async () => {
-                await onWriteOff?.(selected, Number(writeOffQty), writeOffReason.trim());
-                setWriteOffOpen(false);
-                closeLot();
+                if (await onWriteOff?.(selected, writeOffQuantity, writeOffReason.trim())) closeLot();
               }}
             >
               Post write-off

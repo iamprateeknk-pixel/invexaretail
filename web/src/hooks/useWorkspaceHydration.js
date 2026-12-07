@@ -185,7 +185,10 @@ export function useWorkspaceHydration({
     const firstItem = itemsResponse.items[0];
     const firstLot = firstItem?.lots?.[0];
     if (firstItem && firstLot) {
-      setTransferForm((current) => ({ ...current, itemId: firstItem.id, lotId: firstLot.id }));
+      setTransferForm((current) => itemsResponse.items.some((item) => item.id === current.itemId
+        && item.lots?.some((lot) => lot.id === current.lotId))
+        ? current
+        : { ...current, itemId: firstItem.id, lotId: firstLot.id });
     }
   }
   loadAppDataRef.current = hydrateWorkspace;
@@ -252,6 +255,7 @@ export function useWorkspaceHydration({
   // Bumped on campaign.changed so the campaign panel (which owns its own data) refetches.
   const [campaignRevision, setCampaignRevision] = useState(0);
   const [countWorkRevision, setCountWorkRevision] = useState(0);
+  const [expiryRevision, setExpiryRevision] = useState(0);
   // Bumped on every batch of live events so panels that own their data (import control center) refetch.
   const [liveRevision, setLiveRevision] = useState(0);
   const latest = useRef({});
@@ -266,6 +270,9 @@ export function useWorkspaceHydration({
     if (slices.has('campaigns')) setCampaignRevision((value) => value + 1);
     if (['full', 'assignments', 'counts', 'stock', 'items'].some((slice) => slices.has(slice))) {
       setCountWorkRevision((value) => value + 1);
+    }
+    if (slices.has('full') || slices.has('stock') || slices.has('items')) {
+      setExpiryRevision((value) => value + 1);
     }
     if (!latest.current.sharedReady) return;
     if (slices.has('full')) {
@@ -394,7 +401,7 @@ export function useWorkspaceHydration({
     }
   }
 
-  return { markNotificationRead, liveStatus, campaignRevision, countWorkRevision, liveRevision, sharedStatus,
+  return { markNotificationRead, liveStatus, campaignRevision, countWorkRevision, expiryRevision, liveRevision, sharedStatus,
     sharedError: sharedStatus === 'error' ? sharedData.error : '',
     landingProfile: landingProfile?.token === profileToken ? landingProfile : null };
 }

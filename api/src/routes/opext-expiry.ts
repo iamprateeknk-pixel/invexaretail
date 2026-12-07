@@ -14,6 +14,8 @@ import { databaseEnabled, persistAudit } from '../lib/persistence.js';
 import { maybeEmitStockLow } from '../lib/webhook-dispatcher.js';
 import { DEFAULT_COMPANY_ID } from '../lib/saas/tenant-scope.js';
 import { postInventoryMovementInTransaction } from '../lib/inventory-posting-service.js';
+import { seesInactiveItems } from '../lib/item-master.js';
+import { hidesZeroStockForRole } from '../lib/inventory.js';
 import { STUDIO_EXPIRY_SOURCE } from '../lib/studio-expiry-sweep.js';
 import { tenantContextOf, canAccessLocation } from './opext-shared.js';
 
@@ -87,16 +89,26 @@ router.get('/expiry-board', async (req, res) => {
   const locationId = typeof req.query.locationId === 'string' ? req.query.locationId : '';
   if (!locationId) return res.status(400).json({ message: 'locationId is required.' });
   if (!canAccessLocation(req, locationId)) return res.status(403).json({ message: 'Location access denied.' });
+  const ctx = tenantContextOf(req);
+  const workspaceView = req.query.view === 'workspace';
   if (!databaseEnabled) {
-    return res.json({ board: await buildLocationExpiryBoard(tenantContextOf(req), locationId) });
+    return res.json({ board: await buildLocationExpiryBoard(ctx, locationId, new Date(), workspaceView) });
   }
-  const ledger = await prisma.stockLedger.findMany({
-    where: { companyId: req.companyId ?? DEFAULT_COMPANY_ID, locationId, onHand: { gt: 0 } },
+  const rows = await prisma.stockLedger.findMany({
+    where: {
+      companyId: ctx.companyId,
+      locationId,
+      onHand: { gt: 0 },
+      ...(workspaceView && { item: { status: seesInactiveItems(ctx.role) ? { not: 'ARCHIVED' } : 'ACTIVE' } }),
+    },
     include: {
       lot: { select: { id: true, lotNo: true, status: true, expiryDate: true, attributes: true } },
       item: { select: { id: true, code: true, name: true, category: true, subcategory: true, company: true, unit: true } },
     },
   });
+  const ledger = workspaceView && hidesZeroStockForRole(ctx.role)
+    ? rows.filter((row) => Number(row.onHand) > Number(row.reserved))
+    : rows;
   const board = ledger.length
     ? buildExpiryBoard({
         items: ledger.map((row) => row.item),
@@ -127,7 +139,11 @@ router.post('/expiry-write-off', async (req, res) => {
   const locationId = typeof req.body.locationId === 'string' ? req.body.locationId : '';
   if (!itemId || !lotId || !locationId) return res.status(400).json({ message: 'itemId, lotId and locationId are required.' });
   if (!canAccessLocation(req, locationId)) return res.status(403).json({ message: 'Location access denied.' });
-  const requestedQty = Number(req.body.quantity);
+  const rawQuantity = req.body.quantity;
+  const requestedQty = typeof rawQuantity === 'number' || typeof rawQuantity === 'string' ? Number(rawQuantity) : NaN;
+  if (rawQuantity !== undefined && (!Number.isFinite(requestedQty) || requestedQty <= 0)) {
+    return res.status(400).json({ message: 'Write-off quantity must be a positive number.' });
+  }
   if (!databaseEnabled) {
     try {
       const result = writeOffExpiryLot({

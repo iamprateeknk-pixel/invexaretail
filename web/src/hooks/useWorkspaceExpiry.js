@@ -1,28 +1,20 @@
 import { apiRequest } from '../lib/api-client';
-import { normalizeStockRows, normalizeTransfers } from '../lib/workspace';
+import { normalizeTransfers } from '../lib/workspace';
+import { useRef } from 'react';
 
 export function useWorkspaceExpiry({
   authToken,
+  identity,
   locationId,
   items,
   locations,
-  setItems,
-  setStockRows,
   setTransfers,
   setPurchaseOrderForm,
   navigateTo,
   setSubmitLoading,
   showToast,
 }) {
-  async function refreshStockAndItems() {
-    const headers = { Authorization: `Bearer ${authToken}` };
-    const [itemsResponse, stockResponse] = await Promise.all([
-      apiRequest('/api/v1/items', { headers }),
-      apiRequest(`/api/v1/stock/${locationId}`, { headers }),
-    ]);
-    if (itemsResponse.items) setItems(itemsResponse.items);
-    setStockRows(normalizeStockRows(stockResponse.items ?? [], itemsResponse.items ?? items));
-  }
+  const writeOffAttempt = useRef(null);
 
   async function setLotExpiryDate(lot, expiryDate) {
     try {
@@ -32,33 +24,35 @@ export function useWorkspaceExpiry({
         headers: { Authorization: `Bearer ${authToken}` },
         body: JSON.stringify({ expiryDate }),
       });
-      await refreshStockAndItems();
       showToast(`Expiry date saved for lot ${lot.lotNo}.`, 'success');
+      return true;
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Unable to save expiry date.', 'error');
+      return false;
     } finally {
       setSubmitLoading(false);
     }
   }
 
   async function writeOffExpiryLot(lot, quantity, reason) {
+    if (!Number.isFinite(quantity) || quantity <= 0 || quantity > lot.quantity || reason.trim().length < 5) return false;
+    const payload = { itemId: lot.itemId, lotId: lot.lotId, locationId: lot.locationId || locationId, quantity, reason: reason.trim() };
+    const intent = JSON.stringify([identity, payload]);
+    if (writeOffAttempt.current?.intent !== intent) writeOffAttempt.current = { intent, id: crypto.randomUUID() };
+    const attempt = writeOffAttempt.current;
     try {
       setSubmitLoading(true);
       await apiRequest('/api/v1/expiry-write-off', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${authToken}` },
-        body: JSON.stringify({
-          itemId: lot.itemId,
-          lotId: lot.lotId,
-          locationId: lot.locationId || locationId,
-          quantity,
-          reason,
-        }),
+        headers: { Authorization: `Bearer ${authToken}`, 'X-Mutation-Id': attempt.id },
+        body: JSON.stringify(payload),
       });
-      await refreshStockAndItems();
+      if (writeOffAttempt.current === attempt) writeOffAttempt.current = null;
       showToast(`Wrote off ${quantity} from lot ${lot.lotNo}.`, 'success');
+      return true;
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Unable to write off expired stock.', 'error');
+      return false;
     } finally {
       setSubmitLoading(false);
     }
@@ -72,10 +66,11 @@ export function useWorkspaceExpiry({
         headers: { Authorization: `Bearer ${authToken}` },
         body: JSON.stringify({ status }),
       });
-      await refreshStockAndItems();
       showToast(status === 'AVAILABLE' ? `Lot ${lot.lotNo} is available again.` : `Lot ${lot.lotNo} marked ${status.toLowerCase()}.`, 'success');
+      return true;
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Unable to update lot status.', 'error');
+      return false;
     } finally {
       setSubmitLoading(false);
     }

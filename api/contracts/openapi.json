@@ -13327,6 +13327,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "description": "Apply the workspace catalogue and stock visibility rules for the caller.",
+            "schema": {
+              "type": "string",
+              "enum": ["workspace"]
+            }
           }
         ]
       }

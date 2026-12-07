@@ -16,7 +16,7 @@ The [navigation catalog][navigation] defines which roles and entitlements can se
 | `#/inventory-health` | [Inventory health][inventory-health] | [Reports API][reports-api] | Shared navigation and route permission gate | Scoped risk filters, partial data and drill-down review |
 | `#/stock-update` | [Stock update][stock-update] | [Stock and import commands][core-imports] | [Route validation][validation] | Offline recovery, conflict and action-rights review |
 | `#/import-wizard` | [ERP file import][import-wizard] | [Staged imports][imports] | [Import and reversal journey][g10] · G10 | Hosted run with operator review of rejected rows |
-| `#/expiry` | [Lots and expiry][expiry] | [Operational insights][core-insights] and [operations][operations] | [PostgreSQL expiry alerts][expiry-api] | Accessible expiry filter and exception-resolution journey |
+| `#/expiry` | [Lots and expiry][expiry] | [Operational insights][core-insights] and [operations][operations] | [PostgreSQL expiry alerts][expiry-api] | [Scoped queue, retry and write-off journey][expiry-browser] |
 | `#/catalog` | [Tags and custom fields][catalog] | [Catalogue][core-catalog] | [Tenant-scoped item repository][item-repo] | Keyboard field editor, validation and tenant policy acceptance |
 | `#/counts` | [Stock counts][counts] | [Counts][core-counts] | [Mobile blind count and retry][roles] · [Hosted stocktake scenario][g03] | Signed-device restart, recount and independent approval acceptance |
 | `#/campaigns` | [Auto stock take][campaigns] | [Stocktake campaign routes][campaign-api] | [Assignment planning][campaign-tests] | Full campaign lifecycle with supervised closure and staffing |
@@ -65,6 +65,7 @@ The per-screen sign-off still needs approved designs, action-rights and validati
 [stock-update]: ../../web/src/components/workspace/pages/StockUpdatePage.jsx
 [import-wizard]: ../../web/src/components/workspace/pages/ImportWizardPage.jsx
 [expiry]: ../../web/src/components/workspace/pages/ExpiryPage.jsx
+[expiry-browser]: ../../web/e2e/expiry-workspace.spec.js
 [catalog]: ../../web/src/components/workspace/pages/CatalogPage.jsx
 [counts]: ../../web/src/components/workspace/pages/CountsPage.jsx
 [campaigns]: ../../web/src/components/workspace/pages/CampaignsPage.jsx
