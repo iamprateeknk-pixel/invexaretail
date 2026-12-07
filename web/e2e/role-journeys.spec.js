@@ -324,6 +324,76 @@ test('catalogue version waits do not delay branch work or the scoped startup pro
   }
 });
 
+test('command center and item search leave the full catalogue cold until a dependent screen opens', async ({ page }) => {
+  await mockApi(page, 'ADMIN');
+  await page.route('**/api/v1/workspace/bootstrap', (route) =>
+    route.fulfill({ json: { profile: { pack: { hide: [] } } } }));
+  const catalogueRequests = [];
+  const sharedReads = new Set();
+  page.on('request', (request) => {
+    const { pathname } = new URL(request.url());
+    if (['/api/v1/items/version', '/api/v1/counts', '/api/v1/transfers/list', '/api/v1/dashboard'].includes(pathname)) {
+      sharedReads.add(pathname);
+    }
+  });
+  let firstCatalogueResponse = true;
+  await page.route('**/api/v1/items', (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    catalogueRequests.push(new URL(route.request().url()).pathname);
+    if (firstCatalogueResponse) {
+      firstCatalogueResponse = false;
+      return route.fulfill({ status: 503, json: { error: 'Catalogue temporarily unavailable' } });
+    }
+    return route.fallback();
+  });
+  await page.goto('/');
+  await submitSignIn(page);
+  await expect(page.getByText('Needs attention now', { exact: true })).toBeVisible();
+  await page.evaluate(() => { window.location.hash = '/item-search'; });
+  await expect(page.getByRole('heading', { name: 'Select an item' })).toBeVisible();
+  expect(catalogueRequests).toEqual([]);
+  expect([...sharedReads]).toEqual([]);
+
+  await page.evaluate(() => { window.location.hash = '/counts'; });
+  await expect(page.getByRole('heading', { name: 'Could not load workspace data' })).toBeVisible();
+  await page.getByRole('button', { name: 'Try again', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Stock Taking Command Center' })).toBeVisible();
+  expect(catalogueRequests).toHaveLength(2);
+});
+
+test('the transfer shortcut loads its catalogue before opening the form', async ({ page }) => {
+  await mockApi(page, 'ADMIN');
+  await page.route('**/api/v1/workspace/bootstrap', (route) =>
+    route.fulfill({ json: { profile: { pack: { hide: [] } } } }));
+  let releaseCatalogue;
+  const catalogueReply = new Promise((resolve) => { releaseCatalogue = resolve; });
+  let catalogueRequested = false;
+  await page.route('**/api/v1/items', async (route) => {
+    catalogueRequested = true;
+    await catalogueReply;
+    await route.fallback();
+  });
+  try {
+    await page.goto('/');
+    await submitSignIn(page);
+    await expect(page.getByText('Needs attention now', { exact: true })).toBeVisible();
+    expect(catalogueRequested).toBe(false);
+    await page.keyboard.press('Control+k');
+    const commandSearch = page.getByRole('combobox', { name: 'Quick command search' });
+    await commandSearch.fill('Create stock transfer');
+    await expect(commandSearch).toHaveAttribute('aria-activedescendant', 'command-transfer');
+    await commandSearch.press('Enter');
+    await expect.poll(() => catalogueRequested).toBe(true);
+    await expect(page.getByRole('region', { name: 'Preparing your action' })).toBeVisible();
+    releaseCatalogue();
+    const form = page.getByRole('dialog', { name: 'Create Transfer Request' });
+    await expect(form).toBeVisible();
+    await expect(form.getByText('Rice 5kg (SKU-1)')).toBeVisible();
+  } finally {
+    releaseCatalogue();
+  }
+});
+
 test('an explicit deep link survives sign-in and still enforces route permission', async ({ page }) => {
   await signIn(page, 'STORE_USER', '/#/approvals');
   await expect(page.getByText('Access restricted')).toBeVisible();

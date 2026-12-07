@@ -59,7 +59,7 @@ export function useWorkspaceAuth({ loadAppData, onLogout, setLoading, addNotific
     });
     setLoading(true);
     try {
-      await loadAppData(login.token, login.user.role);
+      await loadAppData(login.token, login.user.role, { startup: true });
     } finally {
       setLoading(false);
     }
@@ -230,7 +230,7 @@ export function useWorkspaceAuth({ loadAppData, onLogout, setLoading, addNotific
           if (refreshed) token = refreshed;
         }
         if (cancelled) return;
-        await loadAppData(token, session.user?.role ?? role);
+        await loadAppData(token, session.user?.role ?? role, { startup: true });
       } catch (error) {
         if (cancelled) return;
         let refreshed = null;
@@ -245,7 +245,7 @@ export function useWorkspaceAuth({ loadAppData, onLogout, setLoading, addNotific
         if (cancelled) return;
         if (refreshed && !cancelled) {
           try {
-            await loadAppData(refreshed, session.user?.role ?? role);
+            await loadAppData(refreshed, session.user?.role ?? role, { startup: true });
             return;
           } catch (retryError) {
             if (!shouldClearSessionOnHydrateFailure(retryError, false) || cancelled) return;

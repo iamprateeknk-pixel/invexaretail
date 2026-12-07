@@ -56,6 +56,10 @@ export function clearPersistedSession() {
   emitPersistedSession(null);
 }
 
+export function workspaceSessionIdentity(session) {
+  return session?.user?.id ? JSON.stringify([session.user.companyId, session.user.id, session.user.role]) : null;
+}
+
 export function isAuthSessionPath(path) {
   return AUTH_SESSION_PATHS.some((prefix) => path === prefix || path.startsWith(`${prefix}?`));
 }
