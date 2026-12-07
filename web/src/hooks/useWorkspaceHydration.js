@@ -68,7 +68,14 @@ export function useWorkspaceHydration({
       });
       setLandingProfile({ token: profileToken, available: Boolean(profile) });
     };
-    apiRequest('/api/v1/workspace/profile', { headers, signal: profileController.signal })
+    const profileOptions = { headers, signal: profileController.signal };
+    apiRequest('/api/v1/workspace/bootstrap', profileOptions)
+      .catch((error) => {
+        // Keep the legacy profile available when rolling upgrades or runtime read failures prevent bootstrap.
+        if (error.status === 404 || error.status >= 500) return null;
+        throw error;
+      })
+      .then((bootstrap) => bootstrap?.profile ?? apiRequest('/api/v1/workspace/profile', profileOptions))
       .then(finishProfile, () => finishProfile(null))
       .finally(() => window.clearTimeout(profileTimeout));
     if (authToken) {
@@ -86,19 +93,21 @@ export function useWorkspaceHydration({
   async function hydrateWorkspace(token, currentRole) {
     if (hasDedicatedWorkspace(currentRole)) return;
     const headers = { Authorization: `Bearer ${token}` };
-    // Read before the catalogue itself so a change landing in between is caught by the next check.
-    itemsVersion.current = await fetchCatalogueVersion(headers);
-    // Independent resources load together so login does not pay an extra network round-trip.
-    const [locationsResponse, itemsResponse, countsResponse, transfersResponse, dashboardResponse] = await Promise.all([
+    const countManager = isCountManager(currentRole);
+    // Only the catalogue waits for its version. Independent startup reads can use that same network round-trip.
+    const catalogue = fetchCatalogueVersion(headers).then(async (version) => ({
+      version,
+      items: (await apiRequest('/api/v1/items', { headers })).items,
+    }));
+    const [
+      locationsResponse, itemsResponse, countsResponse, transfersResponse, dashboardResponse,
+      auditResponse, pickerResponse, assignmentsResponse, storeUsersResponse,
+    ] = await Promise.all([
       apiRequest('/api/v1/locations', { headers }),
-      apiRequest('/api/v1/items', { headers }),
+      catalogue,
       apiRequest('/api/v1/counts', { headers }),
       apiRequest('/api/v1/transfers/list', { headers }),
       apiRequest('/api/v1/dashboard', { headers }),
-    ]);
-    const visibleLocations = locationsResponse.locations ?? [];
-    const countManager = isCountManager(currentRole);
-    const [auditResponse, pickerResponse, assignmentsResponse, storeUsersResponse] = await Promise.all([
       ['ADMIN', 'AUDITOR'].includes(currentRole) ? apiRequest('/api/v1/audit', { headers }) : Promise.resolve({ events: [] }),
       ['ADMIN', 'WAREHOUSE_PICKER'].includes(currentRole) ? apiRequest('/api/v1/picker-tasks', { headers }) : Promise.resolve({ tasks: [] }),
       ['STORE_USER', 'WAREHOUSE_PICKER'].includes(currentRole)
@@ -108,6 +117,8 @@ export function useWorkspaceHydration({
           : Promise.resolve({ assignments: [] }),
       countManager ? apiRequest('/api/v1/users', { headers }) : Promise.resolve({ users: [] }),
     ]);
+    itemsVersion.current = itemsResponse.version;
+    const visibleLocations = locationsResponse.locations ?? [];
     const selectedLocation = visibleLocations.some((location) => location.id === locationId)
       ? locationId
       : visibleLocations[0]?.id;

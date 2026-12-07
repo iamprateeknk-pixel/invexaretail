@@ -33,6 +33,7 @@ export const CORE_ROUTES: string[] = [
   'GET /locations',
   'GET /industries',
   'GET /workspace/profile',
+  'GET /workspace/bootstrap',
   'GET /runtime/config',
   'GET /studio-release-review',
   'POST /studio-release-review',

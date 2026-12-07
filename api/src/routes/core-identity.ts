@@ -21,7 +21,10 @@ import { findUserById, listUsers, locations, saveCompanyProfile, users, type Loc
 import { databaseEnabled, persistCompanyProfile, persistLocationCreate, persistLocationDelete, persistLocationUpdate, persistUserCreate, persistUserDelete, persistUserUpdate } from '../lib/persistence.js';
 import { applyIndustryPack, getActiveWorkflow, getIndustryPack, listIndustryCatalog, resolveIndustryKey, toWorkspacePackView } from '../lib/industry-packs.js';
 import { prisma } from '../lib/db.js';
-import { PERMISSION_ACTIONS, PERMISSION_MODULES } from '../lib/access-control.js';
+import { sendError } from '../lib/errors.js';
+import { readStudioRuntime } from '../lib/saas/studio-versions.js';
+import { PERMISSION_ACTIONS, PERMISSION_MODULES, workspaceReadPermissions } from '../lib/access-control.js';
+import { countMyOpenAssignments } from '../lib/repositories/count-assignment-repository.js';
 import { listLocationsForCompany } from '../lib/repositories/location-repository.js';
 import { listUsersForCompany } from '../lib/repositories/user-repository.js';
 import { accessContext, tenantContext, firstParam, VALID_ROLES, EMAIL_PATTERN, requireAdmin, companyProfileFor } from './core-shared.js';
@@ -158,11 +161,14 @@ router.get('/users', async (req: Request, res: Response) => {
   });
 });
 
+async function visibleLocations(req: Request) {
+  const context = accessContext(req.user!);
+  return (await listLocationsForCompany(tenantContext(req))).filter((location) => canAccessLocation(context, location.id));
+}
+
 // Database-first slice 1: read through the scoped location repository (Postgres in database mode).
 router.get('/locations', async (req: Request, res: Response) => {
-  const context = accessContext(req.user!);
-  const visible = (await listLocationsForCompany(tenantContext(req))).filter((location) => canAccessLocation(context, location.id));
-
+  const visible = await visibleLocations(req);
   return res.json({ locations: visible, activeLocationId: visible[0]?.id ?? null });
 });
 
@@ -184,12 +190,11 @@ router.get('/industries', (_req: Request, res: Response) => {
   });
 });
 
-router.get('/workspace/profile', (req: Request, res: Response) => {
-  const companyId = req.companyId || DEFAULT_COMPANY_ID;
+function workspaceProfile(companyId: string) {
   const company = companyProfileFor(companyId);
   const pack = getIndustryPack(company.industryKey ?? company.industry);
   const view = toWorkspacePackView(pack);
-  return res.json({
+  return {
     name: company.name,
     industry: company.industry ?? pack.label,
     industryKey: pack.key,
@@ -198,13 +203,45 @@ router.get('/workspace/profile', (req: Request, res: Response) => {
       hide: [...new Set([...view.hide, ...hiddenNavigationForCompany(companyId)])],
     },
     workflow: getActiveWorkflow(companyId),
-  });
+  };
+}
+
+router.get('/workspace/profile', (req: Request, res: Response) =>
+  res.json(workspaceProfile(req.companyId || DEFAULT_COMPANY_ID)));
+
+router.get('/workspace/bootstrap', async (req: Request, res: Response) => {
+  const scope = tenantContext(req);
+  try {
+    const [operationalLocations, runtime, permissions] = await Promise.all([
+      visibleLocations(req),
+      readStudioRuntime(controlPlane, scope.companyId, scope.role),
+      workspaceReadPermissions(scope.userId, scope.role),
+    ]);
+    const locations = operationalLocations.filter(({ id }) => permissions.location(id));
+    const assignedStockCounts = isCountWorkerRole(scope.role)
+      ? await countMyOpenAssignments(scope, locations.filter(({ id }) => permissions.count(id)).map(({ id }) => id))
+      : 0;
+
+    return res.set('Cache-Control', 'no-store').json({
+      role: scope.role,
+      locations,
+      activeLocationId: locations[0]?.id ?? null,
+      profile: workspaceProfile(scope.companyId),
+      policyVersion: runtime.version,
+      featureFlags: runtime.modules,
+      taskSummary: { assignedStockCounts },
+    });
+  } catch (error) {
+    if (error instanceof ControlPlaneError && error.status === 404) {
+      return sendError(res, 404, 'NOT_FOUND', 'Workspace policy is unavailable.');
+    }
+    throw error;
+  }
 });
 
 router.get('/runtime/config', async (req: Request, res: Response) => {
   const companyId = req.companyId || DEFAULT_COMPANY_ID;
   const role = req.user?.role ?? 'ADMIN';
-  const { readStudioRuntime } = await import('../lib/saas/studio-versions.js');
   const { issueMobilePermit, WAREHOUSE_OFFLINE_SCOPES } = await import('../lib/saas/mobile-offline-permits.js');
   const runtime = await readStudioRuntime(controlPlane, companyId, role);
   const caller = req.user ? { userId: req.user.id, companyId, role: req.user.role } : null;

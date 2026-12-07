@@ -273,6 +273,8 @@ test('the initial route waits for company navigation, independently of slow oper
     await profileReady;
     await route.fulfill({ json: { pack: { hide: ['picking'] } } });
   });
+  await page.route('**/api/v1/workspace/bootstrap', (route) =>
+    route.fulfill({ status: 404, json: { error: 'Not found' } }));
   await page.route('**/api/v1/items', (route) => route.abort());
   await page.goto('/');
   await submitSignIn(page);
@@ -281,6 +283,45 @@ test('the initial route waits for company navigation, independently of slow oper
   openProfile();
   await expect.poll(() => currentSection(page)).toBe('putaway');
   await expect(rail(page).getByRole('button', { name: 'Picking & receiving' })).toHaveCount(0);
+});
+
+test('catalogue version waits do not delay branch work or the scoped startup profile', async ({ page }) => {
+  await mockApi(page, 'WAREHOUSE_PICKER');
+  let releaseVersion;
+  const versionReply = new Promise((resolve) => { releaseVersion = resolve; });
+  let catalogueRequested = false;
+  let locationsRequested = false;
+  let legacyProfileRequested = false;
+  await page.route('**/api/v1/items/version', async (route) => {
+    await versionReply;
+    await route.fulfill({ json: { version: 'fixture' } });
+  });
+  await page.route('**/api/v1/items', (route) => {
+    catalogueRequested = true;
+    return route.fallback();
+  });
+  await page.route('**/api/v1/locations', (route) => {
+    locationsRequested = true;
+    return route.fallback();
+  });
+  await page.route('**/api/v1/workspace/profile', (route) => {
+    legacyProfileRequested = true;
+    return route.fallback();
+  });
+  await page.route('**/api/v1/workspace/bootstrap', (route) =>
+    route.fulfill({ json: { profile: { pack: { hide: ['picking'] } } } }));
+  try {
+    await page.goto('/');
+    await submitSignIn(page);
+    await expect.poll(() => currentSection(page)).toBe('putaway');
+    await expect.poll(() => locationsRequested).toBe(true);
+    expect(catalogueRequested).toBe(false);
+    expect(legacyProfileRequested).toBe(false);
+    releaseVersion();
+    await expect.poll(() => catalogueRequested).toBe(true);
+  } finally {
+    releaseVersion();
+  }
 });
 
 test('an explicit deep link survives sign-in and still enforces route permission', async ({ page }) => {

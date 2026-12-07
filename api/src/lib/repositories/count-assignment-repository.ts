@@ -29,6 +29,25 @@ function assignmentRowToRecord(row: {
   };
 }
 
+/** Count only the caller's assigned work at locations already authorised for this request. */
+export async function countMyOpenAssignments(ctx: TenantContext, allowedLocationIds: readonly string[]): Promise<number> {
+  if (!allowedLocationIds.length) return 0;
+  if (databaseEnabled) {
+    return prisma.countAssignment.count({
+      where: {
+        tenantId: ctx.tenantId,
+        assignedToId: ctx.userId,
+        status: 'ASSIGNED',
+        location: { companyId: ctx.companyId, id: { in: [...allowedLocationIds] } },
+      },
+    });
+  }
+  const allowed = new Set(allowedLocationIds);
+  return countAssignments.filter((assignment) => assignment.status === 'ASSIGNED'
+    && assignment.assignedToId === ctx.userId && allowed.has(assignment.locationId)
+    && companyOwnsLocation(ctx.companyId, assignment.locationId)).length;
+}
+
 /** Assignments still waiting to be counted (status ASSIGNED) at locations the company owns, oldest first. */
 export async function listOpenAssignmentsForCompany(ctx: TenantContext): Promise<CountAssignmentRecord[]> {
   if (databaseEnabled) {

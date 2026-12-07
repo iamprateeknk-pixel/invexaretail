@@ -2638,6 +2638,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/workspace/bootstrap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read company startup settings, operational locations and the signed-in worker’s assigned count total.
+         * @description Locations use the same operational scope as GET /locations. Feature flags describe the resolved published configuration. Count totals include only open assignments owned by the caller at those locations.
+         */
+        get: operations["getWorkspaceBootstrap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/workspace/profile": {
         parameters: {
             query?: never;
@@ -16168,6 +16188,119 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LegacyErrorMessage"];
+                };
+            };
+        };
+    };
+    getWorkspaceBootstrap: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Workspace startup data. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        role: "ADMIN" | "ADMIN_USER" | "BRANCH_MANAGER" | "STORE_USER" | "WAREHOUSE_PICKER" | "AUDITOR" | "DIRECTOR" | "PURCHASER" | "WAREHOUSE_MANAGER";
+                        locations: {
+                            id: string;
+                            name: string;
+                            /** @enum {string} */
+                            type: "store" | "warehouse";
+                            sortOrder?: number;
+                        }[];
+                        activeLocationId: string | null;
+                        profile: {
+                            name: string;
+                            industry: string;
+                            industryKey: string;
+                            pack: {
+                                key: string;
+                                label: string;
+                                description: string;
+                                hide: string[];
+                                dashboardKpis: string[];
+                                /** @enum {string} */
+                                allocationStrategy: "FEFO" | "FIFO";
+                                expiryBlocking: boolean;
+                                modules: {
+                                    [key: string]: boolean;
+                                };
+                                categories: string[];
+                                units: string[];
+                                variantFields: string[];
+                                serialFieldNames: string[];
+                            };
+                            workflow: {
+                                /** @enum {string} */
+                                allocationStrategy: "FEFO" | "FIFO";
+                                expiryBlocking: boolean;
+                                fefoEnforced: boolean;
+                                industryKey: string;
+                            };
+                        };
+                        policyVersion: number;
+                        featureFlags: {
+                            [key: string]: boolean;
+                        };
+                        taskSummary: {
+                            assignedStockCounts: number;
+                        };
+                    };
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthError"];
+                };
+            };
+            /** @description Company access denied. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegacyErrorField"] | components["schemas"]["LegacyErrorMessage"];
+                };
+            };
+            /** @description Company runtime unavailable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request rate limit reached. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Startup data could not be read. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
