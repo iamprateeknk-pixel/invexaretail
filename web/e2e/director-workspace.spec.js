@@ -5,6 +5,9 @@ import { mockApi, submitSignIn } from './support.js';
 test('Director lands on company comparisons, recovers a read failure, and opens evidence by keyboard', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mockApi(page, 'DIRECTOR');
+  await page.route('**/api/v1/workspace/bootstrap', (route) => route.fulfill({ json: {
+    profile: { pack: { hide: [] } },
+  } }));
   const totals = { stockValue: '18000.00', unvaluedLots: 1, reviewedCounts: 4, withinTolerance: 3, expiryAlerts: 2, openExceptions: 1 };
   let attempts = 0;
   const paths = new Set();
@@ -46,6 +49,6 @@ test('Director lands on company comparisons, recovers a read failure, and opens 
     '/api/v1/auth/login',
     '/api/v1/director/locations/north/evidence',
     '/api/v1/director/overview',
-    '/api/v1/workspace/profile',
+    '/api/v1/workspace/bootstrap',
   ]);
 });
