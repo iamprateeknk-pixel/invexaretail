@@ -379,10 +379,12 @@ test('the transfer shortcut loads its catalogue before opening the form', async 
     await expect(page.getByText('Needs attention now', { exact: true })).toBeVisible();
     expect(catalogueRequested).toBe(false);
     await page.keyboard.press('Control+k');
-    await page.getByRole('combobox', { name: 'Quick command search' }).fill('Create stock transfer');
-    await page.getByRole('option', { name: /Create stock transfer/ }).click();
-    await expect(page.getByRole('dialog', { name: 'Preparing your action' })).toBeVisible();
+    const commandSearch = page.getByRole('combobox', { name: 'Quick command search' });
+    await commandSearch.fill('Create stock transfer');
+    await expect(commandSearch).toHaveAttribute('aria-activedescendant', 'command-transfer');
+    await commandSearch.press('Enter');
     await expect.poll(() => catalogueRequested).toBe(true);
+    await expect(page.getByRole('region', { name: 'Preparing your action' })).toBeVisible();
     releaseCatalogue();
     const form = page.getByRole('dialog', { name: 'Create Transfer Request' });
     await expect(form).toBeVisible();
