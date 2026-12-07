@@ -74,14 +74,16 @@ export function CountsPage() {
       && lots.some(({ lotNo }) => lotNo.toLowerCase() === enteredLot.toLowerCase())));
   const canSubmitCount = authToken && !loading && !submitLoading && assignedItemIds.has(countForm?.itemId)
     && enteredLot && !invalidCountLot && parsePhysicalCount(countForm.physicalQuantity) !== null;
-  const queue = activeSection === 'approvals' && countStatusFilter === 'all'
-    ? countTaskRows.filter((task) => String(task.status).toLowerCase().includes('pending'))
+  const isApprovalQueue = activeSection === 'approvals';
+  const queue = isApprovalQueue
+    ? countTaskRows.filter((task) => !task.assignmentId
+      && (countStatusFilter !== 'all' || String(task.status).toLowerCase().includes('pending')))
     : countTaskRows;
   const view = useTableView(queue, (task) => [task.item, task.itemId, task.id, task.lot, task.locationName, task.assignedToName, task.status, task.priority]);
   const isReviewable = (task) => canManageCounts
     && String(task.status).toLowerCase().replaceAll('_', ' ') === 'pending review'
     && session?.user?.id && task.submittedBy !== session.user.id;
-  const isDeletable = (task) => Boolean(task.assignmentId) && ['ADMIN', 'ADMIN_USER'].includes(role);
+  const isDeletable = (task) => !isApprovalQueue && Boolean(task.assignmentId) && ['ADMIN', 'ADMIN_USER'].includes(role);
   const selectable = view.visible.filter((task) => isReviewable(task) || isDeletable(task));
   const selectedRows = selectable.filter((task) => selectedTaskIds.includes(task.id));
   const selectedForApproval = selectedRows.filter(isReviewable);
@@ -185,6 +187,9 @@ export function CountsPage() {
             <CheckCircle2 />Approve selected ({selectedForApproval.length})
           </Button>}
           {selectedForDeletion.length > 0 && <Button variant="destructive" size="sm" onClick={() => setDeleteDialogOpen(true)}><Trash2 />Delete selected</Button>}
+          {selectedForDeletion.length > 0 && selectedForApproval.length === 0 && (
+            <p className="px-2 text-sm text-muted-foreground">Select counts marked Pending review to approve them.</p>
+          )}
         </div>
       </div>
       {batchResult && (
