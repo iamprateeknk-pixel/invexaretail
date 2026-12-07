@@ -155,10 +155,13 @@ the challan, checks each sealed carton label and records the observed quantities
 The picker and the packer cannot verify their own work. A discrepancy can place
 dispatch on hold and assign correction to a source picker. The picker reviews
 the reason and confirmed lots in Picking, enters replacement carton quantities,
-and receives replacement label codes. The previous carton labels are voided.
+and receives printable replacement QR labels. The previous carton labels are voided.
 The Warehouse Manager checks the new labels, observed quantities and challan
 before dispatch. The picker can reopen the label codes while verification is
-pending.
+pending. Each print preparation is audited, and a new print request for the
+same correction is recorded as a reprint. The preview supports 76 × 50 mm
+label stock. If pop-ups are unavailable, the workspace downloads the same
+printable labels.
 
 The warehouse dispatch command records transport details, the audit entry and
 the transfer event together. Repeating a completed dispatch returns the same

@@ -9,7 +9,7 @@ import {
 } from '../lib/repositories/warehouse-workspace-repository.js';
 import { extractToken, requireAuth } from './enterprise-auth.js';
 import { firstParam, tenantContext } from './core-shared.js';
-import { getPackingCorrection, listPackingCorrections, submitPackingCorrection } from '../lib/repositories/packing-correction-repository.js';
+import { getPackingCorrection, listPackingCorrections, prepareCorrectionLabels, submitPackingCorrection } from '../lib/repositories/packing-correction-repository.js';
 
 const router = Router();
 const revision = z.string().regex(/^[0-9a-f]{64}$/);
@@ -27,6 +27,7 @@ const correctionBody = z.object({
       quantity: z.number().positive().max(1000000000).multipleOf(0.001) })).min(1).max(100),
   })).min(1).max(100),
 });
+const labelPrintBody = z.object({ requestId: z.uuid(), firstPackageId: z.string().min(1).max(191) });
 
 function requireWarehouseManager(req: Request, res: Response, next: NextFunction) {
   if (req.apiKey || req.user?.role !== 'WAREHOUSE_MANAGER') return sendError(res, 403, 'FORBIDDEN', 'Warehouse Manager access is required.');
@@ -104,6 +105,15 @@ router.post('/picker/packing-corrections/:transferId', ...pickerGuard, async (re
   if (!input) return;
   try {
     return res.json(await submitPackingCorrection(tenantContext(req), firstParam(req.params.transferId), input));
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+router.post('/picker/packing-corrections/:transferId/labels', ...pickerGuard, async (req, res) => {
+  const input = parseBody(req, res, labelPrintBody);
+  if (!input) return;
+  try {
+    return res.json(await prepareCorrectionLabels(tenantContext(req), firstParam(req.params.transferId), input));
   } catch (error) {
     return fail(res, error);
   }

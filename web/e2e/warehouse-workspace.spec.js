@@ -6,6 +6,7 @@ test('assigned picker replaces cartons and recovers labels after closing the she
   await mockApi(page, 'WAREHOUSE_PICKER');
   const base = '**/api/v1/picker/packing-corrections';
   const attempts = [];
+  const prints = [];
   const task = { transferId: 'WH-456', source: 'Central', destination: 'North', reason: 'Check lot on carton 1' };
   const labels = [{ cartonNumber: '2', packageId: 'PKG-REPLACEMENT' }];
   let submitted = false;
@@ -23,6 +24,12 @@ test('assigned picker replaces cartons and recovers labels after closing the she
     if (attempts.length === 1) return route.abort('connectionrefused');
     submitted = true;
     return route.fulfill({ json: { duplicate: false, labels } });
+  });
+  await page.route(base + '/WH-456/labels', (route) => {
+    const request = route.request().postDataJSON();
+    expect(request).toMatchObject({ firstPackageId: 'PKG-REPLACEMENT' });
+    prints.push(request.requestId);
+    return route.fulfill({ json: { labels, duplicate: false, reprint: prints.length > 1 } });
   });
   await page.goto('/');
   await submitSignIn(page);
@@ -43,6 +50,19 @@ test('assigned picker replaces cartons and recovers labels after closing the she
   await expect(page.getByRole('button', { name: 'Refresh corrections' })).toBeFocused();
   await page.getByRole('button', { name: 'View replacement labels' }).press('Enter');
   await expect(sheet.getByText('PKG-REPLACEMENT')).toBeVisible();
+  const [printPage] = await Promise.all([
+    page.waitForEvent('popup'), sheet.getByRole('button', { name: 'Open printable labels' }).press('Enter'),
+  ]);
+  await expect(printPage.getByRole('img', { name: 'QR code for PKG-REPLACEMENT' })).toBeVisible();
+  await expect(printPage.getByRole('button', { name: 'Print' })).toBeVisible();
+  await printPage.close();
+  await page.evaluate(() => { window.open = () => null; });
+  const [download] = await Promise.all([
+    page.waitForEvent('download'), sheet.getByRole('button', { name: 'Open printable labels' }).press('Enter'),
+  ]);
+  expect(download.suggestedFilename()).toBe('invexa-carton-labels.html');
+  expect(new Set(prints).size).toBe(2);
+  await expect(sheet.getByText('Labels downloaded. Open the file and select Print.')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
 
