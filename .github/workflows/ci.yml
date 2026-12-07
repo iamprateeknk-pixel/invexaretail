@@ -182,7 +182,7 @@ jobs:
         run: npm test
 
       - name: Test load and reconnect probes
-        run: node --test scripts/load-test.test.mjs scripts/sse-reconnect-harness.test.mjs
+        run: node --test scripts/load-test.test.mjs scripts/staging-performance.test.mjs scripts/sse-reconnect-harness.test.mjs
 
       - name: Test the one-command verify script (Phase 7)
         run: node --test ../scripts/verify.test.mjs

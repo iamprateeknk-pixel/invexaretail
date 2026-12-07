@@ -7,7 +7,7 @@ on:
         description: Staging verification to run
         type: choice
         default: journeys
-        options: [journeys, reconnect]
+        options: [journeys, reconnect, performance]
 
 permissions:
   contents: read
@@ -184,5 +184,35 @@ jobs:
         with:
           name: staging-reconnect-${{ github.sha }}
           path: ${{ runner.temp }}/staging-reconnect.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  performance:
+    if: inputs.suite == 'performance'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: staging
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Verify performance for the pinned staging release
+        env:
+          E2E_API_URL: ${{ vars.E2E_API_URL }}
+          E2E_PERFORMANCE_ROSTER: ${{ secrets.E2E_PERFORMANCE_ROSTER }}
+          STAGING_PERFORMANCE_OUT: ${{ runner.temp }}/staging-performance.json
+        run: |
+          set -euo pipefail
+          export E2E_EXPECTED_RELEASE="${GITHUB_SHA:0:12}"
+          node api/scripts/staging-performance.mjs
+      - name: Upload staging performance evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: staging-performance-${{ github.sha }}
+          path: ${{ runner.temp }}/staging-performance.json
           if-no-files-found: ignore
           retention-days: 30

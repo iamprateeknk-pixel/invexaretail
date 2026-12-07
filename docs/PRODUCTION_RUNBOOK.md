@@ -99,6 +99,8 @@ Studio enforcement, since it cannot enforce the published policies or reviewer l
    `E2E_EXPECTED_RELEASE` to the first 12 characters of the deployed commit.
    Run `npm run load:test -- --duration 30 --concurrency 20 --p95-budget-ms 500 --out staging-load.json`.
    Record the fixture size and concurrency with the result.
+   Also run the [six-store performance verification](../web/e2e/staging/README.md#six-store-performance-verification)
+   for the same release SHA. Record the browser startup measurement from the staging journey suite alongside the API results.
 3. On the cloud host, set `GITHUB_SHA` to the full approved release commit.
    Build `api`, `worker`, `web`, and `admin` from that revision. Run
    `docker compose run --rm api sh -ec 'npm run db:migrate && npm run db:verify'`

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { writeFile } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
 import { verifyStagingTarget } from '../../web/e2e/staging-preflight.js';
 
 // Phase 6: dependency-free load probe for a running API. It signs in once, then
@@ -138,6 +139,6 @@ async function main() {
   process.exit(failed ? 1 : 0);
 }
 
-if (import.meta.url === `file://${process.argv[1].replace(/\\/g, '/')}` || process.argv[1]?.endsWith('load-test.mjs')) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch((error) => { console.error(error.message); process.exit(1); });
 }
