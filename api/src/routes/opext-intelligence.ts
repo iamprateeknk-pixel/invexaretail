@@ -12,14 +12,17 @@ import { databaseEnabled, persistAudit } from '../lib/persistence.js';
 import { buildReplenishmentIntelligence, listReorderRules } from '../lib/reorder-store.js';
 import { listItems, listLocations } from '../lib/repository.js';
 import { listStockForCompany } from '../lib/repositories/stock-repository.js';
+import { findItemById } from '../lib/repositories/item-repository.js';
 import type { TenantContext } from '../lib/tenant-context.js';
-import { censorStockoutDays, classifyDemandPattern, computeDemandStats, openingBalancesByDay, crostonDailyDemand, suggestReplenishment, xyzClass } from '../lib/demand-forecast.js';
+import { classifyDemandPattern, computeDemandStats, openingBalancesByDay, suggestReplenishment, xyzClass } from '../lib/demand-forecast.js';
+import { selectDemandForecast } from '../lib/forecast-holdout.js';
 import { OPEN_PO_STATUSES } from '../lib/po-planning.js';
 import { buildExpiryActionRecommendations, buildLotBlockRecommendations, buildOverstockRecommendations } from '../lib/intelligence-actions.js';
 import { DEFAULT_COMPANY_ID, DEFAULT_TENANT_ID } from '../lib/saas/tenant-scope.js';
 import { canAccessLocation } from './opext-shared.js';
 
 const router = Router();
+const DAY_MS = 86_400_000;
 
 router.get('/items/:itemId/forecast', async (req, res) => {
   const locationId = typeof req.query.locationId === 'string' ? req.query.locationId : '';
@@ -27,13 +30,33 @@ router.get('/items/:itemId/forecast', async (req, res) => {
   if (!canAccessLocation(req, locationId)) return res.status(403).json({ message: 'Location access denied.' });
   if (!databaseEnabled) return res.status(501).json({ message: 'Forecasting requires a connected database.' });
 
-  const windowDays = Number(req.query.windowDays) > 0 ? Number(req.query.windowDays) : 30;
-  const leadTimeDays = Number(req.query.leadTimeDays) > 0 ? Number(req.query.leadTimeDays) : 7;
+  const windowDays = req.query.windowDays === undefined ? 56 : Number(req.query.windowDays);
+  const leadTimeDays = req.query.leadTimeDays === undefined ? 7 : Number(req.query.leadTimeDays);
+  if (!Number.isInteger(windowDays) || windowDays < 1 || windowDays > 365 ||
+    !Number.isFinite(leadTimeDays) || leadTimeDays <= 0 || leadTimeDays > 365) {
+    return res.status(400).json({ message: 'windowDays must be a whole number from 1 to 365 and leadTimeDays must be greater than 0 and at most 365.' });
+  }
   const servicePercent = Number(req.query.servicePercent) > 0 ? Number(req.query.servicePercent) : 95;
   if (servicePercent < 50 || servicePercent > 99.99) return res.status(400).json({ message: 'servicePercent must be between 50 and 99.99.' });
-  const since = new Date(Date.now() - windowDays * 24 * 60 * 60 * 1000);
+  const companyId = req.companyId ?? DEFAULT_COMPANY_ID;
+  const itemId = req.params.itemId;
+  const item = await findItemById({ companyId, tenantId: DEFAULT_TENANT_ID, userId: req.user!.id,
+    role: req.user!.role as TenantContext['role'] }, itemId);
+  if (!item) return res.status(404).json({ message: 'Item not found.' });
+  const now = new Date();
+  const end = new Date(now);
+  end.setUTCHours(0, 0, 0, 0);
+  const since = new Date(end.getTime() - windowDays * DAY_MS);
+  const historyThrough = new Date(end.getTime() - DAY_MS).toISOString().slice(0, 10);
+  const salesLimit = 50_000;
 
-  const movements = await loadSalesEvents({ since, locationId, itemIds: [req.params.itemId] });
+  const [movements, allMovements, ledgerRows, openLines] = await Promise.all([
+    loadSalesEvents({ since, locationId, companyId, itemIds: [itemId], limit: salesLimit, requireComplete: true }),
+    prisma.stockMovement.findMany({ where: { itemId, locationId, companyId, posted: true, timestamp: { gte: since, lte: now } },
+      select: { qtyDelta: true, timestamp: true } }),
+    prisma.stockLedger.findMany({ where: { itemId, locationId, companyId }, include: { lot: { select: { status: true, expiryDate: true } } } }),
+    prisma.purchaseOrderLine.findMany({ where: { itemId, purchaseOrder: { companyId, locationId, status: { in: [...OPEN_PO_STATUSES] } } } }),
+  ]);
   // Demand is NET sales: a return in the window offsets a sale (it used to be ignored, overstating demand).
   const soldByDay = new Map<string, number>();
   for (const movement of movements) {
@@ -42,35 +65,32 @@ router.get('/items/:itemId/forecast', async (req, res) => {
   }
   const dailyDemand: number[] = [];
   for (let offset = 0; offset < windowDays; offset += 1) {
-    const day = new Date(since.getTime() + offset * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const day = new Date(since.getTime() + offset * DAY_MS).toISOString().slice(0, 10);
     dailyDemand.push(soldByDay.get(day) ?? 0);
   }
   // Days with nothing on the shelf are censored, not counted as zero demand (audit O-2).
-  const allMovements = await prisma.stockMovement.findMany({ where: { itemId: req.params.itemId, locationId, timestamp: { gte: since } }, select: { qtyDelta: true, timestamp: true } });
-  const currentLedger = await prisma.stockLedger.findMany({ where: { itemId: req.params.itemId, locationId }, select: { onHand: true } });
-  const opening = openingBalancesByDay({ currentOnHand: currentLedger.reduce((sum, row) => sum + Number(row.onHand), 0), movements: allMovements.map((m) => ({ ...m, qtyDelta: Number(m.qtyDelta) })), windowStart: since, windowDays });
-  const censored = censorStockoutDays(dailyDemand.map((value) => Math.max(0, value)), opening);
-  const netDailyDemand = censored.demand.length ? censored.demand : dailyDemand.map((value) => Math.max(0, value));
+  const todayDelta = allMovements.filter(({ timestamp }) => timestamp >= end).reduce((sum, row) => sum + Number(row.qtyDelta), 0);
+  const opening = openingBalancesByDay({
+    currentOnHand: ledgerRows.reduce((sum, row) => sum + Number(row.onHand), 0) - todayDelta,
+    movements: allMovements.map((m) => ({ ...m, qtyDelta: Number(m.qtyDelta) })), windowStart: since, windowDays,
+  });
+  const calendar = dailyDemand.map((value, day) => value <= 0 && opening[day] <= 0 ? null : Math.max(0, value));
+  const netDailyDemand = calendar.filter((value): value is number => value !== null);
   const plainDemand = computeDemandStats(netDailyDemand);
   const { pattern: demandPattern } = classifyDemandPattern(netDailyDemand);
-  // Sparse items are forecast with Croston (SBA); averaging their zeros misstates the rate (audit O-2).
-  const intermittent = demandPattern === 'INTERMITTENT' || demandPattern === 'LUMPY';
-  const demand = intermittent ? { ...plainDemand, averageDailyDemand: crostonDailyDemand(netDailyDemand) } : plainDemand;
+  const forecast = selectDemandForecast(calendar, leadTimeDays, movements.length >= salesLimit);
+  const demand = { ...plainDemand, averageDailyDemand: forecast.rate };
 
-  const ledgerRows = await prisma.stockLedger.findMany({ where: { itemId: req.params.itemId, locationId }, include: { lot: { select: { status: true, expiryDate: true } } } });
   // Cover is sellable stock only: blocked, quarantined and expired lots do not count (audit O-6).
   const onHand = totalSellable(ledgerRows.map((row) => ({ ...row, onHand: Number(row.onHand), reserved: Number(row.reserved) })));
-  const openLines = await prisma.purchaseOrderLine.findMany({
-    where: { itemId: req.params.itemId, purchaseOrder: { locationId, status: { in: [...OPEN_PO_STATUSES] } } },
-  });
   const onOrder = openLines.reduce((sum, line) => sum + Math.max(0, line.quantity - line.receivedQty), 0);
 
-  const suggestion = suggestReplenishment({ onHand, onOrder, demand, averageLeadTimeDays: leadTimeDays, servicePercent });
+  const suggestion = forecast.reason === 'HISTORY_INCOMPLETE' || !netDailyDemand.length ? null
+    : suggestReplenishment({ onHand, onOrder, demand, averageLeadTimeDays: leadTimeDays, servicePercent });
 
-  const item = await prisma.item.findFirst({ where: { id: req.params.itemId, companyId: req.companyId ?? DEFAULT_COMPANY_ID }, select: { name: true, shelfLifeDays: true } });
   const lots = await prisma.lot.findMany({
-    where: { itemId: req.params.itemId, stock: { some: { locationId, onHand: { gt: 0 } } } },
-    include: { stock: { where: { locationId } } },
+    where: { itemId, stock: { some: { locationId, companyId, onHand: { gt: 0 } } } },
+    include: { stock: { where: { locationId, companyId } } },
   }).catch(() => []);
   const lotInputs = lots.flatMap((lot) => lot.stock.filter((row) => Number(row.onHand) > 0).map((row) => ({
     itemId: req.params.itemId,
@@ -83,16 +103,16 @@ router.get('/items/:itemId/forecast', async (req, res) => {
     expiryDate: lot.expiryDate?.toISOString() ?? null,
   })));
   const expiryActions = buildExpiryActionRecommendations(lotInputs, new Date(), {
-    demandByItem: demand.sampleDays > 0 ? new Map([[req.params.itemId, demand.averageDailyDemand]]) : undefined,
+    demandByItem: suggestion ? new Map([[itemId, demand.averageDailyDemand]]) : undefined,
     shelfLifeByItem: new Map([[req.params.itemId, item?.shelfLifeDays]]),
   });
 
   const rules = decimalsToNumbers(await prisma.reorderRule.findMany({ where: { itemId: req.params.itemId, companyId: req.companyId ?? DEFAULT_COMPANY_ID } }));
   const networkLedger = await prisma.stockLedger.findMany({
-    where: { itemId: req.params.itemId },
+    where: { itemId, companyId },
     select: { locationId: true, onHand: true, location: { select: { name: true } } },
   });
-  const overstockRows = rules.map((rule) => {
+  const overstockRows = rules.filter((rule) => canAccessLocation(req, rule.locationId)).map((rule) => {
     const here = networkLedger.filter((row) => row.locationId === rule.locationId).reduce((sum, row) => sum + Number(row.onHand), 0);
     const location = networkLedger.find((row) => row.locationId === rule.locationId)?.location;
     return {
@@ -109,7 +129,9 @@ router.get('/items/:itemId/forecast', async (req, res) => {
 
   return res.json({
     itemId: req.params.itemId, locationId, windowDays, leadTimeDays, servicePercent,
-    demand, demandPattern, variabilityClass: xyzClass(netDailyDemand), forecastMethod: intermittent ? 'CROSTON_SBA' : 'MOVING_AVERAGE', stockoutDaysExcluded: censored.censoredDays,
+    demand, demandPattern, variabilityClass: xyzClass(netDailyDemand), forecastMethod: forecast.method,
+    stockoutDaysExcluded: calendar.length - netDailyDemand.length, historyThrough,
+    forecastValidation: { reason: forecast.reason, holdout: forecast.holdout },
     onHand, onOrder, suggestion, expiryActions, overstock,
   });
 });

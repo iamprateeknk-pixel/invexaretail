@@ -13955,7 +13955,7 @@
     "/items/{itemId}/forecast": {
       "get": {
         "operationId": "getItemsItemIdForecast",
-        "summary": "Demand forecast and reorder suggestion for one item at one location: net sales, demand pattern, expiry actions and overstock.",
+        "summary": "Demand forecast, chronological model validation and reorder suggestion for one item at one location.",
         "tags": [
           "items"
         ],
@@ -13970,7 +13970,9 @@
                     "itemId",
                     "locationId",
                     "windowDays",
-                    "forecastMethod"
+                    "forecastMethod",
+                    "historyThrough",
+                    "forecastValidation"
                   ],
                   "properties": {
                     "itemId": {
@@ -14002,7 +14004,8 @@
                       "type": "string",
                       "enum": [
                         "CROSTON_SBA",
-                        "MOVING_AVERAGE"
+                        "MOVING_AVERAGE",
+                        "WEEKDAY_AVERAGE"
                       ]
                     },
                     "stockoutDaysExcluded": {
@@ -14015,9 +14018,12 @@
                       "type": "number"
                     },
                     "suggestion": {
-                      "type": "object",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
                       "additionalProperties": true,
-                      "description": "null when no reorder rule or demand applies."
+                      "description": "Null when sales history is incomplete or all days are censored."
                     },
                     "expiryActions": {
                       "type": "array",
@@ -14032,6 +14038,143 @@
                         "type": "object",
                         "additionalProperties": true
                       }
+                    },
+                    "historyThrough": {
+                      "type": "string",
+                      "format": "date",
+                      "description": "Last complete calendar day in UTC."
+                    },
+                    "forecastValidation": {
+                      "type": "object",
+                      "required": [
+                        "reason",
+                        "holdout"
+                      ],
+                      "properties": {
+                        "reason": {
+                          "type": "string",
+                          "enum": [
+                            "HOLDOUT_IMPROVED",
+                            "BASELINE_RETAINED",
+                            "INSUFFICIENT_HISTORY",
+                            "HISTORY_INCOMPLETE"
+                          ]
+                        },
+                        "holdout": {
+                          "oneOf": [
+                            {
+                              "type": "null"
+                            },
+                            {
+                              "type": "object",
+                              "required": [
+                                "calendarDays",
+                                "observations",
+                                "methods"
+                              ],
+                              "properties": {
+                                "calendarDays": {
+                                  "type": "integer"
+                                },
+                                "observations": {
+                                  "type": "integer"
+                                },
+                                "methods": {
+                                  "type": "object",
+                                  "required": [
+                                    "CROSTON_SBA",
+                                    "MOVING_AVERAGE",
+                                    "WEEKDAY_AVERAGE"
+                                  ],
+                                  "properties": {
+                                    "CROSTON_SBA": {
+                                      "type": "object",
+                                      "required": [
+                                        "mae",
+                                        "wape",
+                                        "bias"
+                                      ],
+                                      "properties": {
+                                        "mae": {
+                                          "type": "number"
+                                        },
+                                        "wape": {
+                                          "type": [
+                                            "number",
+                                            "null"
+                                          ],
+                                          "description": "Weighted absolute percentage error as a ratio."
+                                        },
+                                        "bias": {
+                                          "type": [
+                                            "number",
+                                            "null"
+                                          ],
+                                          "description": "Signed forecast error divided by observed demand."
+                                        }
+                                      }
+                                    },
+                                    "MOVING_AVERAGE": {
+                                      "type": "object",
+                                      "required": [
+                                        "mae",
+                                        "wape",
+                                        "bias"
+                                      ],
+                                      "properties": {
+                                        "mae": {
+                                          "type": "number"
+                                        },
+                                        "wape": {
+                                          "type": [
+                                            "number",
+                                            "null"
+                                          ],
+                                          "description": "Weighted absolute percentage error as a ratio."
+                                        },
+                                        "bias": {
+                                          "type": [
+                                            "number",
+                                            "null"
+                                          ],
+                                          "description": "Signed forecast error divided by observed demand."
+                                        }
+                                      }
+                                    },
+                                    "WEEKDAY_AVERAGE": {
+                                      "type": "object",
+                                      "required": [
+                                        "mae",
+                                        "wape",
+                                        "bias"
+                                      ],
+                                      "properties": {
+                                        "mae": {
+                                          "type": "number"
+                                        },
+                                        "wape": {
+                                          "type": [
+                                            "number",
+                                            "null"
+                                          ],
+                                          "description": "Weighted absolute percentage error as a ratio."
+                                        },
+                                        "bias": {
+                                          "type": [
+                                            "number",
+                                            "null"
+                                          ],
+                                          "description": "Signed forecast error divided by observed demand."
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
                     }
                   }
                 }
@@ -14039,7 +14182,7 @@
             }
           },
           "400": {
-            "description": "locationId missing or servicePercent out of range.",
+            "description": "Location missing or a forecast parameter out of range.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14070,6 +14213,9 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "Item not found in this company."
           }
         },
         "security": [
@@ -14101,7 +14247,8 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
-              "default": 30
+              "default": 56,
+              "maximum": 365
             }
           },
           {
@@ -14111,7 +14258,8 @@
             "schema": {
               "type": "number",
               "exclusiveMinimum": 0,
-              "default": 7
+              "default": 7,
+              "maximum": 365
             }
           },
           {
