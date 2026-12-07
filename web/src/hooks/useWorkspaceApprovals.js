@@ -30,17 +30,40 @@ export function useWorkspaceApprovals({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSection, authToken, canManageCounts]);
 
+  async function submitApprovalDecision(requestId, decision) {
+    await apiRequest(`/api/v1/approval-requests/${encodeURIComponent(requestId)}/decide`, {
+      method: 'POST', headers: { Authorization: `Bearer ${authToken}` }, body: JSON.stringify({ decision }),
+    });
+    setApprovalRequests((current) => current.filter((request) => request.id !== requestId));
+  }
+
   async function decideApprovalRequest(requestId, decision) {
     try {
       setSubmitLoading(true);
-      await apiRequest(`/api/v1/approval-requests/${requestId}/decide`, {
-        method: 'POST', headers: { Authorization: `Bearer ${authToken}` }, body: JSON.stringify({ decision }),
-      });
-      setApprovalRequests((current) => current.filter((request) => request.id !== requestId));
+      await submitApprovalDecision(requestId, decision);
       showToast(`Request ${decision === 'APPROVED' ? 'approved' : 'rejected'}.`, 'success');
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Unable to decide approval request.', 'error');
     } finally { setSubmitLoading(false); }
+  }
+
+  async function approveSelectedRequests(requestIds) {
+    const approved = [];
+    const failed = [];
+    setSubmitLoading(true);
+    try {
+      for (const id of new Set(requestIds)) {
+        try {
+          await submitApprovalDecision(id, 'APPROVED');
+          approved.push(id);
+        } catch (error) {
+          failed.push({ id, message: error instanceof Error ? error.message : 'Unable to approve this request.' });
+        }
+      }
+      return { approved, failed };
+    } finally {
+      setSubmitLoading(false);
+    }
   }
 
   async function createApprovalRule() {
@@ -72,6 +95,6 @@ export function useWorkspaceApprovals({
 
   return {
     approvalRequests, approvalRules, approvalRuleForm, setApprovalRuleForm,
-    decideApprovalRequest, createApprovalRule, toggleApprovalRule,
+    decideApprovalRequest, approveSelectedRequests, createApprovalRule, toggleApprovalRule,
   };
 }

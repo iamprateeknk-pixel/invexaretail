@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { countReviewNoteIsValid, countsBlind, isCountWorker, parsePhysicalCount } from '@/lib/count-review';
+import { ValueApprovalRequests } from '../../counts/ValueApprovalRequests';
 import { CycleCountPlanner } from '../../counts/CycleCountPlanner';
 import { ItemSearchSelect } from '../../ItemSearchSelect';
 import { StockTakeCampaigns } from '../../counts/StockTakeCampaigns';
@@ -36,7 +37,7 @@ export function CountsPage() {
     submitCycleCountAssign, submitLoading, role, countForm, setCountForm, submitBlindCount,
     authToken, loading, setSelectedCountTask, assignments, items, locations, campaignRevision,
     toleranceRules, toleranceRuleForm, setToleranceRuleForm, createToleranceRule, toggleToleranceRule,
-    approvalRequests, approvalRules, approvalRuleForm, setApprovalRuleForm, decideApprovalRequest, createApprovalRule, toggleApprovalRule,
+    approvalRules, approvalRuleForm, setApprovalRuleForm, createApprovalRule, toggleApprovalRule,
     evidenceRules, evidenceRuleForm, setEvidenceRuleForm, createEvidenceRule, toggleEvidenceRule, deleteCountAssignments, approveSelectedCounts,
   } = useWorkspace();
   const [selectedTaskIds, setSelectedTaskIds] = useState([]);
@@ -71,7 +72,7 @@ export function CountsPage() {
     ? countTaskRows.filter((task) => String(task.status).toLowerCase().includes('pending'))
     : countTaskRows;
   const view = useTableView(queue, (task) => [task.item, task.itemId, task.id, task.lot, task.locationName, task.assignedToName, task.status, task.priority]);
-  const isReviewable = (task) => canManageCounts && activeSection === 'approvals'
+  const isReviewable = (task) => canManageCounts
     && String(task.status).toLowerCase().replaceAll('_', ' ') === 'pending review'
     && session?.user?.id && task.submittedBy !== session.user.id;
   const isDeletable = (task) => Boolean(task.assignmentId) && ['ADMIN', 'ADMIN_USER'].includes(role);
@@ -316,29 +317,7 @@ export function CountsPage() {
         </DialogContent>
       </Dialog>
 
-      {canManageCounts && activeSection === 'approvals' && (
-        <Card>
-          <CardHeader><CardTitle className="text-base">Value approval requests</CardTitle><p className="text-xs text-muted-foreground">Blocked by a configured approval rule - the underlying action (e.g. transfer confirm) waits here until decided.</p></CardHeader>
-          <CardContent className="space-y-2">
-            {approvalRequests.length ? approvalRequests.map((request) => (
-              <div key={request.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3">
-                <div>
-                  <p className="text-sm font-medium">{request.entityType} {request.entityId.slice(-6)} · ₹{Number(request.valueAtStake).toLocaleString('en-IN')}</p>
-                  <p className="text-xs text-muted-foreground">{request.rule?.label} · requires {request.rule?.requiredApproverRole} · requested by {request.requestedBy?.name} · {formatDateTime(request.createdAt)}</p>
-                </div>
-                {session?.user?.id && (request.requestedBy?.id ?? request.requestedById) === session.user.id ? (
-                  <p className="text-sm text-muted-foreground">Waiting for another reviewer</p>
-                ) : (
-                  <div className="flex gap-2">
-                    <Button size="sm" disabled={submitLoading} onClick={() => decideApprovalRequest(request.id, 'APPROVED')}>Approve</Button>
-                    <Button size="sm" variant="outline" disabled={submitLoading} onClick={() => decideApprovalRequest(request.id, 'REJECTED')}>Reject</Button>
-                  </div>
-                )}
-              </div>
-            )) : <p className="text-sm text-muted-foreground">No value approvals are waiting.</p>}
-          </CardContent>
-        </Card>
-      )}
+      {canManageCounts && activeSection === 'approvals' && <ValueApprovalRequests />}
 
       {canManageCounts && activeSection === 'approvals' && (
         <Card>
