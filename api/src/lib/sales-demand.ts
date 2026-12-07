@@ -22,12 +22,14 @@ export async function loadSalesEvents(input: {
   locationId?: string;
   itemIds?: string[];
   limit?: number;
+  requireComplete?: boolean;
 }): Promise<SalesEvent[]> {
   const limit = input.limit ?? 50_000;
   const [current, legacy] = await Promise.all([
     prisma.stockMovement.findMany({
       where: {
         movementType: { in: ['SALES_DEDUCTION', 'SALES_RETURN'] }, timestamp: { gte: input.since },
+        ...(input.requireComplete ? { posted: true } : {}),
         ...(input.companyId ? { companyId: input.companyId } : {}),
         ...(input.locationId ? { locationId: input.locationId } : {}),
         ...(input.itemIds ? { itemId: { in: input.itemIds } } : {}),
@@ -44,7 +46,10 @@ export async function loadSalesEvents(input: {
       },
       select: { itemId: true, qtyDelta: true, transactionAt: true, movementType: true },
       take: limit,
-    }).catch(() => []),
+    }).catch((error) => {
+      if (input.requireComplete) throw error;
+      return [];
+    }),
   ]);
   return [
     ...current.map((row) => ({ itemId: row.itemId, qty: signedSalesQty(row.movementType, Number(row.qtyDelta)), timestamp: row.timestamp })),

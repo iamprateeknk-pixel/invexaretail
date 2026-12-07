@@ -359,6 +359,42 @@ integration('forecast excludes stockout days from demand, and reorder rules keep
   });
 });
 
+integration('item forecast validates a weekday model through the HTTP route and hides foreign items', async () => {
+  const a = await makeCompany();
+  const b = await makeCompany();
+  const item = await prisma.item.create({ data: { code: `FC-${randomUUID()}`, name: 'Weekly demand fixture', companyId: a.companyId } });
+  const lot = await prisma.lot.create({ data: { itemId: item.id, lotNo: 'WEEKLY' } });
+  const today = new Date();
+  today.setUTCHours(0, 0, 0, 0);
+  const daily = [2, 3, 4, 6, 7, 14, 20];
+  let onHand = 648;
+  const data = Array.from({ length: 56 }, (_, index) => {
+    const quantity = daily[index % 7];
+    const beforeBalance = onHand;
+    onHand -= quantity;
+    return { itemId: item.id, lotId: lot.id, locationId: a.loc.id, movementType: 'SALES_DEDUCTION' as const,
+      qtyDelta: -quantity, beforeBalance, afterBalance: onHand, companyId: a.companyId, timestamp: new Date(today.getTime() - (56 - index) * 86_400_000 + 60_000) };
+  });
+  await prisma.stockMovement.createMany({ data });
+  await prisma.stockLedger.create({ data: { itemId: item.id, lotId: lot.id, locationId: a.loc.id, onHand, companyId: a.companyId } });
+  await withServer(async (call) => {
+    const base = `/items/${item.id}/forecast?locationId=${a.loc.id}`;
+    const benchmark = await call('GET', base, a.token);
+    assert.equal(benchmark.status, 200);
+    assert.equal(benchmark.body.forecastMethod, 'WEEKDAY_AVERAGE');
+    assert.equal(benchmark.body.demand.averageDailyDemand, 8);
+    assert.equal(benchmark.body.historyThrough, new Date(today.getTime() - 86_400_000).toISOString().slice(0, 10));
+    assert.deepEqual(benchmark.body.forecastValidation.holdout.methods.WEEKDAY_AVERAGE, { mae: 0, wape: 0, bias: 0 });
+    assert.equal(benchmark.body.forecastValidation.holdout.observations, 14);
+    const fallback = await call('GET', base + '&windowDays=20', a.token);
+    assert.equal(fallback.body.forecastMethod, 'MOVING_AVERAGE');
+    assert.equal(fallback.body.forecastValidation.reason, 'INSUFFICIENT_HISTORY');
+    assert.equal(fallback.body.forecastValidation.holdout, null);
+    assert.equal((await call('GET', base + '&windowDays=9999999', a.token)).status, 400);
+    assert.equal((await call('GET', `/items/${item.id}/forecast?locationId=${b.loc.id}`, b.token)).status, 404);
+  });
+});
+
 integration('tags and custom fields are per company: same name allowed in two companies, no cross-company read, tag or write (audit T-1)', async () => {
   const a = await makeCompany();
   const b = await makeCompany();

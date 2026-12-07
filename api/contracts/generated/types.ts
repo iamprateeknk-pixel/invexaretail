@@ -1568,7 +1568,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Demand forecast and reorder suggestion for one item at one location: net sales, demand pattern, expiry actions and overstock. */
+        /** Demand forecast, chronological model validation and reorder suggestion for one item at one location. */
         get: operations["getItemsItemIdForecast"];
         put?: never;
         post?: never;
@@ -11616,24 +11616,60 @@ export interface operations {
                         demandPattern?: string;
                         variabilityClass?: string;
                         /** @enum {string} */
-                        forecastMethod: "CROSTON_SBA" | "MOVING_AVERAGE";
+                        forecastMethod: "CROSTON_SBA" | "MOVING_AVERAGE" | "WEEKDAY_AVERAGE";
                         stockoutDaysExcluded?: number;
                         onHand?: number;
                         onOrder?: number;
-                        /** @description null when no reorder rule or demand applies. */
+                        /** @description Null when sales history is incomplete or all days are censored. */
                         suggestion?: {
                             [key: string]: unknown;
-                        };
+                        } | null;
                         expiryActions?: {
                             [key: string]: unknown;
                         }[];
                         overstock?: {
                             [key: string]: unknown;
                         }[];
+                        /**
+                         * Format: date
+                         * @description Last complete calendar day in UTC.
+                         */
+                        historyThrough: string;
+                        forecastValidation: {
+                            /** @enum {string} */
+                            reason: "HOLDOUT_IMPROVED" | "BASELINE_RETAINED" | "INSUFFICIENT_HISTORY" | "HISTORY_INCOMPLETE";
+                            holdout: null | {
+                                calendarDays: number;
+                                observations: number;
+                                methods: {
+                                    CROSTON_SBA: {
+                                        mae: number;
+                                        /** @description Weighted absolute percentage error as a ratio. */
+                                        wape: number | null;
+                                        /** @description Signed forecast error divided by observed demand. */
+                                        bias: number | null;
+                                    };
+                                    MOVING_AVERAGE: {
+                                        mae: number;
+                                        /** @description Weighted absolute percentage error as a ratio. */
+                                        wape: number | null;
+                                        /** @description Signed forecast error divided by observed demand. */
+                                        bias: number | null;
+                                    };
+                                    WEEKDAY_AVERAGE: {
+                                        mae: number;
+                                        /** @description Weighted absolute percentage error as a ratio. */
+                                        wape: number | null;
+                                        /** @description Signed forecast error divided by observed demand. */
+                                        bias: number | null;
+                                    };
+                                };
+                            };
+                        };
                     };
                 };
             };
-            /** @description locationId missing or servicePercent out of range. */
+            /** @description Location missing or a forecast parameter out of range. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -11657,6 +11693,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["LegacyErrorMessage"];
                 };
+            };
+            /** @description Item not found in this company. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Needs a connected database. */
             501: {
