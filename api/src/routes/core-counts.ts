@@ -41,7 +41,8 @@ import { publishEvent } from '../lib/event-bus.js';
 import { isOperationalItem } from '../lib/item-master.js';
 import { databaseEnabled, persistAssignmentSubmitted, persistAudit, persistCount, persistCountBatch, persistCountAssignment, persistCountAssignmentDelete, persistCountAssignmentUpdate, persistCountReview, persistCountReconciliation } from '../lib/persistence.js';
 import { loadMobileWork } from '../lib/mobile-work.js';
-import { listCountsForCompany } from '../lib/repositories/count-repository.js';
+import { listCountsForCompany, listMyBlindCountHistory } from '../lib/repositories/count-repository.js';
+import { listAssignedCountItems } from '../lib/repositories/item-repository.js';
 import { listMyOpenAssignments, listOpenAssignmentsForCompany } from '../lib/repositories/count-assignment-repository.js';
 import { companyHasLocation } from '../lib/repositories/location-repository.js';
 import { listUsersForCompany } from '../lib/repositories/user-repository.js';
@@ -700,6 +701,26 @@ router.delete('/count-assignments/:assignmentId', async (req: Request, res: Resp
   publishEvent({ topic: 'assignment.changed', companyId: req.companyId ?? DEFAULT_COMPANY_ID, locationIds: [current.locationId] });
   return res.json({ success: true, assignmentId, preservedCountId: current.countId ?? null });
 });
+router.get('/count-workspace/:locationId', async (req: Request, res: Response) => {
+  const context = accessContext(req.user!);
+  if (!hidesZeroStockForRole(context.role) || !isCountWorkerRole(req.user!.role)) {
+    return sendError(res, 403, 'FORBIDDEN', 'Only blind count workers can open this workspace.');
+  }
+  const ctx = tenantContext(req);
+  const locationId = firstParam(req.params.locationId);
+  if (!await companyHasLocation(ctx, locationId)) return sendError(res, 404, 'NOT_FOUND', 'Location was not found.');
+  if (!canAccessLocation({ ...context, companyId: undefined }, locationId)) {
+    return sendError(res, 403, 'FORBIDDEN', 'This user cannot count stock at the selected location.');
+  }
+  const openAssignments = listMyOpenAssignments(ctx, locationId);
+  const [assignments, items, counts] = await Promise.all([
+    openAssignments,
+    openAssignments.then((rows) => listAssignedCountItems(ctx, locationId, [...new Set(rows.map(({ itemId }) => itemId))])),
+    listMyBlindCountHistory(ctx, locationId),
+  ]);
+  return res.set('Cache-Control', 'no-store').json({ assignments, items, counts });
+});
+
 router.get('/count-assignments/mine', async (req: Request, res: Response) => {
   if (!isCountWorkerRole(req.user!.role)) {
     return sendError(res, 403, 'FORBIDDEN', 'Only assigned count workers have a count task list.');

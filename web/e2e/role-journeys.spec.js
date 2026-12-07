@@ -135,9 +135,21 @@ test('a mobile transfer exposes receiving without horizontal scrolling', async (
 test('mobile blind counting requires an explicit quantity and retries the same submission', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await mockApi(page, 'STORE_USER');
-  await page.route('**/api/v1/count-assignments/mine', (route) => route.fulfill({ json: { assignments: [{
-    id: 'assignment-1', itemId: 'item-1', locationId: 'loc-1', assignedToId: 'u-STORE_USER', status: 'ASSIGNED',
-  }] } }));
+  const catalogueRequests = [];
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/v1/items') catalogueRequests.push(request.url());
+  });
+  let workReads = 0;
+  await page.route('**/api/v1/count-workspace/loc-1', (route) => {
+    workReads += 1;
+    return route.fulfill({ json: {
+      assignments: [{
+        id: 'assignment-1', itemId: 'item-1', itemName: 'Rice 5kg', locationId: 'loc-1', assignedToId: 'u-STORE_USER', status: 'ASSIGNED',
+      }],
+      items: [{ id: 'item-1', name: 'Rice 5kg', code: 'SKU-1', lots: [{ id: 'lot-1', lotNo: 'LOT-01' }] }],
+      counts: [],
+    } });
+  });
   const submissions = [];
   await page.route('**/api/v1/stock-counts', (route) => {
     submissions.push(route.request().postDataJSON());
@@ -154,7 +166,11 @@ test('mobile blind counting requires an explicit quantity and retries the same s
   await expect(quantity).toHaveValue('');
   await expect(submit).toBeDisabled();
 
+  await page.getByLabel('Lot number').fill('UNASSIGNED-LOT');
+  await expect(page.getByLabel('Lot number')).toHaveAccessibleDescription('Enter a stocked lot for this item at this location.');
   await quantity.fill('0');
+  await expect(submit).toBeDisabled();
+  await page.getByLabel('Lot number').fill('LOT-01');
   await quantity.press('Enter');
   await expect.poll(() => submissions.length).toBe(1);
   await expect(submit).toBeEnabled();
@@ -166,6 +182,8 @@ test('mobile blind counting requires an explicit quantity and retries the same s
   expect(submissions[1]).toEqual(submissions[0]);
   await expect(quantity).toHaveValue('');
   await expect(submit).toBeDisabled();
+  await expect.poll(() => workReads).toBeGreaterThan(1);
+  expect(catalogueRequests).toEqual([]);
 });
 
 test('authenticated startup reaches a loaded command center', async ({ page }, testInfo) => {

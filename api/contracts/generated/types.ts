@@ -1252,6 +1252,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/count-workspace/{locationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The caller’s personal blind count workspace at one permitted location.
+         * @description Lists open assignments and active items with available, positive-stock lots. History contains only the caller’s submitted quantities.
+         */
+        get: operations["getBlindCountWorkspace"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/count-assignments/mine": {
         parameters: {
             query?: never;
@@ -10656,6 +10676,86 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LegacyErrorMessage"];
+                };
+            };
+        };
+    };
+    getBlindCountWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                locationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Assigned work, countable lots and blind history. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        assignments: (components["schemas"]["CountAssignment"] & {
+                            itemName?: string;
+                            itemCode?: string;
+                        })[];
+                        items: {
+                            id: string;
+                            name: string;
+                            code: string;
+                            lots: {
+                                id: string;
+                                lotNo: string;
+                            }[];
+                        }[];
+                        counts: {
+                            id: string;
+                            itemId: string;
+                            lotId: string;
+                            locationId: string;
+                            itemName?: string;
+                            lotNo?: string;
+                            physicalQuantity: number;
+                            submittedBy: string;
+                            mode: string;
+                            status: string;
+                            /** Format: date-time */
+                            createdAt: string;
+                            /** Format: date-time */
+                            reviewedAt?: string;
+                            parentCountId?: string;
+                        }[];
+                    };
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthError"];
+                };
+            };
+            /** @description The caller cannot count at this location. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Location not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };

@@ -1,4 +1,4 @@
-import { displayCountStatus } from './count-review.js';
+import { countsBlind, displayCountStatus } from './count-review.js';
 import {
   AlertTriangle,
   Bell,
@@ -144,8 +144,8 @@ export const NAVIGATION = [
 // These screens own their data queries. Startup only needs the workspace shell and location context.
 const SELF_CONTAINED_SECTIONS = new Set(['command-center', 'item-search', 'inventory-health', 'entity']);
 
-export function usesSharedWorkspaceData(section) {
-  return !SELF_CONTAINED_SECTIONS.has(section);
+export function usesSharedWorkspaceData(section, role) {
+  return !SELF_CONTAINED_SECTIONS.has(section) && !(section === 'counts' && countsBlind(role));
 }
 
 export const hasDedicatedWorkspace = (role) => role === 'DIRECTOR' || role === 'PURCHASER' || role === 'WAREHOUSE_MANAGER';
@@ -305,12 +305,13 @@ export function normalizeCounts(counts, items, locations) {
 
   return counts.map((count) => ({
     ...count,
-    item: itemNames.get(count.itemId) ?? count.itemId,
-    lot: lotNames.get(count.lotId) ?? count.lotId,
+    item: count.itemName ?? itemNames.get(count.itemId) ?? count.itemId,
+    lot: count.lotNo ?? lotNames.get(count.lotId) ?? count.lotId,
     locationName: locationNames.get(count.locationId) ?? count.locationId,
     qty: count.physicalQuantity,
     bookQuantity: count.bookQuantity ?? count.bookQty,
-    variance: count.variance ?? ((Number(count.physicalQuantity) || 0) - (Number(count.bookQuantity ?? count.bookQty) || 0)),
+    variance: count.variance ?? (count.bookQuantity == null && count.bookQty == null ? undefined
+      : (Number(count.physicalQuantity) || 0) - (Number(count.bookQuantity ?? count.bookQty) || 0)),
     status: displayCountStatus(count.status),
     reviewReason: count.reviewReason,
     parentCountId: count.parentCountId,

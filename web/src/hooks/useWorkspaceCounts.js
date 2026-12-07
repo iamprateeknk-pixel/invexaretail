@@ -1,7 +1,7 @@
 import { API_BASE, apiRequest } from '../lib/api-client';
 import { countReviewNoteIsValid, isCountManager, isCountWorker, parsePhysicalCount } from '../lib/count-review';
 import { normalizeCounts } from '../lib/workspace';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 const EMPTY_COUNT = { itemId: '', lotNo: '', physicalQuantity: '' };
 
@@ -27,7 +27,12 @@ export function useWorkspaceCounts({
   const [cycleCountPlan, setCycleCountPlan] = useState(null);
   const [cycleCountClasses, setCycleCountClasses] = useState(['A']);
   const [cycleCountStoreUserId, setCycleCountStoreUserId] = useState('');
-  const [countForm, setCountForm] = useState(EMPTY_COUNT);
+  const [countDraft, setCountDraft] = useState(null);
+  const countForm = countDraft && countDraft.locationId === locationId ? countDraft.value : EMPTY_COUNT;
+  const setCountForm = useCallback((next) => setCountDraft((current) => ({
+    locationId,
+    value: typeof next === 'function' ? next(current && current.locationId === locationId ? current.value : EMPTY_COUNT) : next,
+  })), [locationId]);
   const countAttempt = useRef(null);
   const countPosting = useRef(false);
   const [countStatusFilter, setCountStatusFilter] = useState('all');
@@ -49,7 +54,7 @@ export function useWorkspaceCounts({
       .catch((error) => setModuleWarning(error instanceof Error ? error.message : 'Unable to load the cycle-count planner.'));
   }, [activeSection, authToken, locationId, role, assignments, setModuleWarning]);
 
-  async function submitBlindCount() {
+  async function submitBlindCount(refreshWork) {
     const physicalQuantity = parsePhysicalCount(countForm.physicalQuantity);
     const lotNo = countForm.lotNo.trim();
     if (countPosting.current || !authToken || !countForm.itemId || !locationId || !lotNo || physicalQuantity === null) return;
@@ -66,7 +71,7 @@ export function useWorkspaceCounts({
         body: JSON.stringify({ ...payload, requestId }),
       });
       countAttempt.current = null;
-      setCountForm(EMPTY_COUNT);
+      setCountDraft((current) => current?.locationId === payload.locationId ? null : current);
       showToast('Stock count submitted successfully!', 'success');
       addNotification('Stock Count Submitted', `${payload.itemId}: ${physicalQuantity} units`, 'success');
     } catch (error) {
@@ -75,6 +80,10 @@ export function useWorkspaceCounts({
     } finally {
       countPosting.current = false;
       setSubmitLoading(false);
+    }
+    if (refreshWork) {
+      refreshWork();
+      return;
     }
     try {
       const refreshed = await apiRequest('/api/v1/counts', { headers: { Authorization: `Bearer ${authToken}` } });
@@ -90,8 +99,8 @@ export function useWorkspaceCounts({
     }
   }
 
-  function pickAssignment(assignment) {
-    const item = items.find((candidate) => candidate.id === assignment.itemId);
+  function pickAssignment(assignment, countItems = items) {
+    const item = countItems.find((candidate) => candidate.id === assignment.itemId);
     const lotNo = item?.lots?.length === 1 ? item.lots[0].lotNo : '';
     setCountForm({ itemId: assignment.itemId, lotNo, physicalQuantity: '' });
   }
