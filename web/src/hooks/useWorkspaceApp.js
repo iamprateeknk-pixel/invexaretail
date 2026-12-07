@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
-import { getRoleHome } from '../lib/permissions';
-import { hasDedicatedWorkspace } from '../lib/workspace';
+import { canAccessSection, getRoleHome } from '../lib/permissions';
+import { hasDedicatedWorkspace, usesSharedWorkspaceData } from '../lib/workspace';
+import { workspaceSessionIdentity } from '../lib/session';
 import { useWorkspaceAuth } from './useWorkspaceAuth';
 import { useWorkspaceCounts } from './useWorkspaceCounts';
 import { useWorkspaceTransfers } from './useWorkspaceTransfers';
@@ -292,7 +293,7 @@ export function useWorkspaceApp() {
     showToast,
   });
 
-  const { markNotificationRead, liveStatus, campaignRevision, liveRevision, landingProfile } = useWorkspaceHydration({
+  const { markNotificationRead, liveStatus, campaignRevision, liveRevision, landingProfile, sharedStatus, sharedError } = useWorkspaceHydration({
     activeSection: core.activeSection,
     authToken,
     profileToken: sessionToken,
@@ -360,20 +361,29 @@ export function useWorkspaceApp() {
     workspaceProfile: core.workspaceProfile,
   });
 
-  const identity = session ? JSON.stringify([session.user?.companyId, session.user?.id, role]) : null;
+  const identity = workspaceSessionIdentity(session);
   const { hiddenModules } = derived;
   const { setActiveSection } = core;
   const hasDeepLink = Boolean(window.location.hash.replace(/^#\/?/, ''));
+  const home = landingProfile?.available || dedicatedWorkspace ? getRoleHome(role, { hiddenModules }) : 'dashboard';
   useEffect(() => {
     if (!identity || !role || !landingProfile || landingIdentity.current === identity) return;
     landingIdentity.current = identity;
-    const hash = window.location.hash;
-    if (hash.replace(/^#\/?/, '')) return;
-    const home = landingProfile.available || dedicatedWorkspace ? getRoleHome(role, { hiddenModules }) : 'dashboard';
-    if (home === 'dashboard') return;
+    if (window.location.hash.replace(/^#\/?/, '') || home === 'dashboard') return;
     automaticHome.current = sectionHash(home);
     setActiveSection(home, { replace: true });
-  }, [identity, role, landingProfile, hiddenModules, setActiveSection, dedicatedWorkspace]);
+  }, [identity, role, landingProfile, home, setActiveSection]);
+
+  const requestedSection = hasDeepLink ? core.activeSection : home;
+  const pageNeedsShared = Boolean(authToken && usesSharedWorkspaceData(requestedSection)
+    && canAccessSection(requestedSection, { role, hiddenModules }));
+  // These commands can open directly from the command palette on a self-contained screen.
+  const modalNeedsShared = Boolean(authToken && ['scanner', 'transfer', 'dailyImport'].includes(core.modalOpen));
+  useEffect(() => {
+    if (!landingProfile || sharedStatus !== 'idle' || (!pageNeedsShared && !modalNeedsShared)) return;
+    loadAppDataRef.current(authToken, role).catch(() => {});
+  }, [authToken, landingProfile, loadAppDataRef, modalNeedsShared, pageNeedsShared, role, sharedStatus]);
+  const retrySharedData = () => loadAppDataRef.current(authToken, role).catch(() => {});
 
   return {
     ...auth,
@@ -413,6 +423,10 @@ export function useWorkspaceApp() {
     items: core.items,
     landingPending: Boolean(identity && !hasDeepLink && !landingProfile),
     loading: core.loading,
+    sharedPagePending: pageNeedsShared && sharedStatus !== 'ready',
+    sharedModalPending: modalNeedsShared && sharedStatus !== 'ready',
+    sharedError,
+    retrySharedData,
     locationId: core.locationId,
     locations: core.locations,
     markNotificationRead,

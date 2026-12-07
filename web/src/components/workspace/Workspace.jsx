@@ -69,10 +69,17 @@ const SECTION_PAGES = {
 };
 
 export function Workspace() {
-  const { activeSection, role, navigateTo, hiddenModules, landingPending } = useWorkspace();
+  const {
+    activeSection, role, navigateTo, hiddenModules, landingPending, sharedPagePending, sharedError, retrySharedData,
+  } = useWorkspace();
   if (landingPending) return <LoadingState label="Loading your workspace…" />;
   if (!canAccessSection(activeSection, { role, hiddenModules })) {
     return <PermissionDeniedState returnLabel="Return to my workspace" onReturn={() => navigateTo(getRoleHome(role, { hiddenModules }))} />;
+  }
+  if (sharedPagePending) {
+    return sharedError
+      ? <ErrorState title="Could not load workspace data" description={sharedError} onRetry={retrySharedData} />
+      : <LoadingState label="Loading workspace data…" />;
   }
   const Page = SECTION_PAGES[activeSection];
   if (!Page) {

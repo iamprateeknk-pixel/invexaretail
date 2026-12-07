@@ -2,6 +2,9 @@ import { API_BASE, apiRequest } from '../lib/api-client';
 import { nextPollDelayMs } from '../lib/poll-policy';
 import { fetchCatalogueVersion, loadCatalogueIfChanged } from '../lib/catalogue-version';
 import { LIVE_STATUS, createLiveClient, invalidationsForTopics } from '../lib/live-events';
+import { readPersistedSession, workspaceSessionIdentity } from '../lib/session';
+import { canAccessSection, getRoleHome } from '../lib/permissions';
+import { sectionFromHash } from './useSectionRoute';
 import { mapPickerTasks } from '../lib/workspace-queues';
 import {
   DEFAULT_WORKSPACE_PROFILE,
@@ -9,6 +12,7 @@ import {
   normalizeCounts,
   normalizeStockRows,
   normalizeTransfers,
+  usesSharedWorkspaceData,
 } from '../lib/workspace';
 import { isCountManager, isCountWorker } from '../lib/count-review';
 import { useEffect, useRef, useState } from 'react';
@@ -52,6 +56,12 @@ export function useWorkspaceHydration({
   const itemsVersion = useRef(null);
   const [configurationRevision, setConfigurationRevision] = useState(0);
   const [landingProfile, setLandingProfile] = useState(null);
+  const [sharedData, setSharedData] = useState(null);
+  const activeLoad = useRef(null);
+  const generation = useRef(0);
+  const identity = workspaceSessionIdentity(session);
+  const sharedStatus = sharedData?.identity === identity ? sharedData.status : 'idle';
+  const sharedReady = sharedStatus === 'ready';
 
   useEffect(() => {
     if (!profileToken) return;
@@ -90,9 +100,49 @@ export function useWorkspaceHydration({
     };
   }, [authToken, profileToken, configurationRevision, setRuntimeConfig, setWorkspaceProfile]);
 
-  async function hydrateWorkspace(token, currentRole) {
-    if (hasDedicatedWorkspace(currentRole)) return;
+  function applyLocations(visibleLocations) {
+    setLocations(visibleLocations);
+    setLocationId((current) => visibleLocations.some(({ id }) => id === current)
+      ? current
+      : visibleLocations[0]?.id ?? 'loc-1');
+  }
+
+  async function hydrateWorkspace(token = authToken, currentRole = role, { startup = false } = {}) {
+    if (!token || hasDedicatedWorkspace(currentRole)) return;
+    const persisted = readPersistedSession();
+    const owner = workspaceSessionIdentity(persisted);
+    if (!owner || persisted.token !== token) return;
+    const started = generation.current;
+    const isCurrent = () => started === generation.current && owner === workspaceSessionIdentity(readPersistedSession());
     const headers = { Authorization: `Bearer ${token}` };
+    if (startup) {
+      const hash = window.location.hash;
+      const startSection = hash.replace(/^#\/?/, '') ? sectionFromHash(hash) : getRoleHome(currentRole);
+      if (!usesSharedWorkspaceData(startSection) || !canAccessSection(startSection, { role: currentRole })) {
+        const reply = await apiRequest('/api/v1/locations', { headers });
+        if (isCurrent()) applyLocations(reply.locations ?? []);
+        return;
+      }
+    }
+
+    // A refresh after a mutation leaves the page in place and reads after that mutation, even if a prior read is in flight.
+    const hadData = sharedReady && identity === owner;
+    if (!hadData && activeLoad.current?.owner === owner) return activeLoad.current.promise;
+    const load = { owner, promise: null };
+    if (!hadData) setSharedData({ identity: owner, status: 'loading' });
+    load.promise = readSharedWorkspace(headers, currentRole, isCurrent).then(() => {
+      if (isCurrent()) setSharedData({ identity: owner, status: 'ready' });
+    }).catch((error) => {
+      if (isCurrent() && !hadData) setSharedData({ identity: owner, status: 'error', error: error.message });
+      throw error;
+    }).finally(() => {
+      if (activeLoad.current === load) activeLoad.current = null;
+    });
+    activeLoad.current = load;
+    return load.promise;
+  }
+
+  async function readSharedWorkspace(headers, currentRole, isCurrent) {
     const countManager = isCountManager(currentRole);
     // Only the catalogue waits for its version. Independent startup reads can use that same network round-trip.
     const catalogue = fetchCatalogueVersion(headers).then(async (version) => ({
@@ -117,13 +167,10 @@ export function useWorkspaceHydration({
           : Promise.resolve({ assignments: [] }),
       countManager ? apiRequest('/api/v1/users', { headers }) : Promise.resolve({ users: [] }),
     ]);
+    if (!isCurrent()) return;
     itemsVersion.current = itemsResponse.version;
     const visibleLocations = locationsResponse.locations ?? [];
-    const selectedLocation = visibleLocations.some((location) => location.id === locationId)
-      ? locationId
-      : visibleLocations[0]?.id;
-
-    setLocations(visibleLocations);
+    applyLocations(visibleLocations);
     setItems(itemsResponse.items);
     setCounts(normalizeCounts(countsResponse.counts, itemsResponse.items, visibleLocations));
     setTransfers(normalizeTransfers(transfersResponse.transfers, itemsResponse.items, visibleLocations));
@@ -140,14 +187,20 @@ export function useWorkspaceHydration({
     if (firstItem && firstLot) {
       setTransferForm((current) => ({ ...current, itemId: firstItem.id, lotId: firstLot.id }));
     }
-    setLocationId(selectedLocation ?? 'loc-1');
   }
   loadAppDataRef.current = hydrateWorkspace;
   resetWorkspaceRef.current = () => {
+    generation.current += 1;
+    activeLoad.current = null;
+    itemsVersion.current = null;
+    setSharedData(null);
     setCountForm({ itemId: '', lotNo: '', physicalQuantity: '' });
     setLocations([]);
     setItems([]);
     setStockRows([]);
+    setAssignments([]);
+    setStoreUsers([]);
+    setReorderRules([]);
     setCounts([]);
     setTransfers([]);
     setDashboard(null);
@@ -162,7 +215,7 @@ export function useWorkspaceHydration({
   };
 
   useEffect(() => {
-    if (!authToken || !locationId) return;
+    if (!authToken || !locationId || !sharedReady) return;
 
     const headers = { Authorization: `Bearer ${authToken}` };
     let cancelled = false;
@@ -181,7 +234,7 @@ export function useWorkspaceHydration({
       setModuleWarning(failed?.status === 'rejected' ? (failed.reason instanceof Error ? failed.reason.message : 'Some optional data is unavailable.') : '');
     });
     return () => { cancelled = true; };
-  }, [authToken, items, locationId, role, setApiError, setModuleWarning, setReorderRules, setReportSummary, setStockRows, setVarianceReport]);
+  }, [authToken, items, locationId, role, sharedReady, setApiError, setModuleWarning, setReorderRules, setReportSummary, setStockRows, setVarianceReport]);
 
   useEffect(() => {
     if (!authToken || activeSection !== 'alerts') return;
@@ -201,19 +254,24 @@ export function useWorkspaceHydration({
   // Bumped on every batch of live events so panels that own their data (import control center) refetch.
   const [liveRevision, setLiveRevision] = useState(0);
   const latest = useRef({});
-  latest.current = { authToken, items, locations, locationId, role };
+  latest.current = { authToken, identity, items, locations, locationId, role, sharedReady };
   const pendingSlices = useRef(new Set());
   const flushTimer = useRef(null);
 
   async function refreshSlices(slices) {
-    const { authToken: token, locationId: currentLocation, role: currentRole } = latest.current;
-    if (!token) return;
+    const { authToken: token, identity: owner, locationId: currentLocation, role: currentRole } = latest.current;
+    if (!token || !owner || owner !== workspaceSessionIdentity(readPersistedSession())) return;
     if (slices.has('full') || slices.has('configuration')) setConfigurationRevision((current) => current + 1);
+    if (slices.has('campaigns')) setCampaignRevision((value) => value + 1);
+    if (!latest.current.sharedReady) return;
     if (slices.has('full')) {
       await loadAppDataRef.current?.(token, currentRole);
       return;
     }
     const headers = { Authorization: `Bearer ${token}` };
+    const started = generation.current;
+    const isCurrent = () => started === generation.current && owner === workspaceSessionIdentity(readPersistedSession());
+    const apply = (update) => (response) => { if (isCurrent()) update(response); };
     let currentItems = latest.current.items;
     const currentLocations = latest.current.locations;
     if (slices.has('items')) {
@@ -223,32 +281,34 @@ export function useWorkspaceHydration({
         fetchVersion: () => fetchCatalogueVersion(headers),
         fetchItems: async () => (await apiRequest('/api/v1/items', { headers })).items,
       });
+      if (!isCurrent()) return;
       if (loaded.items) {
         currentItems = loaded.items ?? currentItems;
         setItems(currentItems);
       }
       itemsVersion.current = loaded.version;
     }
-    if (slices.has('campaigns')) setCampaignRevision((value) => value + 1);
     const jobs = [];
     if (slices.has('counts')) {
-      jobs.push(apiRequest('/api/v1/counts', { headers }).then((r) => setCounts(normalizeCounts(r.counts, currentItems, currentLocations))));
+      jobs.push(apiRequest('/api/v1/counts', { headers }).then(apply((r) => setCounts(normalizeCounts(r.counts, currentItems, currentLocations)))));
     }
     if (slices.has('assignments') && (['STORE_USER', 'WAREHOUSE_PICKER'].includes(currentRole) || isCountManager(currentRole))) {
       const path = ['STORE_USER', 'WAREHOUSE_PICKER'].includes(currentRole) ? '/api/v1/count-assignments/mine' : '/api/v1/count-assignments';
-      jobs.push(apiRequest(path, { headers }).then((r) => setAssignments(r.assignments ?? [])));
+      jobs.push(apiRequest(path, { headers }).then(apply((r) => setAssignments(r.assignments ?? []))));
     }
     if (slices.has('stock') && currentLocation) {
-      jobs.push(apiRequest(`/api/v1/stock/${currentLocation}`, { headers }).then((r) => setStockRows(normalizeStockRows(r.items ?? [], currentItems))));
+      jobs.push(apiRequest(`/api/v1/stock/${currentLocation}`, { headers }).then(apply((r) => {
+        if (latest.current.locationId === currentLocation) setStockRows(normalizeStockRows(r.items ?? [], currentItems));
+      })));
     }
     if (slices.has('transfers')) {
-      jobs.push(apiRequest('/api/v1/transfers/list', { headers }).then((r) => setTransfers(normalizeTransfers(r.transfers, currentItems, currentLocations))));
+      jobs.push(apiRequest('/api/v1/transfers/list', { headers }).then(apply((r) => setTransfers(normalizeTransfers(r.transfers, currentItems, currentLocations)))));
     }
     if (slices.has('dashboard')) {
-      jobs.push(apiRequest('/api/v1/dashboard', { headers }).then((r) => setDashboard(r.dashboard)));
+      jobs.push(apiRequest('/api/v1/dashboard', { headers }).then(apply((r) => setDashboard(r.dashboard))));
     }
     if (slices.has('pickerTasks') && ['ADMIN', 'WAREHOUSE_PICKER'].includes(currentRole)) {
-      jobs.push(apiRequest('/api/v1/picker-tasks', { headers }).then((r) => setPickerTasks(mapPickerTasks(r.tasks ?? [], currentItems))));
+      jobs.push(apiRequest('/api/v1/picker-tasks', { headers }).then(apply((r) => setPickerTasks(mapPickerTasks(r.tasks ?? [], currentItems)))));
     }
     await Promise.allSettled(jobs);
   }
@@ -330,6 +390,7 @@ export function useWorkspaceHydration({
     }
   }
 
-  return { markNotificationRead, liveStatus, campaignRevision, liveRevision,
+  return { markNotificationRead, liveStatus, campaignRevision, liveRevision, sharedStatus,
+    sharedError: sharedStatus === 'error' ? sharedData.error : '',
     landingProfile: landingProfile?.token === profileToken ? landingProfile : null };
 }

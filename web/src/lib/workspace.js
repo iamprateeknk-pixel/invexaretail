@@ -141,6 +141,13 @@ export const NAVIGATION = [
   },
 ];
 
+// These screens own their data queries. Startup only needs the workspace shell and location context.
+const SELF_CONTAINED_SECTIONS = new Set(['command-center', 'item-search', 'inventory-health', 'entity']);
+
+export function usesSharedWorkspaceData(section) {
+  return !SELF_CONTAINED_SECTIONS.has(section);
+}
+
 export const hasDedicatedWorkspace = (role) => role === 'DIRECTOR' || role === 'PURCHASER' || role === 'WAREHOUSE_MANAGER';
 
 export function navigationItemIsVisible(item, { role, hiddenModules = new Set() } = {}) {
