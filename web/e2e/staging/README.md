@@ -118,3 +118,12 @@ secrets for a platform operator who can publish for that company. Use distinct
 platform operator and reviewer accounts, enable `REQUIRE_STUDIO_RELEASE_REVIEW`
 in the staging API, and start with no unrelated draft edits or scheduled release.
 The journey retains the publication, review, and rollback history.
+
+
+## Six-store performance verification
+
+Use the **performance** option of **Verify hosted staging journeys** on the exact deployed candidate. The job checks API and worker readiness before sending fixture credentials. The staging company needs at least 20,000 catalogue items and assigned store-worker accounts across six store locations.
+
+Set `E2E_PERFORMANCE_ROSTER` in the GitHub `staging` environment to a JSON array of exactly 100 objects with `accessToken` and `locationId` fields. Use short-lived access tokens obtained by signing in as distinct synthetic store workers on staging. Each token must still have at least three minutes remaining at job start. Keep the roster in the staging secret and issue it again when tokens expire.
+
+The profile sends one authenticated bootstrap, one item-search page, and one blind-count workspace read per actor. It spaces the requests at least 350 ms apart, measures complete JSON response latency, and stops on rate limiting. It records fixture size, response coverage, errors and latency percentiles under `staging-performance-<sha>`. Each scenario needs 100 successful actors and p95 at or below 500 ms. Reported requests come from a single paced runner with 100 authenticated sessions. Capture browser startup with `E2E_ENFORCE_STARTUP_BUDGET=true` in the journey suite. Use the agreed connection profile for acceptance.

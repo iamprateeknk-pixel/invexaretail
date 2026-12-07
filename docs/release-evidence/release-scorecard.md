@@ -7,13 +7,25 @@
 | Data integrity | Zero unexplained stock delta; all mutation paths canonical | **Mostly met** | Reconciliation 11/11 explained, 0 mismatches after the opening-journal backfill; no Float money fields; concurrency suites green. Still open: some legacy stock-write call sites remain allowlisted (`docs/inventory-posting-coverage.md`) |
 | Security | No P0/P1 auth/tenant issue; replay/isolation suites pass | **Met in code** | Tenant sweep closed ~20 cross-company leaks, each with a negative test that fails on the old code; 2FA, lockout, non-enumerating OTP, one-time handoff codes. Dependency exceptions are owned and expire 2026-12-31 |
 | Reliability | Backup/restore, migration rollback, worker replay pass | Partial | GitHub Actions verified disposable backup/restore, API image rollback, and pending event delivery during worker image rotation. Managed staging recovery remains open. |
-| Performance | Common API p95 ≤ 500 ms and workspace startup ≤ 2.5 s at the agreed load | Partial | Local read probe at 20,000 items measured p95 ≤ 163 ms on four endpoints. Three local authenticated reloads with the real API measured 415–538 ms. Managed staging still needs the agreed six-store, 100-active-user workload and connection profile. |
+| Performance | Common API p95 ≤ 500 ms and workspace startup ≤ 2.5 s at the agreed load | Partial | Local read probe at 20,000 items measured p95 ≤ 163 ms on four endpoints. Three local authenticated reloads with the real API measured 415–538 ms. The staged performance job can verify 100 distinct store workers and six stores against a 20,000-item fixture. The managed run and agreed browser connection profile remain open. |
 | UX | Five golden journeys pass desktop/tablet/mobile + keyboard | Partial | The pull-request browser gate runs Playwright. See G07 for workspace recovery evidence. Managed staging and observed usability sessions remain open. |
 | Mobile | Signed build, secure storage, real offline DB, sync recovery | Partial | Encrypted SQLite with a device-local key and tested queue migration. Android and iOS schedule network-constrained replay for eligible commands. Scheduled replay on signed physical devices and device acceptance remain open. |
 | Observability | Trace, logs, SLO alerts, business reconciliation visible | Partial | Reconciliation, sync health and outbox SLOs queryable and pushed to `ALERT_WEBHOOK_URL` (tested); no collector, hosted dashboard or configured destination |
 | Documentation | README, ADRs, API, deploy, rollback, incident docs current | Mostly met | Canonical runbook with rollback and incident handling, evidence package, tracker; OpenAPI lists every served operation (264); 45 are fully specified, the rest path-only |
 | Governance | Protected main, review gates, evidence, release owner | Unverified | Branch protection, required reviewers, signed tag and SBOM cannot be checked from the repository |
 | Operations | Canary and rollback exercised; 30-day review scheduled | **Not done** | Disposable recovery rehearsals passed. Canary, managed staging rollback, and scheduling the review require release coordination. |
+
+## Six-store API fixture rehearsal
+
+A loopback Express harness mounted the real API routers from `a8bdeb89b15e` and authenticated 100 distinct synthetic store workers. Disposable PostgreSQL held 20,000 SKUs, 120,000 stock rows and 300 count assignments across six stores. The local harness supplied the release and readiness responses. Requests were spaced at least 350 ms apart.
+
+| Read path | Successful actors | p50 | p95 | p99 |
+|---|---:|---:|---:|---:|
+| workspace-bootstrap | 100/100 | 33.0 ms | 41.2 ms | 60.1 ms |
+| item-search | 100/100 | 24.9 ms | 29.0 ms | 38.2 ms |
+| blind-count-workspace | 100/100 | 56.5 ms | 70.6 ms | 114.0 ms |
+
+All 300 fixture reads succeeded. Managed staging, browser startup on the agreed connection, and signed-device acceptance remain release gates.
 
 ## Five golden journeys (guide) - automation state
 
