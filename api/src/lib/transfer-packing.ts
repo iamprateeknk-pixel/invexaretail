@@ -1,5 +1,10 @@
 import { verifyPackScan, type ExpectedPackLine, type PackVerification } from './pack-verification.js';
 
+export const PACKING_HELD = 'WAREHOUSE_CARTONS_HELD';
+export const PACKING_CORRECTED = 'WAREHOUSE_CARTONS_CORRECTED';
+export const PACKING_VERIFIED = 'WAREHOUSE_CARTONS_VERIFIED';
+export const PACKING_REVIEW_ACTIONS = [PACKING_HELD, PACKING_CORRECTED, PACKING_VERIFIED];
+
 // Blueprint v4 §16 Packing (for stock transfers): picked work is packed into
 // one or more cartons, and packing re-verifies what goes in rather than
 // trusting the picker's completion. A carton that would over-pack or hold an

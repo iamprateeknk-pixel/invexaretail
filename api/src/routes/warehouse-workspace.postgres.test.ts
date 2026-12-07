@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 import { prisma } from '../lib/db.js';
 import { createEnhancedUser } from '../lib/enterprise-repository.js';
 import { generateJWT } from '../lib/otp-auth.js';
@@ -11,12 +12,14 @@ import { seedStockParityFixture } from '../lib/repositories/stock-parity-harness
 import warehouseWorkspaceRouter from './warehouse-workspace.js';
 import transfersRouter from './transfers.js';
 import evidenceRouter from './transfer-evidence.js';
+import transferLogisticsRouter from './transfer-logistics.js';
+import { hydrateRepositoryFromDatabase } from '../lib/persistence.js';
 
 const integration = process.env.TEST_DATABASE_URL ? test : test.skip;
 
 integration('warehouse dispatch and receiving are independently scoped, with retry-safe QC and quarantine', async (t) => {
   const f = await seedStockParityFixture();
-  async function user(companyId: string, locationId: string, role: 'WAREHOUSE_MANAGER' | 'STORE_USER' = 'WAREHOUSE_MANAGER') {
+  async function user(companyId: string, locationId: string, role: 'ADMIN' | 'WAREHOUSE_MANAGER' | 'STORE_USER' | 'WAREHOUSE_PICKER' = 'WAREHOUSE_MANAGER') {
     const id = randomUUID();
     const email = `${id}@test.invexa.local`;
     await prisma.user.create({ data: { id, email, name: 'Warehouse user', companyId, role,
@@ -26,29 +29,36 @@ integration('warehouse dispatch and receiving are independently scoped, with ret
     return { id, token: generateJWT(id, companyId) };
   }
   const verifier = await user(f.companyA, f.locationA2);
-  const packer = await user(f.companyA, f.locationA2);
+  const packer = await user(f.companyA, f.locationA2, 'WAREHOUSE_PICKER');
+  const otherPicker = await user(f.companyA, f.locationA2, 'WAREHOUSE_PICKER');
   const destinationManager = await user(f.companyA, f.locationA);
   const foreign = await user(f.companyB, f.locationB);
+  const foreignPicker = await user(f.companyB, f.locationB, 'WAREHOUSE_PICKER');
   const receiver = await user(f.companyA, f.locationA, 'STORE_USER');
+  const admin = await user(f.companyA, f.locationA2, 'ADMIN');
   const transfer = await prisma.transfer.create({
     data: { companyId: f.companyA, sourceLocationId: f.locationA2, destinationLocationId: f.locationA,
-      requestedById: packer.id, status: 'CONFIRMED', cartonCount: 1,
+      requestedById: packer.id, assignedPickerId: packer.id, status: 'CONFIRMED', cartonCount: 1,
       logistics: { packing: { completedAt: '2026-12-01T00:00:00Z', completedById: packer.id, cartonCount: 1 } },
       lines: { create: { itemId: f.itemA1, lotId: f.lotA1, requestedQty: 4 } },
       cartons: { create: { cartonNumber: '1', qrCode: 'PKG-01', status: 'SEALED', quantity: 3.125,
         contents: { packedById: packer.id, lines: [{ itemId: f.itemA1, lotId: f.lotA1, quantity: 3.125 }] } } } },
   });
+  await prisma.stockMovement.create({ data: { companyId: f.companyA, itemId: f.itemA1, lotId: f.lotA1, locationId: f.locationA2,
+    movementType: 'TRANSFER_OUT', qtyDelta: -4, beforeBalance: 10, afterBalance: 6, sourceDocument: transfer.id, timestamp: new Date() } });
   const app = express();
+  await hydrateRepositoryFromDatabase();
   app.use(express.json());
+  app.use('/api/v1', rateLimit({ windowMs: 60_000, limit: 1000 }));
   app.use('/api/v1', warehouseWorkspaceRouter);
-  app.use('/api/v1', evidenceRouter, transfersRouter);
+  app.use('/api/v1', evidenceRouter, transfersRouter, transferLogisticsRouter);
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
   const api = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`;
-  const call = async (token: string, suffix = '', body?: unknown, prefix = '/warehouse-workspace') => {
+  const call = async (token: string, suffix = '', body?: unknown, prefix = '/warehouse-workspace', method = body ? 'POST' : 'GET') => {
     const response = await fetch(api + prefix + suffix, {
-      method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: body && JSON.stringify(body),
     });
     return { status: response.status, body: await response.json() };
@@ -68,18 +78,37 @@ integration('warehouse dispatch and receiving are independently scoped, with ret
   assert.equal((await call(verifier.token, evidence, { revision: detail.body.revision, holdReason: 'Challan mismatch' })).status, 200);
   assert.equal((await call(verifier.token, evidence)).body.holdReason, 'Challan mismatch');
   assert.equal((await call(verifier.token, dispatch, { vehicleNo: 'TRUCK-01' })).status, 409);
-  assert.equal((await call(verifier.token, evidence, verifyBody)).status, 200);
-  assert.equal((await call(verifier.token, evidence, verifyBody)).status, 200);
-  assert.equal(await prisma.auditLog.count({ where: { entityId: transfer.id, action: 'WAREHOUSE_CARTONS_VERIFIED' } }), 1);
-  await prisma.transferCarton.update({
-    where: { transferId_cartonNumber: { transferId: transfer.id, cartonNumber: '1' } },
-    data: { quantity: 4, contents: { packedById: packer.id, lines: [{ itemId: f.itemA1, lotId: f.lotA1, quantity: 4 }] } },
-  });
+  assert.equal((await call(verifier.token, evidence, verifyBody)).status, 409);
+  assert.equal((await call(admin.token, dispatch, { vehicleNo: 'TRUCK-01' }, '')).status, 409);
+  assert.equal((await call(admin.token, `/transfers/${transfer.id}/status`, { status: 'DISPATCHED' }, '', 'PATCH')).status, 409);
+  const correction = `/picker/packing-corrections/${transfer.id}`;
+  assert.equal((await call(otherPicker.token, correction, undefined, '')).status, 404);
+  assert.equal((await call(foreignPicker.token, correction, undefined, '')).status, 404);
+  const tasks = await call(packer.token, '/picker/packing-corrections', undefined, '');
+  assert.equal(tasks.body.rows[0].transferId, transfer.id);
+  assert.equal(await prisma.userNotification.count({ where: { userId: packer.id, companyId: f.companyA, type: 'transfer.packing_correction' } }), 1);
+  const task = await call(packer.token, correction, undefined, '');
+  const corrected = { holdId: task.body.holdId, requestId: randomUUID(),
+    cartons: [{ lines: [{ itemId: f.itemA1, lotId: f.lotA1, quantity: 4 }] }] };
+  assert.equal((await call(otherPicker.token, correction, corrected, '')).status, 404);
+  assert.equal((await call(packer.token, correction, { ...corrected, cartons: [{ lines: [
+    { itemId: f.itemA1, lotId: f.lotA1, quantity: 3.125 },
+  ] }] }, '')).status, 409);
+  const rework = await Promise.all([call(packer.token, correction, corrected, ''), call(packer.token, correction, corrected, '')]);
+  assert.deepEqual(rework.map(({ status }) => status), [200, 200], JSON.stringify(rework));
+  assert.deepEqual(rework.map(({ body }) => body.duplicate).sort(), [false, true]);
+  assert.equal(await prisma.stockMovement.count({ where: { companyId: f.companyA, sourceDocument: transfer.id } }), 1);
+  assert.equal((await call(packer.token, '/picker/packing-corrections', undefined, '')).body.rows[0].status, 'SUBMITTED');
+  assert.deepEqual((await call(packer.token, correction, undefined, '')).body.submittedLabels, rework[0].body.labels);
+  const old = await prisma.transferCarton.findFirstOrThrow({ where: { transferId: transfer.id, qrCode: 'PKG-01' } });
+  assert.equal(old.status, 'VOID');
+  const replacement = rework[0].body.labels[0].packageId;
+  assert.notEqual(replacement, 'PKG-01');
   assert.equal((await call(verifier.token, dispatch, { vehicleNo: 'TRUCK-01' })).status, 409);
   const current = await call(verifier.token, evidence);
   assert.notEqual(current.body.revision, detail.body.revision);
   assert.equal((await call(verifier.token, evidence, { ...verifyBody, revision: current.body.revision,
-    cartons: [{ packageId: 'PKG-01', quantities: [4] }] })).status, 200);
+    cartons: [{ packageId: replacement, quantities: [4] }] })).status, 200);
   const results = await Promise.all([
     call(verifier.token, dispatch, { vehicleNo: 'TRUCK-01' }),
     call(verifier.token, dispatch, { vehicleNo: 'TRUCK-01' }),

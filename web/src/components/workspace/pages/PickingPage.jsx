@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Route } from 'lucide-react';
+import { PackingCorrections } from './PackingCorrections';
 
 function PickWaveDetail({ waveDetail, updatePickWaveStatus, setWaveDetail }) {
   if (!waveDetail) return null;
@@ -41,7 +42,7 @@ function PickWaveDetail({ waveDetail, updatePickWaveStatus, setWaveDetail }) {
 
 export function PickingPage() {
   const {
-    workspaceProfile, pickerTasks, role, submitLoading, openPickerTransfer,
+    workspaceProfile, pickerTasks, role, submitLoading, openPickerTransfer, authToken,
     pickWaves, waveDetail, setWaveDetail, selectedTransferIds, toggleTransferSelection,
     createPickWave, openPickWave, updatePickWaveStatus,
   } = useWorkspace();
@@ -61,6 +62,7 @@ export function PickingPage() {
 
   return (
     <div className="space-y-6">
+      {role === 'WAREHOUSE_PICKER' && authToken && <PackingCorrections key={authToken} token={authToken} />}
       {waveDetail && <PickWaveDetail waveDetail={waveDetail} updatePickWaveStatus={updatePickWaveStatus} setWaveDetail={setWaveDetail} />}
 
       {pickWaves.length > 0 && (

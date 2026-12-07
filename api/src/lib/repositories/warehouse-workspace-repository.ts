@@ -9,17 +9,17 @@ import { recordOutboxEventInTransaction } from '../event-bus.js';
 import { parseAssignedLocations } from '../persistence.js';
 import type { TenantContext } from '../tenant-context.js';
 import { notifyTransferDispatched } from '../transfer-assignment.js';
-import type { DispatchDetails } from '../transfer-packing.js';
+import { PACKING_CORRECTED, PACKING_HELD, PACKING_REVIEW_ACTIONS, PACKING_VERIFIED, type DispatchDetails } from '../transfer-packing.js';
 import { logisticsOf, transferCartonRowToRecord, transferRowToRecord } from '../transfer-record-mapper.js';
 import { readItemLotLabels } from './item-repository.js';
 import { receiveRevision, transferReceiveChanged } from '../receive-revision.js';
 import { isReceivableStatus } from '../transfer-lifecycle.js';
 import { readInboundQc } from '../warehouse-inbound-qc.js';
+import { correctionPickerOptions } from './packing-correction-repository.js';
 
 const QUEUE_LIMIT = 25;
 const PICKING = ['PENDING_PICK', 'REQUESTED', 'PICKING', 'PARTIAL', 'PICKED', 'READY_FOR_ADMIN'] as const;
 const INBOUND = ['DISPATCHED', 'IN_TRANSIT', 'PARTIAL_RECEIVED'] as const;
-const VERIFICATION_ACTIONS = ['WAREHOUSE_CARTONS_VERIFIED', 'WAREHOUSE_CARTONS_HELD'];
 type Action = 'VIEW' | 'APPROVE' | 'EDIT';
 type Scan = { packageId: string; quantities: number[] };
 
@@ -122,13 +122,13 @@ async function readWarehouseTransfer(ctx: TenantContext, id: string, action: Act
   const { packing, dispatch } = logisticsOf(row);
   const cartons = row.cartons.map(transferCartonRowToRecord);
   const events = await db.auditLog.findMany({
-    where: { entityType: 'Transfer', entityId: id, action: { in: ['PICK_SLIP_SAVED', ...VERIFICATION_ACTIONS] } },
+    where: { entityType: 'Transfer', entityId: id, action: { in: ['PICK_SLIP_SAVED', ...PACKING_REVIEW_ACTIONS] } },
     select: { id: true, actorId: true, action: true, metadata: true },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
   });
   const pickSlips = events.filter(({ action: name }) => name === 'PICK_SLIP_SAVED');
-  const latest = events.find(({ action: name }) => VERIFICATION_ACTIONS.includes(name));
-  const evidence = latest?.metadata as { revision?: string; challan?: string; reason?: string } | undefined;
+  const latest = events.find(({ action: name }) => PACKING_REVIEW_ACTIONS.includes(name));
+  const evidence = latest?.metadata as { revision?: string; challan?: string; reason?: string; pickerId?: string } | undefined;
   const revision = createHash('sha256').update(JSON.stringify([
     packing, row.cartons.map(({ id: cartonId, updatedAt, contents }) => [cartonId, updatedAt, contents]), pickSlips.map((event) => event.id),
   ])).digest('hex');
@@ -139,8 +139,10 @@ async function readWarehouseTransfer(ctx: TenantContext, id: string, action: Act
     && new Set(cartons.map(({ packageId }) => packageId)).size === cartons.length
     && cartons.every(({ lines, packedById, packageId }) => packedById && packageId && lines.length > 0);
   return { row, cartons, independent, ready, dispatch, revision,
-    verification: latest?.action === 'WAREHOUSE_CARTONS_VERIFIED' && evidence?.revision === revision ? evidence : null,
-    holdReason: latest?.action === 'WAREHOUSE_CARTONS_HELD' ? evidence?.reason ?? null : null };
+    verification: latest?.action === PACKING_VERIFIED && evidence?.revision === revision ? evidence : null,
+    holdReason: latest?.action === PACKING_HELD ? evidence?.reason ?? null : null,
+    correctionPickerId: latest?.action === PACKING_HELD ? evidence?.pickerId ?? null : null,
+    resubmitted: latest?.action === PACKING_CORRECTED };
 }
 
 export async function readWarehouseVerification(ctx: TenantContext, id: string) {
@@ -152,10 +154,14 @@ export async function readWarehouseVerification(ctx: TenantContext, id: string) 
   const [approveLocations, dispatchLocations] = await Promise.all([
     allowedWarehouseIds(ctx, 'APPROVE'), allowedWarehouseIds(ctx, 'EDIT'),
   ]);
+  const canHold = transfer.ready && transfer.independent && approveLocations.includes(transfer.row.sourceLocationId);
+  const correctionPickers = canHold ? await correctionPickerOptions(ctx, transfer.row.sourceLocationId, prisma) : [];
   return {
     status: transfer.row.status, revision: transfer.revision, verification: transfer.verification,
     holdReason: transfer.holdReason,
-    canVerify: transfer.ready && transfer.independent && approveLocations.includes(transfer.row.sourceLocationId),
+    correctionPickerId: transfer.correctionPickerId,
+    correctionPickers, canHold, resubmitted: transfer.resubmitted,
+    canVerify: canHold && !transfer.holdReason,
     canDispatch: transfer.ready && Boolean(transfer.verification) && dispatchLocations.includes(transfer.row.sourceLocationId),
     cartons: transfer.cartons.map(({ cartonNumber, lines }) => ({
       cartonNumber,
@@ -173,7 +179,7 @@ async function lockTransfer(db: Prisma.TransactionClient, ctx: TenantContext, id
 }
 
 export async function recordWarehouseVerification(ctx: TenantContext, id: string,
-  input: { revision: string; challan: string; cartons: Scan[] } | { revision: string; holdReason: string }) {
+  input: { revision: string; challan: string; cartons: Scan[] } | { revision: string; holdReason: string; pickerId?: string }) {
   const saved = await prisma.$transaction(async (db) => {
     await lockTransfer(db, ctx, id);
     const transfer = await readWarehouseTransfer(ctx, id, 'APPROVE', db);
@@ -181,6 +187,7 @@ export async function recordWarehouseVerification(ctx: TenantContext, id: string
     if (!transfer.independent) throw new DomainError('FORBIDDEN', 'Another operator must verify the cartons.');
     const hold = 'holdReason' in input;
     if (!hold) {
+      if (transfer.holdReason) throw new DomainError('CONFLICT', 'Wait for the picker to resubmit corrected cartons before verifying.');
       if (input.cartons.length !== transfer.cartons.length || transfer.cartons.some((carton, cartonIndex) => {
         const { packageId, quantities } = input.cartons[cartonIndex];
         return packageId !== carton.packageId || quantities.length !== carton.lines.length
@@ -188,10 +195,24 @@ export async function recordWarehouseVerification(ctx: TenantContext, id: string
       })) throw new DomainError('CONFLICT', 'Carton labels or observed quantities do not match the sealed shipment.');
       if (transfer.verification?.challan === input.challan) return null;
     }
-    const metadata = hold ? { revision: input.revision, reason: input.holdReason }
+    const candidates = hold ? await correctionPickerOptions(ctx, transfer.row.sourceLocationId, db) : [];
+    const defaultPicker = candidates.find(({ id: pickerId }) => pickerId === transfer.row.assignedPickerId)
+      ?? candidates.find(({ id: pickerId }) => pickerId === logisticsOf(transfer.row).packing?.completedById);
+    const pickerId = hold ? input.pickerId ?? defaultPicker?.id ?? (candidates.length === 1 ? candidates[0].id : null) : null;
+    if (pickerId && !candidates.some(({ id: candidate }) => candidate === pickerId)) {
+      throw new DomainError('CONFLICT', 'Choose an active picker assigned to the source location.');
+    }
+    if (hold && transfer.holdReason === input.holdReason && transfer.correctionPickerId === pickerId) return null;
+    const metadata = hold ? { revision: input.revision, reason: input.holdReason, pickerId }
       : { revision: input.revision, challan: input.challan, cartons: input.cartons.map(({ packageId }) => packageId) };
     const event = await db.auditLog.create({ data: { actorId: ctx.userId, actorRole: ctx.role, entityType: 'Transfer',
-      entityId: id, action: hold ? 'WAREHOUSE_CARTONS_HELD' : 'WAREHOUSE_CARTONS_VERIFIED', metadata } });
+      entityId: id, action: hold ? PACKING_HELD : PACKING_VERIFIED, metadata } });
+    if (hold && pickerId) {
+      await db.userNotification.create({ data: { companyId: ctx.companyId, userId: pickerId, title: 'Packing correction assigned',
+        body: 'Transfer ' + id + ' needs corrected cartons. Open Picking to review the hold.', type: 'transfer.packing_correction' } });
+      await recordOutboxEventInTransaction(db, { topic: 'pick.changed', companyId: ctx.companyId,
+        actorId: ctx.userId, locationIds: [transfer.row.sourceLocationId] });
+    }
     return { ...event, metadata, createdAt: event.createdAt.toISOString() };
   });
   if (saved) rememberPersistedAudit(saved);

@@ -153,7 +153,12 @@ The Warehouse Manager home shows picking progress, packed transfers, inbound
 receiving and QC exceptions at assigned locations. A separate verifier enters
 the challan, checks each sealed carton label and records the observed quantities.
 The picker and the packer cannot verify their own work. A discrepancy can place
-dispatch on hold. Changes to sealed evidence require re-verification.
+dispatch on hold and assign correction to a source picker. The picker reviews
+the reason and confirmed lots in Picking, enters replacement carton quantities,
+and receives replacement label codes. The previous carton labels are voided.
+The Warehouse Manager checks the new labels, observed quantities and challan
+before dispatch. The picker can reopen the label codes while verification is
+pending.
 
 The warehouse dispatch command records transport details, the audit entry and
 the transfer event together. Repeating a completed dispatch returns the same
@@ -170,5 +175,4 @@ Android, iOS and Windows open the workspace through the web handoff.
   page-specific, and are the page-rebuild phase's job per the guide's own
   "keep existing business screens operational... do not redesign pages
   independently" instruction.
-- The picker correction handoff and staged operation with physical scanners
-  remain open.
+- Verify staged operation with physical scanners and replacement label printers.
