@@ -118,7 +118,7 @@ export function useWorkspaceHydration({
     if (startup) {
       const hash = window.location.hash;
       const startSection = hash.replace(/^#\/?/, '') ? sectionFromHash(hash) : getRoleHome(currentRole);
-      if (!usesSharedWorkspaceData(startSection) || !canAccessSection(startSection, { role: currentRole })) {
+      if (!usesSharedWorkspaceData(startSection, currentRole) || !canAccessSection(startSection, { role: currentRole })) {
         const reply = await apiRequest('/api/v1/locations', { headers });
         if (isCurrent()) applyLocations(reply.locations ?? []);
         return;
@@ -251,6 +251,7 @@ export function useWorkspaceHydration({
   const [liveStatus, setLiveStatus] = useState(LIVE_STATUS.connecting);
   // Bumped on campaign.changed so the campaign panel (which owns its own data) refetches.
   const [campaignRevision, setCampaignRevision] = useState(0);
+  const [countWorkRevision, setCountWorkRevision] = useState(0);
   // Bumped on every batch of live events so panels that own their data (import control center) refetch.
   const [liveRevision, setLiveRevision] = useState(0);
   const latest = useRef({});
@@ -263,6 +264,9 @@ export function useWorkspaceHydration({
     if (!token || !owner || owner !== workspaceSessionIdentity(readPersistedSession())) return;
     if (slices.has('full') || slices.has('configuration')) setConfigurationRevision((current) => current + 1);
     if (slices.has('campaigns')) setCampaignRevision((value) => value + 1);
+    if (['full', 'assignments', 'counts', 'stock', 'items'].some((slice) => slices.has(slice))) {
+      setCountWorkRevision((value) => value + 1);
+    }
     if (!latest.current.sharedReady) return;
     if (slices.has('full')) {
       await loadAppDataRef.current?.(token, currentRole);
@@ -390,7 +394,7 @@ export function useWorkspaceHydration({
     }
   }
 
-  return { markNotificationRead, liveStatus, campaignRevision, liveRevision, sharedStatus,
+  return { markNotificationRead, liveStatus, campaignRevision, countWorkRevision, liveRevision, sharedStatus,
     sharedError: sharedStatus === 'error' ? sharedData.error : '',
     landingProfile: landingProfile?.token === profileToken ? landingProfile : null };
 }

@@ -1,8 +1,9 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { canAccessSection, getRoleHome } from '../lib/permissions';
-import { hasDedicatedWorkspace, usesSharedWorkspaceData } from '../lib/workspace';
+import { hasDedicatedWorkspace, normalizeCounts, usesSharedWorkspaceData } from '../lib/workspace';
 import { workspaceSessionIdentity } from '../lib/session';
 import { useWorkspaceAuth } from './useWorkspaceAuth';
+import { useBlindCountWork } from './useBlindCountWork';
 import { useWorkspaceCounts } from './useWorkspaceCounts';
 import { useWorkspaceTransfers } from './useWorkspaceTransfers';
 import { useWorkspaceAdmin } from './useWorkspaceAdmin';
@@ -22,7 +23,7 @@ import { useWorkspaceOrders } from './useWorkspaceOrders';
 import { useWorkspaceTolerance } from './useWorkspaceTolerance';
 import { useWorkspaceApprovals } from './useWorkspaceApprovals';
 import { useWorkspaceEvidence } from './useWorkspaceEvidence';
-import { isCountManager } from '../lib/count-review';
+import { countsBlind, isCountManager } from '../lib/count-review';
 import { useWorkspaceIntegrations } from './useWorkspaceIntegrations';
 import { useWorkspaceCore } from './useWorkspaceCore';
 import { useWorkspaceHydration } from './useWorkspaceHydration';
@@ -293,7 +294,7 @@ export function useWorkspaceApp() {
     showToast,
   });
 
-  const { markNotificationRead, liveStatus, campaignRevision, liveRevision, landingProfile, sharedStatus, sharedError } = useWorkspaceHydration({
+  const { markNotificationRead, liveStatus, campaignRevision, countWorkRevision, liveRevision, landingProfile, sharedStatus, sharedError } = useWorkspaceHydration({
     activeSection: core.activeSection,
     authToken,
     profileToken: sessionToken,
@@ -329,15 +330,29 @@ export function useWorkspaceApp() {
     showToast,
   });
 
+  const identity = workspaceSessionIdentity(session);
+  const usesBlindCountWork = core.activeSection === 'counts' && countsBlind(role);
+  const countWork = useBlindCountWork({
+    token: usesBlindCountWork ? authToken : '',
+    identity,
+    locationId: core.locations.some(({ id }) => id === core.locationId) ? core.locationId : '',
+    revision: countWorkRevision,
+  });
+  const visibleAssignments = usesBlindCountWork ? countWork.data.assignments : assignments;
+  const visibleCounts = useMemo(
+    () => usesBlindCountWork ? normalizeCounts(countWork.data.counts, countWork.data.items, core.locations) : counts,
+    [core.locations, countWork.data, counts, usesBlindCountWork],
+  );
+
   const derived = useWorkspaceDerived({
     activeSection: core.activeSection,
-    assignments,
+    assignments: visibleAssignments,
     assetCheckouts,
     auditEvents: core.auditEvents,
     clock: core.clock,
     commandQuery: core.commandQuery,
     countStatusFilter,
-    counts,
+    counts: visibleCounts,
     exceptionSummary,
     globalSearch: core.globalSearch,
     items: core.items,
@@ -361,7 +376,6 @@ export function useWorkspaceApp() {
     workspaceProfile: core.workspaceProfile,
   });
 
-  const identity = workspaceSessionIdentity(session);
   const { hiddenModules } = derived;
   const { setActiveSection } = core;
   const hasDeepLink = Boolean(window.location.hash.replace(/^#\/?/, ''));
@@ -375,7 +389,7 @@ export function useWorkspaceApp() {
   }, [identity, role, landingProfile, home, setActiveSection]);
 
   const requestedSection = hasDeepLink ? core.activeSection : home;
-  const pageNeedsShared = Boolean(authToken && usesSharedWorkspaceData(requestedSection)
+  const pageNeedsShared = Boolean(authToken && usesSharedWorkspaceData(requestedSection, role)
     && canAccessSection(requestedSection, { role, hiddenModules }));
   // These commands can open directly from the command palette on a self-contained screen.
   const modalNeedsShared = Boolean(authToken && ['scanner', 'transfer', 'dailyImport'].includes(core.modalOpen));
@@ -388,6 +402,10 @@ export function useWorkspaceApp() {
   return {
     ...auth,
     ...countDomain,
+    assignments: visibleAssignments,
+    blindCountWork: usesBlindCountWork ? countWork : null,
+    submitBlindCount: () => countDomain.submitBlindCount(usesBlindCountWork ? countWork.retry : undefined),
+    pickAssignment: (task) => countDomain.pickAssignment(task, usesBlindCountWork ? countWork.data.items : undefined),
     ...transferDomain,
     ...admin,
     ...catalog,

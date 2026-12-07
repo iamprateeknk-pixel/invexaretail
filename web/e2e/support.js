@@ -23,6 +23,7 @@ export async function mockApi(page, role = 'ADMIN') {
       stuckTransfers: { rows: [] }, heatmap: [], team: [], recent: [],
     } } });
     if (path === '/api/v1/ops/metrics') return route.fulfill({ status: 403, json: { error: 'Metrics unavailable' } });
+    if (path.startsWith('/api/v1/count-workspace/')) return route.fulfill({ json: { assignments: [], items: [], counts: [] } });
     if (path === '/api/v1/items') return route.fulfill({ json: { items: [ITEM] } });
     if (path === '/api/v1/purchase-orders') return route.fulfill({ json: { purchaseOrders: [], nextCursor: null } });
     if (path === '/api/v1/suppliers') return route.fulfill({ json: { suppliers: [] } });

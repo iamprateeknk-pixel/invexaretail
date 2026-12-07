@@ -59,6 +59,7 @@ export const CORE_ROUTES: string[] = [
   'PATCH /count-assignments/:assignmentId',
   'DELETE /count-assignments/bulk',
   'DELETE /count-assignments/:assignmentId',
+  'GET /count-workspace/:locationId',
   'GET /count-assignments/mine',
   'GET /mobile/work',
   'GET /count-assignments',

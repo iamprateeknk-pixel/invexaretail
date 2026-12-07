@@ -2,7 +2,7 @@
 // instead of the in-memory snapshot. Scoped through the assignment's location, which carries the real companyId.
 import { prisma } from '../db.js';
 import { databaseEnabled } from '../persistence.js';
-import { companyOwnsLocation } from '../saas/tenant-scope.js';
+import { companyOwnsLocation, ownerOfItem } from '../saas/tenant-scope.js';
 import { countAssignments, items as memoryItems, listCountAssignmentsFor, type CountAssignmentRecord } from '../repository.js';
 import type { TenantContext } from '../tenant-context.js';
 
@@ -80,17 +80,25 @@ export async function listAssignmentsForCompany(ctx: TenantContext): Promise<Cou
  * The signed-in count worker's own open tasks (GET /count-assignments/mine), each with its item's name and code.
  * Database mode also requires the assignment's location to belong to the company.
  */
-export async function listMyOpenAssignments(ctx: TenantContext): Promise<Array<CountAssignmentRecord & { itemName: string; itemCode?: string }>> {
+export async function listMyOpenAssignments(ctx: TenantContext, locationId?: string): Promise<Array<CountAssignmentRecord & { itemName: string; itemCode?: string }>> {
   if (databaseEnabled) {
     const rows = await prisma.countAssignment.findMany({
-      where: { assignedToId: ctx.userId, status: 'ASSIGNED', location: { companyId: ctx.companyId } },
+      where: {
+        assignedToId: ctx.userId,
+        status: 'ASSIGNED',
+        location: { companyId: ctx.companyId, ...(locationId ? { id: locationId } : {}) },
+        ...(locationId ? { item: { companyId: ctx.companyId } } : {}),
+      },
       include: { item: { select: { name: true, code: true } } },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
     return rows.map((row) => ({ ...assignmentRowToRecord(row), itemName: row.item?.name ?? row.itemId, itemCode: row.item?.code }));
   }
-  return listCountAssignmentsFor(ctx.userId).map((assignment) => {
-    const item = memoryItems.find((candidate) => candidate.id === assignment.itemId);
-    return { ...assignment, itemName: item?.name ?? assignment.itemId, itemCode: item?.code };
-  });
+  return listCountAssignmentsFor(ctx.userId)
+    .filter((assignment) => companyOwnsLocation(ctx.companyId, assignment.locationId)
+      && (!locationId || (assignment.locationId === locationId && ownerOfItem(assignment.itemId) === ctx.companyId)))
+    .map((assignment) => {
+      const item = memoryItems.find((candidate) => candidate.id === assignment.itemId);
+      return { ...assignment, itemName: item?.name ?? assignment.itemId, itemCode: item?.code };
+    });
 }

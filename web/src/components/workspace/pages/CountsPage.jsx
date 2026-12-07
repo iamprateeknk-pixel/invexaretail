@@ -19,6 +19,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { AlertTriangle, CheckCircle2, Clock3, ListChecks, Trash2, TriangleAlert } from 'lucide-react';
+import { ErrorState, LoadingState } from '@/components/ui/feedback-states';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { OpsMetricCard, OpsPageHeader, OpsSyncStatus, OpsWorkflowStepper } from '../../ops/OpsKit';
@@ -35,7 +36,7 @@ export function CountsPage() {
     setModalOpen, setBulkCountForm, locationId, storeUsers, cycleCountPlan, currentLocationName,
     cycleCountStoreUserId, setCycleCountStoreUserId, cycleCountClasses, setCycleCountClasses,
     submitCycleCountAssign, submitLoading, role, countForm, setCountForm, submitBlindCount,
-    authToken, loading, setSelectedCountTask, assignments, items, locations, campaignRevision,
+    authToken, loading, setSelectedCountTask, assignments, items, locations, campaignRevision, blindCountWork,
     toleranceRules, toleranceRuleForm, setToleranceRuleForm, createToleranceRule, toggleToleranceRule,
     approvalRules, approvalRuleForm, setApprovalRuleForm, createApprovalRule, toggleApprovalRule,
     evidenceRules, evidenceRuleForm, setEvidenceRuleForm, createEvidenceRule, toggleEvidenceRule, deleteCountAssignments, approveSelectedCounts,
@@ -62,12 +63,17 @@ export function CountsPage() {
     ),
     [assignments, locationId, session?.user?.id],
   );
+  const countItems = blindCountWork?.data.items ?? items;
   const assignedItems = useMemo(
-    () => (items ?? []).filter((item) => assignedItemIds.has(item.id)),
-    [items, assignedItemIds],
+    () => (countItems ?? []).filter((item) => assignedItemIds.has(item.id)),
+    [countItems, assignedItemIds],
   );
+  const enteredLot = countForm?.lotNo?.trim() ?? '';
+  const invalidCountLot = Boolean(blindCountWork && countForm?.itemId && enteredLot
+    && !assignedItems.some(({ id, lots }) => id === countForm.itemId
+      && lots.some(({ lotNo }) => lotNo.toLowerCase() === enteredLot.toLowerCase())));
   const canSubmitCount = authToken && !loading && !submitLoading && assignedItemIds.has(countForm?.itemId)
-    && countForm.lotNo.trim() && parsePhysicalCount(countForm.physicalQuantity) !== null;
+    && enteredLot && !invalidCountLot && parsePhysicalCount(countForm.physicalQuantity) !== null;
   const queue = activeSection === 'approvals' && countStatusFilter === 'all'
     ? countTaskRows.filter((task) => String(task.status).toLowerCase().includes('pending'))
     : countTaskRows;
@@ -129,8 +135,10 @@ export function CountsPage() {
       : 0;
     return { total: rows.length, pending, approved, overdue, averageProgress };
   }, [countTaskRows]);
+  if (blindCountWork?.loading || (blindCountWork && loading)) return <LoadingState label="Loading your count tasks…" />;
   return (
     <div className="space-y-4">
+      {blindCountWork?.error && <ErrorState title="Could not load your count tasks" description={blindCountWork.error} onRetry={blindCountWork.retry} />}
       {activeSection === 'counts' && (
         <>
           <OpsPageHeader
@@ -234,7 +242,13 @@ export function CountsPage() {
                 placeholder={assignedItems.length ? 'Select assigned item…' : 'No items assigned to you here'}
               />
             </div>
-            <div className="grid gap-2"><Label htmlFor="count-lot">Lot number</Label><Input id="count-lot" autoComplete="off" required value={countForm.lotNo} onChange={(event) => setCountForm({ ...countForm, lotNo: event.target.value })} /></div>
+            <div className="grid gap-2">
+              <Label htmlFor="count-lot">Lot number</Label>
+              <Input id="count-lot" autoComplete="off" required value={countForm.lotNo}
+                aria-invalid={invalidCountLot || undefined} aria-describedby={invalidCountLot ? 'count-lot-error' : undefined}
+                onChange={(event) => setCountForm({ ...countForm, lotNo: event.target.value })} />
+              {invalidCountLot && <p id="count-lot-error" className="text-xs text-destructive">Enter a stocked lot for this item at this location.</p>}
+            </div>
             <div className="grid gap-2"><Label htmlFor="count-quantity">Physical quantity</Label><Input id="count-quantity" type="number" inputMode="decimal" min="0" step="any" required value={countForm.physicalQuantity} onChange={(event) => setCountForm({ ...countForm, physicalQuantity: event.target.value })} /></div>
             <Button type="submit" disabled={!canSubmitCount}>{submitLoading ? 'Submitting…' : 'Submit count'}</Button>
             </form>

@@ -135,7 +135,7 @@ export function enforceOperationalCompanyScope(req: Request, res: Response, next
   const path = req.path ?? '';
   if (((method === 'GET' || method === 'HEAD') &&
       (/^\/items\/[^/]+\/stock-detail\/?$/i.test(path) || /^\/cycle-counts\/[^/]+\/?$/i.test(path)
-        || /^\/director\/locations\/[^/]+\/evidence\/?$/i.test(path))) ||
+        || /^\/count-workspace\/[^/]+\/?$/i.test(path) || /^\/director\/locations\/[^/]+\/evidence\/?$/i.test(path))) ||
       (method === 'POST' &&
       (/^\/items\/[^/]+\/adjust\/?$/i.test(path) || /^\/cycle-counts\/[^/]+\/assign\/?$/i.test(path)))) {
     next();
