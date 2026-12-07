@@ -22036,6 +22036,308 @@
         ]
       }
     },
+    "/workspace/bootstrap": {
+      "get": {
+        "operationId": "getWorkspaceBootstrap",
+        "summary": "Read company startup settings, operational locations and the signed-in worker’s assigned count total.",
+        "description": "Locations use the same operational scope as GET /locations. Feature flags describe the resolved published configuration. Count totals include only open assignments owned by the caller at those locations.",
+        "tags": [
+          "Overview"
+        ],
+        "responses": {
+          "200": {
+            "description": "Workspace startup data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "role",
+                    "locations",
+                    "activeLocationId",
+                    "profile",
+                    "policyVersion",
+                    "featureFlags",
+                    "taskSummary"
+                  ],
+                  "properties": {
+                    "role": {
+                      "type": "string",
+                      "enum": [
+                        "ADMIN",
+                        "ADMIN_USER",
+                        "BRANCH_MANAGER",
+                        "STORE_USER",
+                        "WAREHOUSE_PICKER",
+                        "AUDITOR",
+                        "DIRECTOR",
+                        "PURCHASER",
+                        "WAREHOUSE_MANAGER"
+                      ]
+                    },
+                    "locations": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "name",
+                          "type"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "store",
+                              "warehouse"
+                            ]
+                          },
+                          "sortOrder": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    },
+                    "activeLocationId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "profile": {
+                      "type": "object",
+                      "required": [
+                        "name",
+                        "industry",
+                        "industryKey",
+                        "pack",
+                        "workflow"
+                      ],
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "industry": {
+                          "type": "string"
+                        },
+                        "industryKey": {
+                          "type": "string"
+                        },
+                        "pack": {
+                          "type": "object",
+                          "required": [
+                            "key",
+                            "label",
+                            "description",
+                            "hide",
+                            "dashboardKpis",
+                            "allocationStrategy",
+                            "expiryBlocking",
+                            "modules",
+                            "categories",
+                            "units",
+                            "variantFields",
+                            "serialFieldNames"
+                          ],
+                          "properties": {
+                            "key": {
+                              "type": "string"
+                            },
+                            "label": {
+                              "type": "string"
+                            },
+                            "description": {
+                              "type": "string"
+                            },
+                            "hide": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "dashboardKpis": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "allocationStrategy": {
+                              "type": "string",
+                              "enum": [
+                                "FEFO",
+                                "FIFO"
+                              ]
+                            },
+                            "expiryBlocking": {
+                              "type": "boolean"
+                            },
+                            "modules": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "boolean"
+                              }
+                            },
+                            "categories": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "units": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "variantFields": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "serialFieldNames": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        },
+                        "workflow": {
+                          "type": "object",
+                          "required": [
+                            "allocationStrategy",
+                            "expiryBlocking",
+                            "fefoEnforced",
+                            "industryKey"
+                          ],
+                          "properties": {
+                            "allocationStrategy": {
+                              "type": "string",
+                              "enum": [
+                                "FEFO",
+                                "FIFO"
+                              ]
+                            },
+                            "expiryBlocking": {
+                              "type": "boolean"
+                            },
+                            "fefoEnforced": {
+                              "type": "boolean"
+                            },
+                            "industryKey": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "policyVersion": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "featureFlags": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "boolean"
+                      }
+                    },
+                    "taskSummary": {
+                      "type": "object",
+                      "required": [
+                        "assignedStockCounts"
+                      ],
+                      "properties": {
+                        "assignedStockCounts": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Company access denied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/LegacyErrorField"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LegacyErrorMessage"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Company runtime unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Request rate limit reached.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Startup data could not be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/workspace/profile": {
       "get": {
         "operationId": "getWorkspaceProfile",

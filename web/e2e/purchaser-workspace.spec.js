@@ -4,6 +4,9 @@ import { mockApi, submitSignIn } from './support.js';
 test('Purchaser sees branch demand, drafts a suggestion, and can only submit their own order', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mockApi(page, 'PURCHASER');
+  await page.route('**/api/v1/workspace/bootstrap', (route) => route.fulfill({ json: {
+    profile: { pack: { hide: [] } },
+  } }));
   const requests = new Set();
   page.on('request', (request) => {
     const { pathname } = new URL(request.url());
@@ -88,6 +91,6 @@ test('Purchaser sees branch demand, drafts a suggestion, and can only submit the
     '/api/v1/purchase-orders/po-1/status',
     '/api/v1/purchase-orders/workspace',
     '/api/v1/suppliers',
-    '/api/v1/workspace/profile',
+    '/api/v1/workspace/bootstrap',
   ]);
 });
