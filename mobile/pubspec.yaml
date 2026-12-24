@@ -17,7 +17,7 @@ dependencies:
   webview_flutter_android: ^4.13.0
   mobile_scanner: ^7.5.0
   sqlite3: ^3.9.2
-  path_provider: ^2.1.6
+  path_provider: ^2.1.7
   path: ^1.9.1
   pdf: ^3.13.1
   printing: ^5.15.1
